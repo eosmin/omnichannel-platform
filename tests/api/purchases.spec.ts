@@ -1573,15 +1573,23 @@ describe('Suppliers, purchase orders, receipts and supplier payments (Step 4B.5)
         await other
       }
       expect(Date.now() - started).toBeLessThan(10_000)
-      // The two at once, for real: both answer, none waits for a timeout
-      const both = await Promise.all([
+      // The two at once, for real: both answer and none waits for a timeout. Who wins is not fixed: the export is refused when the change
+      // landed between its read and its constancy (`annex_source_changed`), the change is refused when the export committed first (the
+      // document is held), and at least one of the two goes through
+      const [exported, changed] = await Promise.all([
         taken(2024, 10),
         asAdminA()
           .put(ApiRoutes.purchaseOrders.receiptDocument(order.id, bill?.id ?? ''))
           .send({ fiscalDocument: { ...original, costType: '4' } })
       ])
-      expect(both[0].status).toBe(OK)
-      expect([OK, CONFLICT]).toContain(both[1].status)
+      expect([OK, CONFLICT]).toContain(exported.status)
+      expect([OK, CONFLICT]).toContain(changed.status)
+      expect([exported.status, changed.status]).toContain(OK)
+      if (exported.status === CONFLICT) {
+        expect(errorOf(exported).metadata).toMatchObject({
+          reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED
+        })
+      }
     })
 
     it('does not let anyone change or remove the constancia, and the worker only reads it', async () => {
