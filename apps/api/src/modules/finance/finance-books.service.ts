@@ -38,6 +38,7 @@ import {
   type LegalBookLayout,
   proposedLayout,
   saleBookOfDocumentType,
+  grossExchangeView,
   vatLinesOfOrder
 } from '@platform/core/finance'
 import { FiscalProviderRegistry } from '@platform/fiscal/runtime'
@@ -806,10 +807,14 @@ export class FinanceBooksService {
           where: { id: { in: slice.map(entry => entry.order_id) }, store: { organizationId } },
           select: {
             id: true,
+            subtotalCents: true,
+            totalCents: true,
             discountCents: true,
             shippingCents: true,
             taxCents: true,
             pricesIncludeTax: true,
+            taxRounding: true,
+            exchangeCreditMode: true,
             shippingTaxRateBps: true,
             items: {
               select: {
@@ -834,13 +839,21 @@ export class FinanceBooksService {
           if (inPeriod) warnings.salesWithoutTaxSnapshot += 1
           continue
         }
+        // The replacement of an exchange made at the full price is in the books at the full price, as its entry and its document are
+        // (`grossExchangeView`); any other order, and a replacement made before the mode existed, as it was posted
+        const view = grossExchangeView({ ...order, lines: order.items })
+        if (!view.ok) {
+          if (inPeriod) warnings.salesNotReadable += 1
+          continue
+        }
+        const sold = view.order
         const lines = vatLinesOfOrder({
-          discountCents: order.discountCents,
-          shippingCents: order.shippingCents,
-          taxCents: order.taxCents,
+          discountCents: sold.discountCents,
+          shippingCents: sold.shippingCents,
+          taxCents: sold.taxCents ?? order.taxCents,
           pricesIncludeTax: order.pricesIncludeTax,
           shippingTaxRateBps: order.shippingTaxRateBps,
-          items: order.items.map(item => ({
+          items: sold.lines.map(item => ({
             unitPriceCents: item.unitPriceCents,
             quantity: item.quantity,
             taxTreatment: item.taxTreatment ?? '',
