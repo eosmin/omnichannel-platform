@@ -130,7 +130,8 @@
           "contingency_closed_by_system": "Fiscal contingency closed when the authority came back",
           "contingency_restored": "The authority answers: end the fiscal contingency",
           "contingency_probe_halted": "Fiscal contingency: credentials refused by the authority",
-          "contingency_technical_report": "Fiscal contingency over three days: technical report"
+          "contingency_technical_report": "Fiscal contingency over three days: technical report",
+          "contingency_batch_abandoned": "A lot of a fiscal contingency was given up"
         }
       },
       "push": {
@@ -1335,6 +1336,10 @@
       "contingency_technical_report": {
         "title": "A contingency has lasted over three days",
         "body": "A contingency that lasts more than three consecutive days requires a technical contingency report to be filed with the authority before the event is transmitted. Prepare it with your accountant and send the event afterwards."
+      },
+      "contingency_batch_abandoned": {
+        "title": "A lot of a contingency was given up",
+        "body": "A lot of the documents of a contingency was given up. The documents the authority already held were kept as accepted; the others were refused and still owe their transmission. Before making a refused document again, confirm in the authority's portal that it is not listed as accepted. Open the fiscal documents to make them again, or take the report of the lot to your accountant."
       }
     }
   },

@@ -235,6 +235,10 @@ describe('the notice of a fiscal document that needs a person', () => {
       [
         FiscalContingencyAlertKind.TECHNICAL_REPORT_REQUIRED,
         NotificationTypes.FISCAL_CONTINGENCY_TECHNICAL_REPORT
+      ],
+      [
+        FiscalContingencyAlertKind.BATCH_ABANDONED,
+        NotificationTypes.FISCAL_CONTINGENCY_BATCH_ABANDONED
       ]
     ] as const
     for (const [kind, type] of expected) {

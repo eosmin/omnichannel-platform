@@ -64,6 +64,7 @@ import {
   classifyEventAnswer,
   classifyReception,
   eventCodeFault,
+  SvNotFoundCodes,
   type SvEventAnswer,
   type SvReception
 } from './sv-responses'
@@ -80,6 +81,9 @@ export interface SvTransmissionDeps {
   readonly endpoints?: typeof SvEndpoints
   readonly userAgent?: string
   readonly receptionTimeoutMs?: number
+  // The codes of a refusal that say the authority has no such document (the consultation answers NOT_FOUND only for them); the default is the set of
+  // the provider, which is empty until the sandbox says which they are
+  readonly notFoundCodes?: ReadonlySet<number>
   // The clock (milliseconds), for the instant of an invalidation
   readonly now?: () => number
 }
@@ -308,6 +312,14 @@ export async function consultDocument(
         },
         response: reception.body
       }
+    }
+    // The authority SAYS it does not hold the document: only a refusal with one of the codes that mean so (never a rate limit, a page, a
+    // missing login or any refusal nobody knows)
+    if (
+      reception.kind === 'rejected' &&
+      (deps.notFoundCodes ?? SvNotFoundCodes).has(Number.parseInt(reception.code, 10))
+    ) {
+      return { state: FiscalConsultState.NOT_FOUND }
     }
     // The authority failed (5xx): no answer. Any other answer that is not "processed" (a 404, a page, a refusal that says the document is
     // not there) is "I do not know": sending again is safe, because a document that is there is refused as a duplicate and consulted

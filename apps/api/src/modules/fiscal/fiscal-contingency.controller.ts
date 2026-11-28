@@ -16,12 +16,18 @@ import {
 import { HttpStatusCodes } from '@platform/core/errors'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
-import { FiscalContingencyService, type FiscalContingencyView } from '@platform/fiscal/runtime'
+import {
+  type FiscalBatchReport,
+  FiscalBatchService,
+  FiscalContingencyService,
+  type FiscalContingencyView
+} from '@platform/fiscal/runtime'
 
 import {
   actorOf,
   CurrentOrganization,
   CurrentStore,
+  NoTenantTransaction,
   RequirePermissions,
   type ResolvedTenant
 } from '../tenancy'
@@ -40,7 +46,10 @@ const listQuerySchema = z.object({
 // carries a document, a receiver or an answer of the authority: the views are states and counts.
 @Controller()
 export class FiscalContingencyController {
-  constructor(private readonly contingencies: FiscalContingencyService) {}
+  constructor(
+    private readonly contingencies: FiscalContingencyService,
+    private readonly batches: FiscalBatchService
+  ) {}
 
   // The open contingency, or null
   @RequirePermissions(Permissions.FISCAL_VIEW)
@@ -125,6 +134,38 @@ export class FiscalContingencyController {
   ): Promise<{ data: FiscalContingencyView }> {
     return {
       data: await this.contingencies.abandon(organization.id, id, actorOf(user, store, req))
+    }
+  }
+
+  // A lot of a reported contingency with what became of each document, for the person and their accountant (never a receiver or a payload)
+  @RequirePermissions(Permissions.FISCAL_VIEW)
+  @NoStore()
+  @Get(ApiRoutes.fiscal.contingency.batch(':id'))
+  async batch(
+    @CurrentOrganization() organization: Organization,
+    @Param('id', new ZodValidationPipe(fiscalIdSchema)) id: string
+  ): Promise<{ data: FiscalBatchReport }> {
+    return { data: await this.batches.report(organization.id, id) }
+  }
+
+  // A person gives a lot up as an incident (D16-B): the authority is asked a last time what it holds, the documents it holds are accepted and the
+  // rest are refused with a way out; 409 `authority_unreachable` changes nothing
+  @RequirePermissions(Permissions.FISCAL_MANAGE)
+  @NoStore()
+  @NoTenantTransaction(
+    'asks the authority what it holds of the lot (one call for the lot and one for each document it did not answer for) before it changes anything: the service opens a short context of the organization for each step, and the authority is never reached inside one'
+  )
+  @Post(ApiRoutes.fiscal.contingency.batchAbandon(':id'))
+  @HttpCode(HttpStatusCodes.OK)
+  async abandonBatch(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(fiscalIdSchema)) id: string,
+    @Req() req: AuthenticatedRequest
+  ): Promise<{ data: FiscalBatchReport }> {
+    return {
+      data: await this.batches.abandon(organization.id, id, actorOf(user, store, req))
     }
   }
 }

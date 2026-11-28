@@ -437,6 +437,9 @@ export type ConsultResult =
       readonly response?: Readonly<Record<string, unknown>>
     }
   | { readonly state: FiscalConsultState.UNKNOWN }
+  // Only when the authority SAYS it does not hold the document (see `FiscalConsultState.NOT_FOUND`); a provider that cannot tell it from "I do not
+  // know" never gives it
+  | { readonly state: FiscalConsultState.NOT_FOUND }
 
 export interface VoidConsultResult {
   readonly state: FiscalVoidConsultState

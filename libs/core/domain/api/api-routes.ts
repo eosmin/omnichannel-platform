@@ -317,7 +317,10 @@ export const ApiRoutes = {
       end: '/fiscal/contingency/end',
       list: '/fiscal/contingencies',
       report: (id: string) => `/fiscal/contingencies/${id}/report`,
-      abandon: (id: string) => `/fiscal/contingencies/${id}/abandon`
+      abandon: (id: string) => `/fiscal/contingencies/${id}/abandon`,
+      // GET one lot of a contingency with its report for the accountant; POST /abandon gives it up as an incident (D16-B)
+      batch: (id: string) => `/fiscal/contingency-batches/${id}`,
+      batchAbandon: (id: string) => `/fiscal/contingency-batches/${id}/abandon`
     },
     documents: {
       list: '/fiscal/documents',

@@ -18,6 +18,7 @@ import {
 import {
   FiscalAuthorityProbeOutcome,
   FiscalBatchLimits,
+  FiscalBatchSettledStatuses,
   FiscalBatchStatus,
   FiscalContingencyAlertKind,
   FiscalContingencyAttachResult,
@@ -1499,7 +1500,7 @@ export class FiscalContingencyService {
         where: {
           organizationId,
           contingencyId,
-          status: { not: FiscalBatchStatus.PROCESSED }
+          status: { notIn: [...FiscalBatchSettledStatuses] }
         },
         select: { id: true, sendAttempts: true, consultAttempts: true },
         orderBy: { sequence: 'asc' }
@@ -1528,6 +1529,26 @@ export class FiscalContingencyService {
     })
   }
 
+  // How long a lot waits between two questions to the authority (D16-B): up to 400 lots of a contingency may ask at once, and one question each
+  // minute from every one of them would be 400 requests a minute for hours. The authority is asked at most one question for each
+  // `CONSULT_SPACING_MS` for the whole contingency: each lot that is still asking waits for the number of them times that, never less than the
+  // minute a lot of 100 documents needs to be answered.
+  async consultDelayMs(organizationId: string, contingencyId: string): Promise<number> {
+    const asking = await this.unit(organizationId, () =>
+      this.prisma.client.fiscalContingencyBatch.count({
+        where: {
+          organizationId,
+          contingencyId,
+          status: FiscalBatchStatus.RECEIVED
+        }
+      })
+    )
+    return Math.max(
+      FiscalBatchLimits.CONSULT_DELAY_MS,
+      asking * FiscalBatchLimits.CONSULT_SPACING_MS
+    )
+  }
+
   // A document held in a lot whose job is gone (the attempts of the whole window were spent, the queue lost it) asks the lot again: the
   // nightly check finds the document stalled, its job comes here, and the lot gets its next step. A lot that is finished asks nothing.
   async askBatch(organizationId: string, batchId: string): Promise<void> {
@@ -1536,6 +1557,8 @@ export class FiscalContingencyService {
         where: { id: batchId, organizationId },
         select: {
           status: true,
+          contingencyId: true,
+          contingency: { select: { windowEndsAt: true } },
           sendAttempts: true,
           consultAttempts: true,
           sentAt: true,
@@ -1543,13 +1566,22 @@ export class FiscalContingencyService {
         }
       })
     )
-    if (lot === null || (lot.status as FiscalBatchStatus) === FiscalBatchStatus.PROCESSED) return
+    if (lot === null || FiscalBatchSettledStatuses.includes(lot.status as FiscalBatchStatus)) return
     // A lot that is being asked about at its own pace has its next question waiting: a document found stalled does not ask out of turn
     const last = lot.consultedAt ?? lot.sentAt
     if (
       (lot.status as FiscalBatchStatus) === FiscalBatchStatus.RECEIVED &&
       last !== null &&
-      Date.now() - last.getTime() < 2 * FiscalBatchLimits.CONSULT_DELAY_MS
+      Date.now() - last.getTime() <
+        2 * (await this.consultDelayMs(organizationId, lot.contingencyId))
+    ) {
+      return
+    }
+    // A lot past the time it is asked about has nothing to start again: a person gives it up
+    const endsAt = lot.contingency.windowEndsAt
+    if (
+      endsAt !== null &&
+      Date.now() > endsAt.getTime() + FiscalBatchLimits.CONSULT_AFTER_WINDOW_MS
     ) {
       return
     }
@@ -1558,7 +1590,11 @@ export class FiscalContingencyService {
     if (consultAttempts >= FiscalBatchLimits.CONSULT_MAX_ATTEMPTS) {
       await this.unit(organizationId, () =>
         this.prisma.client.fiscalContingencyBatch.updateMany({
-          where: { id: batchId, organizationId, status: { not: FiscalBatchStatus.PROCESSED } },
+          where: {
+            id: batchId,
+            organizationId,
+            status: { notIn: [...FiscalBatchSettledStatuses] }
+          },
           data: { consultAttempts: 0 }
         })
       )
