@@ -2,6 +2,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 
 import type { INestApplication } from '@nestjs/common'
+import pg from 'pg'
 import supertest from 'supertest'
 
 import { ChannelOAuthConfig } from '@platform/channels/connections'
@@ -17,7 +18,12 @@ import { AuditAction } from '@platform/core/audit'
 import { Permissions, RoleNames, TenantHeaders } from '@platform/core/auth'
 import { ConsentPurposes } from '@platform/core/compliance'
 import { signUnsubscribeToken, UnsubscribeScopes } from '@platform/core/crypto'
-import type { OwnerClient } from '@platform/core/database-testing'
+import {
+  connectionUrls,
+  DatabaseRoles,
+  rlsEnforcementRequested,
+  type OwnerClient
+} from '@platform/core/database-testing'
 import {
   CarrierId,
   ChannelIds,
@@ -358,6 +364,25 @@ async function createReceiptOf(
   return { orderLineId: orderLine.id, receiptId, receiptLineId }
 }
 // What the rows reached through their order are checked with (see the cases below)
+// A purchase from an excluded subject with its one concept, written as the owner (one statement, so the check of the total, deferred to the
+// commit, sees the header and its concept together)
+const purchaseOfExcludedLine = new Map<string, string>()
+async function createExcludedPurchaseOf(
+  owner: OwnerClient,
+  storeId: string
+): Promise<{ id: string; lineId: string }> {
+  const organizationId = await organizationOfStore(owner, storeId)
+  const id = randomUUID()
+  const lineId = randomUUID()
+  await owner.$executeRaw`
+    WITH header AS (
+      INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+      VALUES (${id}, ${organizationId}, ${`isolation-${id}`}, '2026-11-01'::date, '2', decode('01' || repeat('00', 40), 'hex'), 1000, 0, 100, '1', '2', '2', '1', 'isolation-suite')
+      RETURNING id, organization_id)
+    INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
+    SELECT ${lineId}, organization_id, id, 1, 'service', 'service', 1000 FROM header`
+  return { id, lineId }
+}
 const purchaseRowChecks: Omit<IsolationResource, 'name' | 'create'> = {
   scope: 'organization',
   readPath: purchaseOrderPathOf(ApiRoutes.purchaseOrders.byId),
@@ -2205,6 +2230,58 @@ const resources: IsolationResource[] = [
       return { id: row.id }
     },
     ...purchaseRowChecks
+  },
+  // A purchase from an excluded subject (D20b): the organization's, with its own routes; no route changes it (the database refuses any change)
+  {
+    name: 'excludedSubjectPurchase',
+    create: async (owner, { storeId }) => ({
+      id: (await createExcludedPurchaseOf(owner, storeId)).id
+    }),
+    scope: 'organization',
+    readPath: ApiRoutes.excludedSubjectPurchases.byId,
+    listPath: ApiRoutes.excludedSubjectPurchases.list,
+    untouched: async (owner, id) =>
+      (await owner.excludedSubjectPurchase.count({
+        where: { id, incomeTaxWithheldCents: 100, amountCents: 1000 }
+      })) === 1,
+    creation: {
+      path: ApiRoutes.excludedSubjectPurchases.create,
+      body: name => ({
+        idempotencyKey: `iso-${randomUUID()}`,
+        purchasedOn: new Date().toISOString().slice(0, 10),
+        seller: { documentType: '2', documentNumber: '012345678', name },
+        operationType: '1',
+        expenseClass: '2',
+        sector: '2',
+        costType: '1',
+        lines: [{ description: 'service', kind: 'service', amountCents: 1000 }]
+      }),
+      strict: true,
+      countIn: async (owner, storeId) =>
+        owner.excludedSubjectPurchase.count({
+          where: { organizationId: await organizationOfStore(owner, storeId) }
+        }),
+      storeOf: async (owner, id) =>
+        (
+          await owner.excludedSubjectPurchase.findUnique({
+            where: { id },
+            select: { organizationId: true }
+          })
+        )?.organizationId ?? null
+    }
+  },
+  // The one concept of a purchase from an excluded subject: no route of its own, it is read through its purchase
+  {
+    name: 'excludedSubjectPurchaseLine',
+    create: async (owner, { storeId }) => {
+      const made = await createExcludedPurchaseOf(owner, storeId)
+      purchaseOfExcludedLine.set(made.lineId, made.id)
+      return { id: made.lineId }
+    },
+    scope: 'organization',
+    readPath: id => ApiRoutes.excludedSubjectPurchases.byId(purchaseOfExcludedLine.get(id) ?? id),
+    untouched: async (owner, id) =>
+      (await owner.excludedSubjectPurchaseLine.count({ where: { id, amountCents: 1000 } })) === 1
   },
   // What an exported annex of purchases held (D4b-2): append-only rows of the organization that no route reads or changes; the only route that
   // touches what they protect is the change of the document of a receipt, reached through its order like the receipt it names. Another
@@ -5565,6 +5642,74 @@ describe('Tenant isolation', () => {
 
       expect(moved.status).toBe(200)
       expect((moved.body as { storeId: string }).storeId).toBe(ctx.storeA.id)
+    })
+  })
+
+  // A lot of the documents of a reported contingency (D16) is the organization's and has no route of its own in this step (the worker writes it), so
+  // the checks of the resources, which go through a route, cannot run on it (scripts/isolation-exemptions.ts says so). `fiscalContingencyBatch`
+  // is read here as the role of the app in the context of each organization: the own one reads and changes its lot, and, with the policies
+  // enforced (TEST_RLS_ENFORCE=1, where the policies bind the real tables), another organization reads and changes none of it.
+  describe('the lots of a contingency of an organization', () => {
+    const raw = new pg.Client({ connectionString: connectionUrls().owner })
+    beforeAll(async () => {
+      await raw.connect()
+    })
+    afterAll(async () => {
+      await raw.end().catch(() => undefined)
+    })
+
+    async function asApp(organizationId: string, sql: string, values: unknown[]): Promise<number> {
+      await raw.query('BEGIN')
+      try {
+        await raw.query(`SET LOCAL ROLE ${DatabaseRoles.APP}`)
+        await raw.query(
+          "SELECT set_config('app.store_ids', $1, true), set_config('app.organization_ids', $2, true)",
+          [ctx.storeA.id, organizationId]
+        )
+        return (await raw.query(sql, values)).rowCount ?? 0
+      } finally {
+        await raw.query('ROLLBACK').catch(() => undefined)
+      }
+    }
+
+    it('are read and changed by their own organization, and by no other when the policies bind', async () => {
+      const contingency = await owner.fiscalContingency.create({
+        data: {
+          organizationId: ctx.orgA.id,
+          providerId: 'simulator',
+          environment: 'sandbox',
+          status: 'reported',
+          origin: 'user',
+          reason: 'iso',
+          eventCode: randomUUID(),
+          startedAt: new Date(Date.now() - 3_000),
+          endedAt: new Date(Date.now() - 2_000),
+          reportedAt: new Date(Date.now() - 1_000),
+          windowEndsAt: new Date(Date.now() + 3_600_000)
+        },
+        select: { id: true }
+      })
+      const lot = await owner.fiscalContingencyBatch.create({
+        data: {
+          organizationId: ctx.orgA.id,
+          contingencyId: contingency.id,
+          sequence: 1,
+          sendId: randomUUID(),
+          documentCount: 1,
+          lastError: 'iso_error'
+        },
+        select: { id: true }
+      })
+      const read = 'SELECT 1 FROM fiscal_contingency_batches WHERE id = $1'
+      const change = "UPDATE fiscal_contingency_batches SET last_error = 'hacked' WHERE id = $1"
+      expect(await asApp(ctx.orgA.id, read, [lot.id])).toBe(1)
+      if (rlsEnforcementRequested()) {
+        expect(await asApp(ctx.orgB.id, read, [lot.id])).toBe(0)
+        expect(await asApp(ctx.orgB.id, change, [lot.id])).toBe(0)
+      }
+      expect(
+        (await owner.fiscalContingencyBatch.findUniqueOrThrow({ where: { id: lot.id } })).lastError
+      ).toBe('iso_error')
     })
   })
 

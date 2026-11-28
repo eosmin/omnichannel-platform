@@ -253,6 +253,8 @@ export const AuditAction = {
   FISCAL_CONTINGENCY_ENTERED: 'fiscal.contingency_entered',
   FISCAL_CONTINGENCY_ENDED: 'fiscal.contingency_ended',
   FISCAL_CONTINGENCY_REPORTED: 'fiscal.contingency_reported',
+  FISCAL_BATCH_SENT: 'fiscal.batch_sent',
+  FISCAL_BATCH_PROCESSED: 'fiscal.batch_processed',
   FISCAL_CONTINGENCY_REPORT_ASKED: 'fiscal.contingency_report_asked',
   // A person gives up the report of a contingency: its documents go out the normal way
   FISCAL_CONTINGENCY_ABANDONED: 'fiscal.contingency_abandoned',
@@ -287,6 +289,7 @@ export const AuditAction = {
   // The document of a receipt that an exported annex held, changed on purpose: the previous and the current values, the reason, the months
   PURCHASE_RECEIPT_DOCUMENT_RECTIFIED: 'purchase_receipt.document_rectified',
   PURCHASE_ORDER_CLOSED: 'purchase_order.closed',
+  EXCLUDED_SUBJECT_PURCHASE_RECORDED: 'excluded_subject_purchase.recorded',
   PURCHASE_ORDER_CANCELLED: 'purchase_order.cancelled',
   SUPPLIER_PAID: 'supplier.paid',
   SUPPLIER_PAYMENT_VOIDED: 'supplier.payment_voided',
