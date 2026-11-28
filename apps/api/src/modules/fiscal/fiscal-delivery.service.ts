@@ -227,9 +227,11 @@ export class FiscalDeliveryService {
       return 'skipped'
     }
     if (document.deliveries.length > 0) return 'delivered'
-    const { order } = document
+    // The invoice of an excluded subject (no order, no customer) is not delivered by the system: its files are taken from the evidence route
+    const { order, orderId } = document
+    if (order === null || orderId === null) return 'skipped'
     return {
-      orderId: document.orderId,
+      orderId,
       providerId: document.providerId,
       orderNumber: order.orderNumber,
       conversationId: order.conversationId,

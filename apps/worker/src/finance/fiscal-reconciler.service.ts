@@ -227,10 +227,13 @@ export class FiscalReconciler {
     issueOn: FiscalIssueOn
   ): Promise<'queued' | 'exists' | 'declined'> {
     if (item.kind === FiscalSweepKind.SALE_WITHOUT_DOCUMENT) {
+      // A sale finding always names its order
+      const { orderId } = item
+      if (orderId === null) return 'declined'
       let documentId: string | null
       try {
         documentId = await inSavepoint(() =>
-          this.documents.createForOrder(organizationId, item.orderId, issueOn)
+          this.documents.createForOrder(organizationId, orderId, issueOn)
         )
       } catch (error) {
         // The listener of the sale made it between the sweep's read and its insert: the unique index of the live sale document says so

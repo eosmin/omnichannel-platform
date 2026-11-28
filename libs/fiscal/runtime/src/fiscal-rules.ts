@@ -33,10 +33,13 @@ import type {
 // is no sale and never carries an entry. The link is made by this key, never by copying amounts.
 export function entryKeyOfDocument(doc: {
   kind: string
-  orderId: string
+  orderId: string | null
   returnId: string | null
 }): string | null {
-  if (doc.kind === (FiscalDocumentKind.REMISSION_NOTE as string)) return null
+  // The invoice of an excluded subject has no order and no sale entry: its posting is the books' own (Step 4B.6)
+  if (doc.kind === (FiscalDocumentKind.REMISSION_NOTE as string) || doc.orderId === null) {
+    return null
+  }
   if (doc.kind !== (FiscalDocumentKind.CREDIT_NOTE as string)) {
     return FinancePostingKey.ORDER_SALE(doc.orderId)
   }
@@ -336,6 +339,13 @@ export interface FiscalSale {
 
 const amount = (value: unknown): number =>
   typeof value === 'number' && Number.isSafeInteger(value) ? value : 0
+
+// The income tax withheld that an invoice of an excluded subject was made with, kept in its snapshot: null when the snapshot has none (a figure
+// that is not a whole number of cents is none)
+export function withheldOfSnapshot(parts: Readonly<Record<string, unknown>>): number | null {
+  const value = parts['withheldIncomeTaxCents']
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
 
 export function saleOf(
   doc: { totalCents: number; taxCents: number },

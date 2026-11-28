@@ -37,7 +37,9 @@ const receiverSchema = z.object({
 const documentSchema = z.object({
   id: z.string(),
   storeId: z.string(),
-  orderId: z.string(),
+  // Null for the invoice of an excluded subject, which is made for a purchase and not for an order
+  orderId: z.string().nullable(),
+  purchaseId: z.string().nullable(),
   kind: z.enum(FiscalDocumentKind),
   // A remission note: the guide it backs; null for every other kind
   shipmentId: z.string().nullable(),

@@ -160,7 +160,11 @@ export class FiscalHandDeliveryService {
     const delivery = document.deliveries[0] ?? null
     // A repeat is the same record, whatever became of the document since (the answer to a request that was lost)
     if (delivery !== null && delivery.route === String(FiscalDeliveryRoute.MANUAL)) return null
-    if (document.status !== String(FiscalDeliveryOwedStatus[body.subject])) {
+    // The invoice of an excluded subject has no customer to deliver to: its files are taken from the evidence route and handed over by the person
+    if (
+      document.orderId === null ||
+      document.status !== String(FiscalDeliveryOwedStatus[body.subject])
+    ) {
       throw resourceConflict('the files of this document are not owed to a receiver', {
         reason: FiscalConflictReasons.DELIVERY_NOT_OWED
       })

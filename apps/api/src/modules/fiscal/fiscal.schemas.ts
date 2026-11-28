@@ -8,6 +8,8 @@ import {
   fiscalReceiverPatchSchema,
   fiscalDeliveryQuerySchema,
   handOverFiscalDeliverySchema,
+  type IssueExcludedSubjectInvoiceBody,
+  issueExcludedSubjectInvoiceSchema,
   FiscalSweepKind,
   FiscalSweepLimits,
   listFiscalDocumentsQuerySchema,
@@ -64,3 +66,7 @@ export const annexQuerySchema = z.strictObject({
   month: queryIntSchema(1, 12)
 })
 export type AnnexQuery = z.output<typeof annexQuerySchema>
+
+// The invoice of an excluded subject made from a record of the purchases (D20c): the seller's address and how it was paid; the seller itself is the record's
+export const issuePurchaseInvoiceSchema = issueExcludedSubjectInvoiceSchema
+export type IssuePurchaseInvoiceBody = IssueExcludedSubjectInvoiceBody

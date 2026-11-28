@@ -43,7 +43,8 @@ import {
   saleAddsUp,
   shippingTaxFits,
   saleOf,
-  sameIssuer
+  sameIssuer,
+  withheldOfSnapshot
 } from './fiscal-rules'
 
 describe('the entry of the books a fiscal document belongs to', () => {
@@ -60,6 +61,23 @@ describe('the entry of the books a fiscal document belongs to', () => {
     expect(
       entryKeyOfDocument({ kind: FiscalDocumentKind.REMISSION_NOTE, orderId: 'o1', returnId: null })
     ).toBeNull()
+  })
+
+  it('is none for the invoice of an excluded subject: it has no order and no sale entry', () => {
+    expect(
+      entryKeyOfDocument({ kind: FiscalDocumentKind.PURCHASE, orderId: null, returnId: null })
+    ).toBeNull()
+  })
+})
+
+describe('the withholding kept in the snapshot of an invoice of an excluded subject', () => {
+  it('is the whole number of cents the snapshot holds, and none when it holds anything else', () => {
+    expect(withheldOfSnapshot({ withheldIncomeTaxCents: 2000 })).toBe(2000)
+    expect(withheldOfSnapshot({ withheldIncomeTaxCents: 0 })).toBe(0)
+    for (const bad of [undefined, null, '2000', -1, 1.5, Number.NaN, Number.MAX_VALUE]) {
+      expect(withheldOfSnapshot({ withheldIncomeTaxCents: bad })).toBeNull()
+    }
+    expect(withheldOfSnapshot({})).toBeNull()
   })
 })
 

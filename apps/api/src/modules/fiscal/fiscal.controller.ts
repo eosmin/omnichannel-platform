@@ -61,6 +61,8 @@ import {
   putIssuerSchema,
   type ReconciliationQuery,
   reconciliationQuerySchema,
+  type IssuePurchaseInvoiceBody,
+  issuePurchaseInvoiceSchema,
   type ReceiverPatchBody,
   receiverPatchSchema,
   type VoidDocumentBody,
@@ -346,6 +348,36 @@ export class FiscalController {
     )
     await this.enqueueAfterCommit(organization.id, documentId, retried.submission, retried.released)
     return { data: { queued: true } }
+  }
+
+  // The invoice of an excluded subject (type 14) of a record of the purchases (D20c), issued in the store of X-Store-Id: the record is the
+  // organization's, the document belongs to that store and is read and acted on by who reaches it. Both permissions: the first to issue a
+  // fiscal document, the second to open a record that holds a natural person's identity. A record that has a live invoice in another store
+  // answers a conflict that says no more; in this store it answers the same document (a request that was lost can be asked again).
+  @RequirePermissions(Permissions.FISCAL_MANAGE, Permissions.FINANCE_MANAGE_PURCHASES)
+  @NoStore()
+  @NoTenantTransaction(
+    "writes a document of the store of the header in a unit of its own, in the context of the whole organization: the record of the purchase is the organization's and the document takes its number from the organization's sequence"
+  )
+  @Post(ApiRoutes.excludedSubjectPurchases.invoice(':id'))
+  @HttpCode(HttpStatusCodes.CREATED)
+  async issuePurchaseInvoice(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', id()) purchaseId: string,
+    @Body(new ZodValidationPipe(issuePurchaseInvoiceSchema)) body: IssuePurchaseInvoiceBody,
+    @Req() req: AuthenticatedRequest
+  ): Promise<{ data: FiscalDocumentView }> {
+    const made = await this.documents.createForExcludedSubjectPurchase(
+      organization.id,
+      store.id,
+      purchaseId,
+      body,
+      actorOf(user, store, req)
+    )
+    if (made.created) await this.enqueueAfterCommit(organization.id, made.id, made.submission)
+    return { data: await this.documents.viewOf(organization.id, made.id) }
   }
 
   // A document that may be at the issuer it was made with, which was changed since: a person who checked with the authority that it is

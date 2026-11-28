@@ -249,6 +249,8 @@ export const AuditAction = {
   FISCAL_DOCUMENT_RECEIVER_CHANGED: 'fiscal.document_receiver_changed',
   FISCAL_DOCUMENT_VOIDED: 'fiscal.document_voided',
   FISCAL_DOCUMENT_REPLACED: 'fiscal.document_replaced',
+  // The invoice of an excluded subject was made from a record of the purchases (D20c): ids only, never the seller
+  FISCAL_PURCHASE_INVOICE_ISSUED: 'fiscal.purchase_invoice_issued',
   // A contingency of the issuer (Step 4B.7c-7): opened (by a person or by the lifecycle), ended, and reported to the authority
   FISCAL_CONTINGENCY_ENTERED: 'fiscal.contingency_entered',
   FISCAL_CONTINGENCY_ENDED: 'fiscal.contingency_ended',

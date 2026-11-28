@@ -250,7 +250,7 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     organizationId: id,
     storeId: id,
     documentId: id,
-    orderId: id,
+    orderId: id.nullable(),
     reason: z.string().max(FiscalLimits.REASON_MAX_LENGTH)
   }),
   // A fiscal document was accepted: its receiver is owed the files. Ids only
@@ -258,21 +258,21 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     organizationId: id,
     storeId: id,
     documentId: id,
-    orderId: id
+    orderId: id.nullable()
   }),
   // A fiscal document was voided: its receiver is owed the event of the invalidation. Ids only
   [Events.FISCAL_DOCUMENT_VOIDED]: z.object({
     organizationId: id,
     storeId: id,
     documentId: id,
-    orderId: id
+    orderId: id.nullable()
   }),
   // A fiscal document ran out of attempts while it waited for the provider: ids and the count
   [Events.FISCAL_DOCUMENT_STUCK]: z.object({
     organizationId: id,
     storeId: id,
     documentId: id,
-    orderId: id,
+    orderId: id.nullable(),
     attempts: z.number().int().min(1)
   }),
   // The window to send again a refused document is closing or over: ids and whether it is over
@@ -280,7 +280,7 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     organizationId: id,
     storeId: id,
     documentId: id,
-    orderId: id,
+    orderId: id.nullable(),
     expired: z.boolean()
   }),
   // The window to send again an invalidation the authority refused: the same ids and whether it is over
@@ -288,7 +288,7 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     organizationId: id,
     storeId: id,
     documentId: id,
-    orderId: id,
+    orderId: id.nullable(),
     expired: z.boolean()
   }),
   // A sale document disagrees with its entry: the organization, one document and how many

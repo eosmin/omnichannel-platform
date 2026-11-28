@@ -28,7 +28,8 @@ const IDEMPOTENT = [
   ],
   ['20270213100000_fiscal_void_event.rollback.sql', 'fiscal_documents', 'void_event_encrypted'],
   ['20270214100000_fiscal_contingency_batch.rollback.sql', 'fiscal_documents', 'batch_id'],
-  ['20270221100000_orders_exchange_credit_mode.rollback.sql', 'orders', 'exchange_credit_mode']
+  ['20270221100000_orders_exchange_credit_mode.rollback.sql', 'orders', 'exchange_credit_mode'],
+  ['20270223100000_fiscal_purchase_document.rollback.sql', 'fiscal_documents', 'purchase_id']
 ] as const
 
 // The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away
@@ -329,6 +330,53 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(
         (await client.query(`SELECT 1 FROM fiscal_documents WHERE id = 'rb-doc-b'`)).rowCount
       ).toBe(1)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
+  // The rollback of the invoice of an excluded subject: with no such invoice it takes the column, the checks and the index away, gives order_id its
+  // NOT NULL again and the guard and the scope trigger their former forms, and runs a second time on the result; with ONE such invoice it refuses on
+  // purpose (a fiscal document is legal evidence and is never dropped) and changes nothing. Rows are written with the triggers off for the
+  // transaction, never committed.
+  it('20270223100000_fiscal_purchase_document.rollback.sql refuses while an invoice of an excluded subject exists, and runs twice when none does', async () => {
+    const sql = body('20270223100000_fiscal_purchase_document.rollback.sql')
+    const namesPurchase = async (fn: string): Promise<boolean> =>
+      (
+        await client.query<{ named: boolean }>(
+          `SELECT prosrc LIKE '%purchase%' AS named FROM pg_proc WHERE proname = $1`,
+          [fn]
+        )
+      ).rows[0]?.named === true
+    const orderRequired = async (): Promise<boolean> =>
+      (
+        await client.query<{ required: boolean }>(
+          `SELECT attnotnull AS required FROM pg_attribute WHERE attrelid = to_regclass('fiscal_documents') AND attname = 'order_id'`
+        )
+      ).rows[0]?.required === true
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      expect(await hasColumn('fiscal_documents', 'purchase_id')).toBe(true)
+      expect(await namesPurchase('fiscal_document_guard')).toBe(true)
+      expect(await namesPurchase('check_fiscal_document_scope')).toBe(true)
+      expect(await orderRequired()).toBe(false)
+      await client.query('SAVEPOINT with_invoice')
+      await client.query(
+        `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, kind, sequence_number, document_type, status, provider_id,
+           environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
+         VALUES ('rb-doc-p', 'o', 's', NULL, 'rb-purchase', 'purchase', 987654323, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+      )
+      await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
+      await client.query('ROLLBACK TO SAVEPOINT with_invoice')
+      // Nothing was touched by the refusal
+      expect(await hasColumn('fiscal_documents', 'purchase_id')).toBe(true)
+      await client.query(sql)
+      expect(await hasColumn('fiscal_documents', 'purchase_id')).toBe(false)
+      expect(await namesPurchase('fiscal_document_guard')).toBe(false)
+      expect(await namesPurchase('check_fiscal_document_scope')).toBe(false)
+      expect(await orderRequired()).toBe(true)
       await client.query(sql)
     } finally {
       await client.query('ROLLBACK')

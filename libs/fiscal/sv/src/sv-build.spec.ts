@@ -1186,6 +1186,31 @@ describe('the invoice of an excluded subject (14)', () => {
     })
   })
 
+  it('reads the kind of a purchase line in the words of core (goods or service) and keeps the catalog numbers a sale uses', () => {
+    const line = (itemKind: string | null) =>
+      purchase({
+        lines: [
+          {
+            description: 'Transporte',
+            quantity: 1,
+            unitPriceCents: 3750,
+            taxRateBps: null,
+            taxCents: 0,
+            totalCents: 3750,
+            taxTreatment: null,
+            itemKind
+          }
+        ]
+      })
+    const kindOf = (itemKind: string | null) =>
+      payloadOf(line(itemKind))['cuerpoDocumento'][0]?.['tipoItem']
+    expect(kindOf('service')).toBe(2)
+    expect(kindOf('goods')).toBe(1)
+    expect(kindOf('2')).toBe(2)
+    expect(kindOf(null)).toBe(1)
+    expect(kindOf('unknown')).toBe(1)
+  })
+
   it('subtracts the withholding the caller states from what is paid, and refuses a purchase that does not state one', () => {
     const withheld = payloadOf(
       purchase({

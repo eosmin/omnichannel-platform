@@ -156,6 +156,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { allDirectoryRows } from '../helpers/directory'
+import { orderOf } from '../helpers/fiscal-order'
 import { anonymousApi, api, apiWithoutStore } from '../helpers/http'
 import {
   type IsolationCheck,
@@ -2021,6 +2022,50 @@ const resources: IsolationResource[] = [
       return row?.status === 'queued' && row.attempts === 0 && row.rejectionReason === null
     }
   },
+  // The invoice of an excluded subject (D20c): a fiscal document of a store made for a purchase and no order. It is read and acted on through the
+  // routes of the fiscal documents, which answer 404 to another organization and to a store where the person holds no permission
+  {
+    name: 'fiscalDocument',
+    create: async (owner, { storeId }) => {
+      const organizationId = await organizationOfStore(owner, storeId)
+      await ensureFiscalIssuer(owner, organizationId)
+      const purchase = await createExcludedPurchaseOf(owner, storeId)
+      return owner.fiscalDocument.create({
+        data: {
+          organizationId,
+          storeId,
+          orderId: null,
+          purchaseId: purchase.id,
+          kind: 'purchase',
+          sequenceNumber: randomInt(1_000_000, 2_000_000_000),
+          documentType: 'pending',
+          status: 'queued',
+          providerId: 'simulator',
+          environment: 'sandbox',
+          issuerSnapshot: {},
+          linesSnapshot: { lines: [] },
+          receiverEncrypted: Buffer.from('isolation-fixture'),
+          totalCents: 1000,
+          taxCents: 0
+        },
+        select: { id: true }
+      })
+    },
+    readPath: ApiRoutes.fiscal.documents.byId,
+    listPath: ApiRoutes.fiscal.documents.list,
+    modify: {
+      path: ApiRoutes.fiscal.documents.retry,
+      method: 'post',
+      body: {}
+    },
+    untouched: async (owner, id) => {
+      const row = await owner.fiscalDocument.findUnique({
+        where: { id },
+        select: { status: true, attempts: true, rejectionReason: true }
+      })
+      return row?.status === 'queued' && row.attempts === 0 && row.rejectionReason === null
+    }
+  },
   // The delivery of the files of a fiscal document to its receiver (Step 4B.7d): a row of the store of its document, read and recorded by hand
   // through the route of the document. A person who does not reach the document (another organization, or a store where they hold no
   // permission) gets a 404 on both, and the row stays as it was (still not sent, nobody recorded as having handed it over).
@@ -2033,12 +2078,12 @@ const resources: IsolationResource[] = [
           organizationId: await organizationOfStore(owner, storeId),
           storeId,
           documentId: document.id,
-          orderId: (
+          orderId: orderOf(
             await owner.fiscalDocument.findUniqueOrThrow({
               where: { id: document.id },
               select: { orderId: true }
             })
-          ).orderId,
+          ),
           status: 'not_sent',
           route: 'none',
           reason: 'no_channel'
