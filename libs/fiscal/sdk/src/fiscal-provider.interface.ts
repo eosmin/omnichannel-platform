@@ -534,6 +534,26 @@ export interface FiscalAnnexPurchase {
   readonly document: FiscalPurchaseDocumentInput
 }
 
+// What a purchase from an excluded subject gives the annex 5 (D20b-2): the seller as the sealed copy was OPENED (the number of the document and
+// the name: personal data that only the file carries), the day, the amounts and the codes as the person wrote them. Core only reads it; which month
+// it belongs to and which column holds what is the provider's.
+export interface FiscalAnnexExcludedSubjectPurchase {
+  readonly purchaseId: string
+  // The day of the purchase (YYYY-MM-DD), a plain calendar day
+  readonly purchasedOn: string
+  readonly sellerDocumentType: string
+  readonly sellerDocumentNumber: string
+  readonly sellerName: string
+  readonly documentSeries: string | null
+  readonly generationCode: string | null
+  readonly amountCents: number
+  readonly vatWithheldCents: number
+  readonly operationType: string
+  readonly expenseClass: string
+  readonly sector: string
+  readonly costType: string
+}
+
 export interface FiscalAnnexFile {
   // What was left out of the file on purpose and how many, by a code of core (a count, never a row); absent when nothing was
   readonly notices?: Readonly<Record<string, number>>
@@ -609,6 +629,14 @@ export interface FiscalAnnexExporter {
     id: string,
     period: FiscalAnnexPeriod,
     purchases: readonly FiscalAnnexPurchase[]
+  ): FiscalAnnexFile | null
+  // The ids of the annexes made from the purchases from an excluded subject (a subset of `ids`, apart from `purchaseIds`)
+  readonly excludedSubjectIds?: readonly string[]
+  // Pure, required when `excludedSubjectIds` has any: the file of one such annex; null for an id it does not make
+  buildExcludedSubjectPurchases?(
+    id: string,
+    period: FiscalAnnexPeriod,
+    purchases: readonly FiscalAnnexExcludedSubjectPurchase[]
   ): FiscalAnnexFile | null
 }
 

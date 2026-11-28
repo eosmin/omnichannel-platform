@@ -551,7 +551,9 @@ export const SvAnnexIds = {
   // Anexo of voided documents ("Documentos Emitidos Anulados y Extraviados": the voided ones only, a DTE has no lost ones)
   VOIDED: 'voided',
   // Anexo 3: the purchases of the month, made from the receipts of the purchases and not from the documents
-  PURCHASES: 'purchases'
+  PURCHASES: 'purchases',
+  // Anexo 5: the purchases from excluded subjects, made from their own record (casilla 66)
+  EXCLUDED_SUBJECT_PURCHASES: 'purchases-excluded-subject'
 } as const
 
 export const SvAnnex = {
@@ -563,6 +565,7 @@ export const SvAnnex = {
   NUMBER_TAXPAYERS: '1',
   NUMBER_CONSUMERS: '2',
   NUMBER_PURCHASES: '3',
+  NUMBER_EXCLUDED_SUBJECT: '5',
   // The columns of rent (R and S of the annex 1, U and V of the annex 2) exist from this period; before it they hold "0" (p.5 and p.11)
   RENT_COLUMNS_FROM: '2025-01',
   RENT_NOT_APPLICABLE: '0',
@@ -613,7 +616,12 @@ export const SvAnnexErrors = {
   // receipts go with the code, so the staff can find them
   PURCHASE_DOCUMENT: 'annex_purchase_document',
   PURCHASE_SUPPLIER: 'annex_purchase_supplier',
-  PURCHASE_AMOUNTS: 'annex_purchase_amounts'
+  PURCHASE_AMOUNTS: 'annex_purchase_amounts',
+  // The annex 5: a purchase whose seller's document or name the file cannot write, whose document of the DTE is incomplete or malformed, or
+  // whose amount or VAT withheld the column cannot hold (the ids go with the code; never the seller)
+  EXCLUDED_SELLER: 'annex_excluded_subject_seller',
+  EXCLUDED_DOCUMENT: 'annex_excluded_subject_document',
+  EXCLUDED_AMOUNTS: 'annex_excluded_subject_amounts'
 } as const
 
 // The supplier's document in the annex of purchases of the return (manual of annexes F-07 v14, annex 3): the class and the type of the
