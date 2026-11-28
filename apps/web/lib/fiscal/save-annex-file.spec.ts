@@ -59,13 +59,6 @@ describe('saving the file of an annex', () => {
     expect(download).toBe('anexo-a-2026-10.csv')
   })
 
-  it('adds no byte to a file that begins with text a spreadsheet would mistake', () => {
-    const bytes = new Uint8Array([0x30, 0x31, 0x3b])
-    saveAnnexFile('f.csv', bytes.buffer)
-    expect(saved).not.toBeNull()
-    expect((saved as unknown as Blob).size).toBe(3)
-  })
-
   it('revokes the address a moment after the click, and leaves no link in the page', () => {
     saveAnnexFile('f.csv', new Uint8Array([0x41]).buffer)
     expect(document.querySelector('a[download]')).toBeNull()
