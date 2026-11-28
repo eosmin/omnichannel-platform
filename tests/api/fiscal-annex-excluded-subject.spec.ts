@@ -292,7 +292,8 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     await record('A', { purchasedOn: day })
     const cipher = app.get(CredentialCipher)
     const opened = jest.spyOn(cipher, 'openRotating')
-    const limit = jest.replaceProperty(FiscalAnnexLimits, 'MAX_DOCUMENTS', 1)
+    const limits: { MAX_DOCUMENTS: number } = FiscalAnnexLimits
+    const limit = jest.replaceProperty(limits, 'MAX_DOCUMENTS', 1)
     try {
       const { actor } = await reader('annex5-cap')
       const refused = await api(app, actor, ctx.storeA).get(
