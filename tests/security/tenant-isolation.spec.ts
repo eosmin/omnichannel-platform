@@ -1842,6 +1842,56 @@ const resources: IsolationResource[] = [
       return row?.reportAttempts === 3 && row.lastReportError === 'iso_error'
     }
   },
+  // A lot of a reported contingency (D16, D16-B): organization-scoped, reached by its id to read its report and to give it up. A request from
+  // another organization names a lot it does not have: a 404, and the lot stays as it was (not given up, its documents untouched).
+  {
+    name: 'fiscalContingencyBatch',
+    create: async (owner, { storeId }) => {
+      const organizationId = await organizationOfStore(owner, storeId)
+      const contingency = await owner.fiscalContingency.create({
+        data: {
+          organizationId,
+          providerId: 'simulator',
+          environment: 'sandbox',
+          status: 'reported',
+          origin: 'user',
+          reason: 'iso',
+          eventCode: randomUUID(),
+          startedAt: new Date(Date.now() - 4_000),
+          endedAt: new Date(Date.now() - 3_000),
+          reportedAt: new Date(Date.now() - 2_000),
+          windowEndsAt: new Date(Date.now() - 1_000)
+        },
+        select: { id: true }
+      })
+      const made = await owner.fiscalContingencyBatch.create({
+        data: {
+          organizationId,
+          contingencyId: contingency.id,
+          sequence: 1,
+          sendId: randomUUID(),
+          documentCount: 1,
+          lastError: 'iso_error'
+        },
+        select: { id: true }
+      })
+      return { id: made.id }
+    },
+    scope: 'organization',
+    readPath: id => ApiRoutes.fiscal.contingency.batch(id),
+    modify: {
+      path: id => ApiRoutes.fiscal.contingency.batchAbandon(id),
+      method: 'post',
+      body: {}
+    },
+    untouched: async (owner, id) => {
+      const row = await owner.fiscalContingencyBatch.findUnique({
+        where: { id },
+        select: { status: true, abandonedAt: true, lastError: true }
+      })
+      return row?.status === 'pending' && row.abandonedAt === null && row.lastError === 'iso_error'
+    }
+  },
   // The series of correlatives of the fiscal documents (Step 4B.7c-5): the counters of an organization, read through the store of the
   // request and never by an id; no route writes them (the lifecycle of a document does).
   {
@@ -5690,9 +5740,8 @@ describe('Tenant isolation', () => {
     })
   })
 
-  // A lot of the documents of a reported contingency (D16) is the organization's and has no route of its own in this step (the worker writes it), so
-  // the checks of the resources, which go through a route, cannot run on it (scripts/isolation-exemptions.ts says so). `fiscalContingencyBatch`
-  // is read here as the role of the app in the context of each organization: the own one reads and changes its lot, and, with the policies
+  // A lot of the documents of a reported contingency (D16) is the organization's: the case by route is the resource `fiscalContingencyBatch` above
+  // (D16-B). Here the table is read as the role of the app in the context of each organization: the own one reads and changes its lot, and, with the policies
   // enforced (TEST_RLS_ENFORCE=1, where the policies bind the real tables), another organization reads and changes none of it.
   describe('the lots of a contingency of an organization', () => {
     const raw = new pg.Client({ connectionString: connectionUrls().owner })

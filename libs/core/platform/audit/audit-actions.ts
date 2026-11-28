@@ -257,6 +257,8 @@ export const AuditAction = {
   FISCAL_CONTINGENCY_REPORTED: 'fiscal.contingency_reported',
   FISCAL_BATCH_SENT: 'fiscal.batch_sent',
   FISCAL_BATCH_PROCESSED: 'fiscal.batch_processed',
+  // A person gives a lot up as an incident (D16-B): the documents the authority holds are accepted, the others are refused with a way out
+  FISCAL_BATCH_ABANDONED: 'fiscal.batch_abandoned',
   FISCAL_CONTINGENCY_REPORT_ASKED: 'fiscal.contingency_report_asked',
   // A person gives up the report of a contingency: its documents go out the normal way
   FISCAL_CONTINGENCY_ABANDONED: 'fiscal.contingency_abandoned',

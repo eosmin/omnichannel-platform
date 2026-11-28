@@ -130,7 +130,8 @@
           "contingency_closed_by_system": "Contingencia fiscal cerrada al volver la autoridad",
           "contingency_restored": "La autoridad responde: cierra la contingencia fiscal",
           "contingency_probe_halted": "Contingencia fiscal: credenciales rechazadas por la autoridad",
-          "contingency_technical_report": "Contingencia fiscal con más de tres días: informe técnico"
+          "contingency_technical_report": "Contingencia fiscal con más de tres días: informe técnico",
+          "contingency_batch_abandoned": "Se abandonó un lote de una contingencia fiscal"
         }
       },
       "push": {
@@ -1335,6 +1336,10 @@
       "contingency_technical_report": {
         "title": "Una contingencia lleva más de tres días",
         "body": "Una contingencia que dura más de tres días consecutivos exige presentar a la autoridad un informe técnico de contingencia antes de transmitir el evento. Prepáralo con tu contador y presenta el evento después."
+      },
+      "contingency_batch_abandoned": {
+        "title": "Se abandonó un lote de una contingencia",
+        "body": "Se abandonó un lote de documentos de una contingencia. Los documentos que la autoridad ya tenía quedaron aceptados; los demás se rechazaron y aún deben transmitirse. Antes de rehacer un documento rechazado, confirma en el portal de la autoridad que no figura como aceptado. Abre los documentos fiscales para rehacerlos, o lleva el informe del lote a tu contador."
       }
     }
   },

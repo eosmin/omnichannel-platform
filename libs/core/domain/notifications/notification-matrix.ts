@@ -119,6 +119,10 @@ export const NotificationDefaults: Record<NotificationType, NotificationDefault>
     severity: ERROR,
     channels: [IN_APP, EMAIL]
   },
+  [NotificationTypes.FISCAL_CONTINGENCY_BATCH_ABANDONED]: {
+    severity: ERROR,
+    channels: [IN_APP, EMAIL]
+  },
   [NotificationTypes.EXPORT_READY]: { severity: SUCCESS, channels: [IN_APP] },
   [NotificationTypes.EXPORT_FAILED]: { severity: ERROR, channels: [IN_APP] },
   [NotificationTypes.MEDIA_INFECTED]: { severity: WARNING, channels: [IN_APP, PUSH] },
@@ -204,6 +208,7 @@ export const NotificationGroupTypes: Record<NotificationGroup, readonly Notifica
     NotificationTypes.FISCAL_CONTINGENCY_RESTORED,
     NotificationTypes.FISCAL_CONTINGENCY_PROBE_HALTED,
     NotificationTypes.FISCAL_CONTINGENCY_TECHNICAL_REPORT,
+    NotificationTypes.FISCAL_CONTINGENCY_BATCH_ABANDONED,
     NotificationTypes.EXPORT_READY,
     NotificationTypes.EXPORT_FAILED,
     NotificationTypes.MEDIA_INFECTED,

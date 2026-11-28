@@ -77,6 +77,7 @@ export const NotificationTypes = {
   FISCAL_CONTINGENCY_PROBE_HALTED: 'fiscal.contingency_probe_halted',
   // A contingency open for days: the authority asks for a technical report before the event is sent
   FISCAL_CONTINGENCY_TECHNICAL_REPORT: 'fiscal.contingency_technical_report',
+  FISCAL_CONTINGENCY_BATCH_ABANDONED: 'fiscal.contingency_batch_abandoned',
   EXPORT_READY: 'export.ready',
   EXPORT_FAILED: 'export.failed',
   MEDIA_INFECTED: 'media.infected',

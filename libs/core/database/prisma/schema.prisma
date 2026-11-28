@@ -3569,6 +3569,8 @@ model FiscalContingencyBatch {
   sentAt          DateTime? @map("sent_at")
   consultedAt     DateTime? @map("consulted_at")
   processedAt     DateTime? @map("processed_at")
+  abandonedAt     DateTime? @map("abandoned_at") // a person gave the lot up as an incident (D16-B)
+  abandonReason   String?   @map("abandon_reason") // a code of core, never data
   lastError       String?   @map("last_error") // a code, never data
   response        Json? // what the authority answered to the send, capped
   createdAt       DateTime  @default(dbgenerated("(now() AT TIME ZONE 'UTC')")) @map("created_at")

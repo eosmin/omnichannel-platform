@@ -22,6 +22,7 @@ import {
   FiscalContingencyLimits,
   FiscalDeferOutcome,
   FiscalDocumentKind,
+  FiscalBatchSettledStatuses,
   FiscalBatchStatus,
   FiscalDocumentStatus,
   type FiscalEnvironment,
@@ -1999,7 +2000,7 @@ export class FiscalDocumentsService {
           where: { id: batchId, organizationId },
           select: { status: true }
         })
-        if (lot !== null && (lot.status as FiscalBatchStatus) !== FiscalBatchStatus.PROCESSED) {
+        if (lot !== null && !FiscalBatchSettledStatuses.includes(lot.status as FiscalBatchStatus)) {
           return { batched: batchId }
         }
       }
@@ -2143,6 +2144,66 @@ export class FiscalDocumentsService {
       { built, response: result.response, byAuthority: true }
     )
     return true
+  }
+
+  // The documents of a lot a person gave up (D16-B) that the authority does not hold: held ones (queued, or in flight with a claim whose lease is
+  // over) are refused with the reason `batch_abandoned`, which opens the window to make them again (the retry) and counts a new submission (a new
+  // idempotency key; the generation code of a document is stable, `fiscalDocumentUuid`, so a document the authority took later is refused as
+  // already there when it is sent again, never declared twice). They do not stay in the contingency: our team's reading, not a text of the
+  // authority, is that the ordinary road would refuse them for having no event. Nothing is announced
+  // for each one (a lot has up to 100 and the person is told once for the lot). Returns the ids it refused.
+  async refuseAbandonedBatchDocuments(
+    tx: PrismaTransaction,
+    organizationId: string,
+    batchId: string
+  ): Promise<readonly string[]> {
+    const held = await tx.fiscalDocument.findMany({
+      where: {
+        organizationId,
+        batchId,
+        OR: [
+          { status: FiscalDocumentStatus.QUEUED },
+          {
+            status: FiscalDocumentStatus.SUBMITTED,
+            updatedAt: { lt: new Date(Date.now() - FiscalLimits.CLAIM_LEASE_MS) }
+          }
+        ]
+      },
+      select: { id: true },
+      orderBy: { sequenceNumber: 'asc' }
+    })
+    if (held.length === 0) return []
+    await tx.$queryRaw`SELECT id FROM fiscal_documents WHERE organization_id = ${organizationId} AND id = ANY(${held.map(row => row.id)}::text[]) FOR UPDATE`
+    // Read again under the lock: a step of the lot may have decided one of them (accepted it) between the first read and the lock, and a
+    // document the authority accepted is never refused (it would be made again and the sale declared twice)
+    const locked = await tx.fiscalDocument.findMany({
+      where: {
+        organizationId,
+        id: { in: held.map(row => row.id) },
+        OR: [
+          { status: FiscalDocumentStatus.QUEUED },
+          {
+            status: FiscalDocumentStatus.SUBMITTED,
+            updatedAt: { lt: new Date(Date.now() - FiscalLimits.CLAIM_LEASE_MS) }
+          }
+        ]
+      },
+      select: { id: true }
+    })
+    if (locked.length === 0) return []
+    await tx.fiscalDocument.updateMany({
+      where: { organizationId, id: { in: locked.map(row => row.id) } },
+      data: {
+        status: FiscalDocumentStatus.REJECTED,
+        claimToken: null,
+        rejectionReason: FiscalRejectionReasons.BATCH_ABANDONED,
+        rejectedAt: new Date(),
+        rejectionWarnedAt: null,
+        submission: { increment: 1 },
+        attempts: 0
+      }
+    })
+    return locked.map(row => row.id)
   }
 
   private async accept(
@@ -3947,7 +4008,7 @@ export class FiscalDocumentsService {
       where: { id: doc.batchId, organizationId },
       select: { status: true }
     })
-    if (lot !== null && (lot.status as FiscalBatchStatus) !== FiscalBatchStatus.PROCESSED) {
+    if (lot !== null && !FiscalBatchSettledStatuses.includes(lot.status as FiscalBatchStatus)) {
       throw new PlatformException(
         ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
         'the lot of this document is not finished',

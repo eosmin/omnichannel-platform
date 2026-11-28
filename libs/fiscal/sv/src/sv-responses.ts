@@ -15,6 +15,12 @@ export const SvTransientCodes: ReadonlySet<number> = new Set([22, 99, 101])
 // accepted before an answer was lost gets when it is sent again. It is not a refusal of the document: the authority is asked about it.
 export const SvDuplicateCodes: ReadonlySet<number> = new Set([4])
 
+// The codes that say the authority has NO document with that generation code (the answer to a consultation of a document it never received).
+// **[TO CONFIRM IN THE SANDBOX, 4B.7c-6b]** the manual documents none, so the set is EMPTY: a consultation never proves the absence of a document
+// (a rate limit, a page, a refused login or an unknown refusal are not proof), and giving a lot up, which refuses the documents it finds absent,
+// answers `authority_unreachable` for them until a code is learned here, in one place.
+export const SvNotFoundCodes: ReadonlySet<number> = new Set<number>()
+
 // The codes that, with the field `identificacion.codigoGeneracion` in the answer, say the refusal is about the generation code of the event itself:
 // 4 (a record with that value exists), 6 (the value is not valid) and 25 (Manual Tecnológico, tables of response codes). **[TO CONFIRM IN THE
 // SANDBOX]** where the answer names the field (`observaciones` and `descripcionMsg` are read).
