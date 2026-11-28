@@ -693,7 +693,7 @@ describe('The contingency sent in lots (D16)', () => {
     it('accepts what the authority holds and refuses the rest with a way out: the send answer was lost, so the document it took is never refused', async () => {
       const { made, lot } = await pendingPastWindow()
       asked.consultOne = index =>
-        index === 0 ? ACCEPTED_BY_AUTHORITY(index) : { state: FiscalConsultState.UNKNOWN }
+        index === 0 ? ACCEPTED_BY_AUTHORITY(index) : { state: FiscalConsultState.NOT_FOUND }
       const answer = await give(lot.id)
       expect(answer.status).toBe(OK)
       const report = (answer.body as { data: { status: string; counts: Record<string, number> } })
@@ -741,7 +741,7 @@ describe('The contingency sent in lots (D16)', () => {
 
     it('makes the refused document again: it leaves the contingency and goes out alone, as any other document', async () => {
       const { made, lot } = await pendingPastWindow()
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       expect((await give(lot.id)).status).toBe(OK)
       const refusedId = made.documentIds[0] as string
       const retried = await asAdminA().post(ApiRoutes.fiscal.documents.retry(refusedId)).send({})
@@ -777,7 +777,7 @@ describe('The contingency sent in lots (D16)', () => {
           { index: 0, outcome: FiscalSubmitOutcome.ACCEPTED, externalNumber: 'EXT-BY-LOT' }
         ]
       })
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       expect((await give(lot.id)).status).toBe(OK)
       expect((await row(made.documentIds[0] as string)).externalNumber).toBe('EXT-BY-LOT')
       expect(asked.calls).toBe(1)
@@ -791,7 +791,7 @@ describe('The contingency sent in lots (D16)', () => {
       asked.consultOne = index =>
         index === 0
           ? { state: FiscalConsultState.REJECTED, reason: '802' }
-          : { state: FiscalConsultState.UNKNOWN }
+          : { state: FiscalConsultState.NOT_FOUND }
       const answer = await give(lot.id)
       expect(answer.status).toBe(OK)
       expect(await row(made.documentIds[0] as string)).toMatchObject({
@@ -805,6 +805,28 @@ describe('The contingency sent in lots (D16)', () => {
       asked.consultOne = () => {
         throw new Error('the authority is down')
       }
+      const answer = await give(lot.id)
+      expect(answer.status).toBe(409)
+      expect(reasonOf(answer.body)).toBe('authority_unreachable')
+      expect(await lotRow(lot.id)).toMatchObject({
+        status: FiscalBatchStatus.PENDING,
+        abandonedAt: null
+      })
+      for (const id of made.documentIds) {
+        expect((await row(id)).status).toBe(FiscalDocumentStatus.QUEUED)
+      }
+      expect(
+        alerts.filter(alert => alert.kind === FiscalContingencyAlertKind.BATCH_ABANDONED)
+      ).toHaveLength(0)
+    })
+
+    it('changes NOTHING when the authority answers "I do not know" about a document (a rate limit, a page, a refused login): that is not proof it lacks it', async () => {
+      const { made, lot } = await pendingPastWindow()
+      // The first document is found absent, the second is "I do not know": the lot is not given up and not even the first is refused
+      asked.consultOne = index =>
+        index === 0
+          ? { state: FiscalConsultState.NOT_FOUND }
+          : { state: FiscalConsultState.UNKNOWN }
       const answer = await give(lot.id)
       expect(answer.status).toBe(409)
       expect(reasonOf(answer.body)).toBe('authority_unreachable')
@@ -864,7 +886,7 @@ describe('The contingency sent in lots (D16)', () => {
           updatedAt: new Date(Date.now() - 3_600_000)
         }
       })
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       const fixed = await give(open.id)
       expect(fixed.status).toBe(OK)
       expect((await lotRow(open.id)).abandonReason).toBe('batch_send_id_already_used')
@@ -913,7 +935,7 @@ describe('The contingency sent in lots (D16)', () => {
           updatedAt: new Date(Date.now() - 3_600_000)
         }
       })
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       const early = await give(lot.id)
       expect(early.status).toBe(409)
       expect(reasonOf(early.body)).toBe('batch_not_abandonable')
@@ -936,7 +958,7 @@ describe('The contingency sent in lots (D16)', () => {
         }
       })
       control.consult = () => ({ state: FiscalBatchConsultState.PENDING })
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       const answer = await give(lot.id)
       expect(answer.status).toBe(409)
       expect(reasonOf(answer.body)).toBe('authority_still_deciding')
@@ -963,7 +985,7 @@ describe('The contingency sent in lots (D16)', () => {
         where: { id: second.id },
         data: { lastError: 'lot_refused', updatedAt: new Date(Date.now() - 3_600_000) }
       })
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       expect((await give(second.id)).status).toBe(OK)
       const [dataId, abandonedId] = made.documentIds as [string, string]
       expect((await row(dataId)).rejectionReason).toBe('802')
@@ -999,7 +1021,7 @@ describe('The contingency sent in lots (D16)', () => {
 
     it('leaves a lot given up as it is when a step that was in flight writes afterwards: a step guarded by the state does nothing, one that is not is refused by the database', async () => {
       const { lot } = await pendingPastWindow()
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       expect((await give(lot.id)).status).toBe(OK)
       const given = await lotRow(lot.id)
       // What a late send or a late question does: it writes only a lot that is still pending or received
@@ -1030,7 +1052,7 @@ describe('The contingency sent in lots (D16)', () => {
 
     it('is a lot nothing asks about again: no send, no question, no job', async () => {
       const { lot } = await pendingPastWindow()
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       expect((await give(lot.id)).status).toBe(OK)
       control.send = { outcome: FiscalBatchSendOutcome.RECEIVED, batchCode: 'NEVER' }
       const before = stepJobs().length
@@ -1042,7 +1064,7 @@ describe('The contingency sent in lots (D16)', () => {
 
     it('gives the accountant the report of the lot: what became of each document, with no receiver and no payload', async () => {
       const { made, lot } = await pendingPastWindow()
-      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      asked.consultOne = () => ({ state: FiscalConsultState.NOT_FOUND })
       await give(lot.id)
       const read = await asAdminA().get(ApiRoutes.fiscal.contingency.batch(lot.id))
       expect(read.status).toBe(OK)

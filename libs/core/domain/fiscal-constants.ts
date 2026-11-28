@@ -393,7 +393,10 @@ export const FiscalBatchLimits = {
   CONSULT_SPACING_MS: 6_000,
   // A lot is asked about until this long after the window to send it closed (the authority answers a lot in minutes, so a lot with no verdict
   // by then is an incident a person gives up); the questions are spaced by the lots that are asking, so a count of them would not bound it
-  CONSULT_AFTER_WINDOW_MS: 6 * 60 * 60 * 1000
+  CONSULT_AFTER_WINDOW_MS: 6 * 60 * 60 * 1000,
+  // The wait between the questions about one document each that giving a lot up asks (up to 100 one after the other): a rate limit of the authority
+  // answers a question that comes too soon with something that is not an answer
+  ABANDON_ASK_SPACING_MS: 250
 } as const
 
 // The errors a lot keeps that are NO grounds to give it up before its window is over: faults that go away by themselves (the authority did not
@@ -719,8 +722,12 @@ export const FiscalPendingDocumentType = 'pending'
 export enum FiscalConsultState {
   ACCEPTED = 'accepted',
   REJECTED = 'rejected',
-  // The provider has no such document: it was never received
-  UNKNOWN = 'unknown'
+  // The provider does not know whether it holds the document (it was never received, or the answer says nothing about it): sending it again is
+  // safe, because one that is there is refused as a duplicate and consulted. It is NOT proof that the authority lacks it.
+  UNKNOWN = 'unknown',
+  // The authority SAYS it does not hold the document (its own answer, not a missing one): the only answer that lets a person give a lot up and
+  // refuse the document. A provider that cannot tell never answers it.
+  NOT_FOUND = 'not_found'
 }
 
 // The parts a series of correlatives can be made of, as the series view names them (what a provider's manifest declares it counts by)

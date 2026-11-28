@@ -730,8 +730,15 @@ export class FiscalBatchService {
         }
       }
     }
+    let asking = 0
     for (const index of heldIndexes) {
       if (verdicts.has(index)) continue
+      // One after the other, with a wait between: a rate limit of the authority answers a question that comes too soon with something that is
+      // not an answer, and that is never read as the document being absent
+      if (asking > 0) {
+        await new Promise(resolve => setTimeout(resolve, FiscalBatchLimits.ABANDON_ASK_SPACING_MS))
+      }
+      asking += 1
       const document = ready.built[index]
       if (document === undefined) throw this.unreachable()
       let consulted
@@ -766,6 +773,10 @@ export class FiscalBatchService {
           reason: consulted.reason,
           ...(consulted.response === undefined ? {} : { response: consulted.response })
         })
+      } else if (consulted.state !== FiscalConsultState.NOT_FOUND) {
+        // "I do not know" (a rate limit, a page, a refused login, an answer nobody knows) is NOT proof that the authority lacks the document:
+        // only the authority saying it does not hold it lets the document be refused. Nothing has changed yet, so nothing is left half done.
+        throw this.unreachable()
       }
     }
     // What the authority said is applied as it said it; what it does not hold is refused with the way out
