@@ -13,6 +13,7 @@ import { type FiscalAnnexResult, FiscalAnnexService } from '@platform/fiscal/run
 import type { Actor } from '../tenancy'
 
 import { FiscalAnnexConstancyService } from './fiscal-annex-constancy.service'
+import { holdingMonth } from './fiscal-annex-month-hold'
 import { FiscalReachService } from './fiscal-reach.service'
 import type { AnnexQuery } from './fiscal.schemas'
 
@@ -39,17 +40,28 @@ export class FiscalAnnexExportService {
     actor: Actor
   ): Promise<FiscalAnnexResult> {
     await this.assertReachesEveryStore(organizationId, actor.userId)
-    const built = await this.annexes.build(organizationId, annexId, query)
-    const contentSha256 = createHash('sha256').update(built.content).digest('hex')
-    // The constancia of what the file held is written before the file leaves: a file with no constancia is not handed over. A month that
-    // was exported before adds what moved since (counted) to the notices
-    const constancy = await this.constancy.record(
+    // The lock of the month is held from the read of the file to the write of its constancia (and, inside it, the lock of the constancia: this
+    // order, never the other, see FiscalAnnexLocks), so two replicas cannot make the same month at once
+    const { built, contentSha256, constancy } = await holdingMonth(
+      this.jobContext,
+      this.prisma,
       organizationId,
-      annexId,
       query,
-      actor.userId,
-      built,
-      contentSha256
+      async () => {
+        const read = await this.annexes.build(organizationId, annexId, query)
+        const digest = createHash('sha256').update(read.content).digest('hex')
+        // The constancia of what the file held is written before the file leaves: a file with no constancia is not handed over. A month that
+        // was exported before adds what moved since (counted) to the notices
+        const written = await this.constancy.record(
+          organizationId,
+          annexId,
+          query,
+          actor.userId,
+          read,
+          digest
+        )
+        return { built: read, contentSha256: digest, constancy: written }
+      }
     )
     const file: FiscalAnnexResult =
       constancy === null || Object.keys(constancy.notices).length === 0

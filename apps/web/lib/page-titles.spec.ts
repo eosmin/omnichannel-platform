@@ -104,6 +104,7 @@ const TITLE_OF_PAGE: Record<string, string> = {
   'finance/reports/page.tsx': 'financeReports',
   'finance/reconciliation/page.tsx': 'financeReconciliation',
   'finance/fiscal/page.tsx': 'financeFiscal',
+  'finance/fiscal/annexes/page.tsx': 'financeFiscalAnnexes',
   'finance/fiscal/issuer/page.tsx': 'financeFiscalIssuer',
   'finance/settings/page.tsx': 'financeSettings',
   'finance/suppliers/page.tsx': 'financeSuppliers',

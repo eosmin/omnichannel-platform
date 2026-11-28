@@ -118,6 +118,7 @@ export const AppPaths = {
     reconciliation: '/finance/reconciliation',
     fiscal: '/finance/fiscal',
     fiscalIssuer: '/finance/fiscal/issuer',
+    fiscalAnnexes: '/finance/fiscal/annexes',
     statements: '/finance/statements',
     aging: '/finance/aging',
     vat: '/finance/vat',

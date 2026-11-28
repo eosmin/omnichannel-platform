@@ -6,6 +6,7 @@ import es from '../../messages/es.json'
 import {
   ACCOUNT_SETTINGS_ENTRIES,
   SettingsAreas,
+  FINANCE_SETTINGS_ENTRIES,
   firstVisibleHref,
   ORG_SETTINGS_ENTRIES,
   storeSettingsEntries,
@@ -230,5 +231,31 @@ describe('settings navigation texts', () => {
       expect(texts.title).toEqual(expect.any(String))
       for (const entry of entries) expect(texts[entry.labelKey]).toEqual(expect.any(String))
     }
+  })
+})
+
+describe('the entry of the annexes of the return', () => {
+  const annexes = (...held: string[]): boolean =>
+    visibleEntries(FINANCE_SETTINGS_ENTRIES, holding(...held)).some(
+      entry => entry.id === 'fiscalAnnexes'
+    )
+  const { FISCAL_VIEW, FINANCE_VIEW, FINANCE_EXPORT } = Permissions
+
+  it('is shown only to who holds the three permissions the api asks for', () => {
+    expect(annexes(FISCAL_VIEW, FINANCE_VIEW, FINANCE_EXPORT)).toBe(true)
+    expect(annexes(FISCAL_VIEW, FINANCE_VIEW)).toBe(false)
+    expect(annexes(FISCAL_VIEW, FINANCE_EXPORT)).toBe(false)
+    expect(annexes(FINANCE_VIEW, FINANCE_EXPORT)).toBe(false)
+    // A permission that opens the page in its place does not skip the others
+    const entry = {
+      id: 'x',
+      labelKey: 'x',
+      href: '/x',
+      permission: FISCAL_VIEW,
+      or: FINANCE_VIEW,
+      and: [FINANCE_EXPORT]
+    }
+    expect(visibleEntries([entry], holding(FINANCE_VIEW))).toEqual([])
+    expect(visibleEntries([entry], holding(FINANCE_VIEW, FINANCE_EXPORT))).toHaveLength(1)
   })
 })

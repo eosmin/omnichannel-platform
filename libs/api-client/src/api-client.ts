@@ -22,8 +22,12 @@ export interface RequestOptions<T> {
   storeId?: string
   // Every answer is parsed with it; z.undefined() for a 204
   schema: z.ZodType<T>
-  // 'text' reads the body as it comes (a CSV the api writes as a file) and `schema` parses that text; JSON by default
-  responseType?: 'json' | 'text'
+  // 'text' reads the body as it comes (a CSV the api writes as a file) and `schema` parses that text; JSON by default. 'bytes' hands the
+  // body over as the bytes the api wrote (an `ArrayBuffer`, nothing decoded: a file another system loads is saved as it came, with no mark
+  // added and no line ending changed).
+  responseType?: 'json' | 'text' | 'bytes'
+  // Called with the headers of a successful answer, before the body is parsed (what the api says about a file in its own headers)
+  onResponseHeaders?: (headers: Headers) => void
   signal?: AbortSignal
   // false for the public routes (magic link request, invitation preview), which send no token
   authenticated?: boolean
@@ -75,7 +79,9 @@ export function createApiClient({
               : options.body === undefined
                 ? undefined
                 : JSON.stringify(options.body),
-        signal: options.signal
+        signal: options.signal,
+        // A file is made for one person and holds personal data: the browser keeps no copy of it, whatever the headers say
+        ...(options.responseType === 'bytes' ? { cache: 'no-store' as const } : {})
       })
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
@@ -101,7 +107,15 @@ export function createApiClient({
         ? ApiError.fromBody(response.status, body.data)
         : ApiError.unreadable(response.status)
     }
+    // A file has a body: an answer with none is not one (nothing is saved for it)
+    if (response.status === HttpStatusCodes.NO_CONTENT && options.responseType === 'bytes') {
+      throw ApiError.unreadable(response.status)
+    }
     if (response.status === HttpStatusCodes.NO_CONTENT) return options.schema.parse(undefined)
+    options.onResponseHeaders?.(response.headers)
+    if (options.responseType === 'bytes') {
+      return options.schema.parse(await response.arrayBuffer())
+    }
     return options.schema.parse(
       options.responseType === 'text' ? await response.text() : await response.json()
     )
