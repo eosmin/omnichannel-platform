@@ -116,6 +116,12 @@ export const FINANCE_SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     permission: ClientPermissions.FINANCE_MANAGE_PURCHASES
   },
   {
+    id: 'excludedSubjectPurchases',
+    labelKey: 'excludedSubjectPurchases',
+    href: AppPaths.finance.excludedSubjectPurchases,
+    permission: ClientPermissions.FINANCE_MANAGE_PURCHASES
+  },
+  {
     id: 'payables',
     labelKey: 'payables',
     href: AppPaths.finance.payables,
