@@ -522,8 +522,8 @@ export class FiscalDocumentsService {
     actor: FiscalActor,
     // Set by the call that meets a race: the winner's document stands, so the second look finds it and answers it
     afterRace = false
-  ): Promise<{ id: string; submission: number; created: boolean }> {
-    let made: { id: string; submission: number; created: boolean }
+  ): Promise<{ id: string; submission: number; created: boolean; waiting: boolean }> {
+    let made: { id: string; submission: number; created: boolean; waiting: boolean }
     try {
       made = await this.inTx(organizationId, async tx => {
         const issuer = await tx.fiscalIssuer.findUnique({ where: { organizationId } })
@@ -567,7 +567,7 @@ export class FiscalDocumentsService {
             kind: FiscalDocumentKind.PURCHASE,
             status: { not: FiscalDocumentStatus.VOIDED }
           },
-          select: { id: true, storeId: true, submission: true }
+          select: { id: true, storeId: true, submission: true, status: true, attempts: true }
         })
         if (live !== null) {
           // Another store's invoice is not described: no id, no store
@@ -579,7 +579,10 @@ export class FiscalDocumentsService {
               { reason: FiscalConflictReasons.PURCHASE_ALREADY_INVOICED }
             )
           }
-          return { id: live.id, submission: live.submission, created: false }
+          // Still waiting and never tried: the first request may have died before it queued the job, so the caller queues it again (idempotent)
+          const waiting =
+            live.status === (FiscalDocumentStatus.QUEUED as string) && live.attempts === 0
+          return { id: live.id, submission: live.submission, created: false, waiting }
         }
         if (purchase.generationCode !== null || purchase.documentSeries !== null) {
           throw new PlatformException(
@@ -587,6 +590,14 @@ export class FiscalDocumentsService {
             'the purchase already has its electronic document',
             HttpStatusCodes.CONFLICT,
             { reason: FiscalConflictReasons.PURCHASE_ALREADY_DOCUMENTED }
+          )
+        }
+        // A figure the document could never carry is refused here, so a document that every attempt would reject is never made
+        if (purchase.incomeTaxWithheldCents > purchase.amountCents) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+            'the withholding of the purchase is more than its amount',
+            HttpStatusCodes.CONFLICT
           )
         }
         const seller = this.openedPurchaseSeller(purchase.id, purchase.sellerEncrypted)
@@ -649,7 +660,7 @@ export class FiscalDocumentsService {
           },
           select: { id: true, submission: true }
         })
-        return { id: created.id, submission: created.submission, created: true }
+        return { id: created.id, submission: created.submission, created: true, waiting: true }
       })
     } catch (error) {
       // Two requests for the same record: the unique index let one in. The unit of this one is rolled back (its number with it), and the

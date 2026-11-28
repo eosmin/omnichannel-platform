@@ -376,7 +376,7 @@ export class FiscalController {
       body,
       actorOf(user, store, req)
     )
-    if (made.created) await this.enqueueAfterCommit(organization.id, made.id, made.submission)
+    if (made.waiting) await this.enqueueAfterCommit(organization.id, made.id, made.submission)
     return { data: await this.documents.viewOf(organization.id, made.id) }
   }
 

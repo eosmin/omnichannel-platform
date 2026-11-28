@@ -128,13 +128,18 @@ export function allowedActionsOf(document: {
   // voided note is made again for the same guide, as a credit note is (a new document, no link of replacement): the service refuses it with a
   // reason when the goods no longer travel or the guide has a live note
   const remission = document.kind === FiscalDocumentKind.REMISSION_NOTE
+  // The invoice of an excluded subject takes the seller like a sale takes its receiver (a person fixes what the authority refused), and a voided one
+  // is never replaced: a new one is made from its record
+  const purchase = document.kind === FiscalDocumentKind.PURCHASE
   const refused = document.status === FiscalDocumentStatus.REJECTED
   return {
-    editReceiver: (sale || remission) && receiverEditable(document.status, document.attempts),
+    editReceiver:
+      (sale || remission || purchase) && receiverEditable(document.status, document.attempts),
     retry: retryable(document.status),
     void: document.status === FiscalDocumentStatus.ACCEPTED,
     replace:
       document.status === FiscalDocumentStatus.VOIDED &&
+      !purchase &&
       (sale ? document.replacedByDocumentId === null : true),
     confirmIssuerChange:
       refused &&

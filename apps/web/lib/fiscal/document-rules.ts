@@ -46,10 +46,13 @@ export function fiscalActionsOf(
   // The server's rule: a remission note takes the receiver like a sale document, and a voided one is made again for its guide (the server
   // refuses it with a reason when the goods no longer travel or the guide has a live note)
   const remission = document.kind === FiscalDocumentKind.REMISSION_NOTE
+  // The server's rule: the invoice of an excluded subject takes the seller like a sale its receiver, and a voided one is made again from its record
+  const purchase = document.kind === FiscalDocumentKind.PURCHASE
   const refused = document.status === FiscalDocumentStatus.REJECTED
   const queued = document.status === FiscalDocumentStatus.QUEUED
   return {
-    editReceiver: (sale || remission) && (refused || (queued && document.attempts === 0)),
+    editReceiver:
+      (sale || remission || purchase) && (refused || (queued && document.attempts === 0)),
     retry: refused || queued,
     void: document.status === FiscalDocumentStatus.ACCEPTED,
     replaceFirst:
@@ -61,6 +64,7 @@ export function fiscalActionsOf(
       !replacedIds.has(document.id),
     replace:
       document.status === FiscalDocumentStatus.VOIDED &&
+      !purchase &&
       (sale ? !replacedIds.has(document.id) : true),
     confirmIssuerChange:
       refused &&

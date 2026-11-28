@@ -940,6 +940,16 @@ describe('what a person may do with a document', () => {
     expect(isStuck(FiscalDocumentStatus.QUEUED, FiscalLimits.MAX_ATTEMPTS, false)).toBe(true)
   })
 
+  it('lets the seller of a refused invoice of an excluded subject be fixed, and never replaces a voided one (a new one is made from its record)', () => {
+    const invoice = { ...base, kind: FiscalDocumentKind.PURCHASE }
+    expect(
+      allowedActionsOf({ ...invoice, status: FiscalDocumentStatus.REJECTED, attempts: 2 })
+    ).toEqual({ ...none, editReceiver: true, retry: true })
+    expect(allowedActionsOf({ ...invoice, status: FiscalDocumentStatus.VOIDED }).replace).toBe(
+      false
+    )
+  })
+
   it('lets an accepted document be voided and nothing else', () => {
     expect(allowedActionsOf(base)).toEqual({ ...none, void: true })
   })
