@@ -17,7 +17,9 @@ export function TextField({
   disabled = false,
   inputMode,
   autoCapitalize,
-  type = 'text'
+  type = 'text',
+  personal = false,
+  fieldName
 }: {
   label: string
   value: string
@@ -30,6 +32,10 @@ export function TextField({
   autoCapitalize?: string
   // A day is picked with the browser's own control on a phone; the value is always 'YYYY-MM-DD'
   type?: 'text' | 'date'
+  // The name or the document of a person: the browser neither remembers it nor corrects it
+  personal?: boolean
+  // Names the control for the code that moves the focus to it (never shown)
+  fieldName?: string
 }): ReactElement {
   const id = useId()
   return (
@@ -43,6 +49,8 @@ export function TextField({
         disabled={disabled}
         inputMode={inputMode}
         autoCapitalize={autoCapitalize}
+        data-field={fieldName}
+        {...(personal ? { autoComplete: 'off', autoCorrect: 'off', spellCheck: false } : {})}
         aria-invalid={problem !== null}
         aria-describedby={problem === null ? undefined : `${id}-error`}
         onChange={event => onChange(event.target.value)}
@@ -59,7 +67,8 @@ export function SelectField({
   children,
   problem = null,
   hint,
-  disabled = false
+  disabled = false,
+  fieldName
 }: {
   label: string
   value: string
@@ -68,6 +77,7 @@ export function SelectField({
   problem?: string | null
   hint?: string
   disabled?: boolean
+  fieldName?: string
 }): ReactElement {
   const id = useId()
   return (
@@ -75,6 +85,7 @@ export function SelectField({
       <Label htmlFor={id}>{label}</Label>
       <select
         id={id}
+        data-field={fieldName}
         className={SELECT_CLASS}
         value={value}
         disabled={disabled}
