@@ -8717,7 +8717,8 @@
           "sales-taxpayers": "Sales to taxpayers",
           "sales-consumers": "Sales to final consumers",
           "voided": "Voided documents",
-          "purchases": "Purchases"
+          "purchases": "Purchases",
+          "purchases-excluded-subject": "Purchases from excluded subjects"
         },
         "problems": {
           "annex": "Choose an annex.",
@@ -8732,13 +8733,15 @@
           "re_export": "{count, plural, one {# receipt of this month was in a file taken out before.} other {# receipts of this month were in a file taken out before.}}",
           "changed_since_export": "{count, plural, one {# receipt changed since the last file of this month.} other {# receipts changed since the last file of this month.}}",
           "added_since_export": "{count, plural, one {# receipt is new since the last file of this month.} other {# receipts are new since the last file of this month.}}",
-          "removed_since_export": "{count, plural, one {# receipt of the last file of this month is no longer in it.} other {# receipts of the last file of this month are no longer in it.}}"
+          "removed_since_export": "{count, plural, one {# receipt of the last file of this month is no longer in it.} other {# receipts of the last file of this month are no longer in it.}}",
+          "excluded_subject_without_document": "{count, plural, one {# purchase from an excluded subject has no seal or generation code yet: it is in the file with those two cells empty. Complete them before you load the file.} other {# purchases from excluded subjects have no seal or generation code yet: they are in the file with those two cells empty. Complete them before you load the file.}}"
         },
         "refused": {
           "title": "The file of this month cannot be made yet",
           "generic": "A document of this month lacks something the file needs, so it was not made: a file with a hole would be a wrong declaration.",
           "annex_purchase_document_missing": "{count, plural, one {# purchase receipt of this month has no document of the supplier.} other {# purchase receipts of this month have no document of the supplier.}}",
           "annex_purchase_lines_inconsistent": "{count, plural, one {# purchase receipt of this month has lines that do not match its tax.} other {# purchase receipts of this month have lines that do not match their tax.}}",
+          "annex_excluded_subject_seller_unreadable": "{count, plural, one {# purchase from an excluded subject of this month has a seller that could not be read, so the file was not made.} other {# purchases from excluded subjects of this month have a seller that could not be read, so the file was not made.}}",
           "firstIds": "The first {shown} receipts, by id:",
           "whatToDo": "Open the purchases, complete the document of each of these receipts (or mark it as left out when it credits no tax) and ask for the file again.",
           "purchasesLink": "Go to the purchases"
