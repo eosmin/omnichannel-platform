@@ -621,7 +621,9 @@ export const SvAnnexErrors = {
   // whose amount or VAT withheld the column cannot hold (the ids go with the code; never the seller)
   EXCLUDED_SELLER: 'annex_excluded_subject_seller',
   EXCLUDED_DOCUMENT: 'annex_excluded_subject_document',
-  EXCLUDED_AMOUNTS: 'annex_excluded_subject_amounts'
+  EXCLUDED_AMOUNTS: 'annex_excluded_subject_amounts',
+  // The type of operation, the classification, the sector or the type of cost is not one the loader accepts together
+  EXCLUDED_CLASSIFICATION: 'annex_excluded_subject_classification'
 } as const
 
 // The supplier's document in the annex of purchases of the return (manual of annexes F-07 v14, annex 3): the class and the type of the

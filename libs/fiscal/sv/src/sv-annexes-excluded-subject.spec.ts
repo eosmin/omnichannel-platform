@@ -186,6 +186,18 @@ describe('the annex of purchases from excluded subjects (annex 5, columns A to M
       expect(rows([purchase({ vatWithheldCents: 19_501 })])).toHaveLength(1)
     })
 
+    it('a classification the loader does not take, apart from the amounts, and none before 2024-02', () => {
+      for (const bad of [
+        purchase({ purchaseId: 'x', operationType: '9' }),
+        purchase({ purchaseId: 'x', sector: '7' }),
+        purchase({ purchaseId: 'x', expenseClass: '1', sector: '2', costType: '1' })
+      ]) {
+        const error = refusal([bad])
+        expect(error.code).toBe(SvAnnexErrors.EXCLUDED_CLASSIFICATION)
+        expect(error.refs).toEqual(['x'])
+      }
+    })
+
     it('one cause at a time (the seller first) and every id of it, sorted', () => {
       const error = refusal([
         purchase({ purchaseId: 'b', amountCents: 0 }),

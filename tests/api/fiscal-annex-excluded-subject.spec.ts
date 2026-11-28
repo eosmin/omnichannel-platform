@@ -70,6 +70,17 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
   const year = now.getUTCFullYear()
   const month = now.getUTCMonth() + 1
   const first = `${year}-${String(month).padStart(2, '0')}-01`
+  // The month `back` months before the current one: each test that leaves a month refused uses its own, so none depends on another
+  const monthBack = (back: number): { year: number; month: number; day: string } => {
+    const index = year * 12 + (month - 1) - back
+    const y = Math.floor(index / 12)
+    const m = (index % 12) + 1
+    return { year: y, month: m, day: `${y}-${String(m).padStart(2, '0')}-10` }
+  }
+  const monthUrl = (back: number): string => {
+    const target = monthBack(back)
+    return annexUrl(`?year=${target.year}&month=${target.month}`)
+  }
   const annexUrl = (query = `?year=${year}&month=${month}`) =>
     `${ApiRoutes.fiscal.annex(ANNEX)}${query}`
 
@@ -228,9 +239,9 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
 
   describe('refuses a month it cannot write without guessing, by count and ids and never by the seller', () => {
     it('a VAT withheld that is not 13 % of the amount', async () => {
-      const bad = await record('A', { vatWithheldCents: 7 })
+      const bad = await record('A', { vatWithheldCents: 7, purchasedOn: monthBack(3).day })
       const { actor } = await reader('annex5-vat')
-      const refused = await api(app, actor, ctx.storeA).get(annexUrl())
+      const refused = await api(app, actor, ctx.storeA).get(monthUrl(3))
       expect(refused.status).toBe(CONFLICT)
       expect(errorOf(refused).metadata).toMatchObject({
         reason: FiscalConflictReasons.ANNEX_REFUSED,
@@ -243,9 +254,8 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     })
 
     it('a sealed seller that no key opens', async () => {
-      // The month of the previous test is still refused; this one asks another month with a purchase of its own
-      const period = month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 }
-      const day = `${period.year}-${String(period.month).padStart(2, '0')}-15`
+      const period = monthBack(1)
+      const day = period.day
       const lost = await record('A', { purchasedOn: day })
       const cipher = app.get(CredentialCipher)
       const real = cipher.openRotating.bind(cipher)
@@ -256,9 +266,7 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       })
       try {
         const { actor } = await reader('annex5-sealed')
-        const refused = await api(app, actor, ctx.storeA).get(
-          annexUrl(`?year=${period.year}&month=${period.month}`)
-        )
+        const refused = await api(app, actor, ctx.storeA).get(monthUrl(1))
         expect(refused.status).toBe(CONFLICT)
         expect(errorOf(refused).metadata).toMatchObject({
           reason: FiscalConflictReasons.ANNEX_REFUSED,
@@ -274,8 +282,9 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     })
 
     it('leaves no audit row of an export that was refused', async () => {
+      await record('A', { vatWithheldCents: 7, purchasedOn: monthBack(4).day })
       const { actor } = await reader('annex5-refused-audit')
-      const asked = await api(app, actor, ctx.storeA).get(annexUrl())
+      const asked = await api(app, actor, ctx.storeA).get(monthUrl(4))
       expect(asked.status).toBe(CONFLICT)
       expect(
         await owner.auditLog.count({
@@ -285,24 +294,24 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     })
   })
 
-  it('refuses a month with more purchases than one file holds before it opens a single seller', async () => {
-    const back = month > 2 ? { year, month: month - 2 } : { year: year - 1, month: month + 10 }
-    const day = `${back.year}-${String(back.month).padStart(2, '0')}-10`
-    await record('A', { purchasedOn: day })
-    await record('A', { purchasedOn: day })
+  it('refuses a month with more purchases than one file holds before it opens a single seller, over pages too', async () => {
+    const target = monthBack(2)
+    await record('A', { purchasedOn: target.day })
+    await record('A', { purchasedOn: target.day })
     const cipher = app.get(CredentialCipher)
     const opened = jest.spyOn(cipher, 'openRotating')
-    const limits: { MAX_DOCUMENTS: number } = FiscalAnnexLimits
-    const limit = jest.replaceProperty(limits, 'MAX_DOCUMENTS', 1)
+    // One purchase to a page and one to a file: the first page fits the cap, the second does not, and the first must not have been opened
+    const limits: { MAX_DOCUMENTS: number; PAGE_SIZE: number } = FiscalAnnexLimits
+    const cap = jest.replaceProperty(limits, 'MAX_DOCUMENTS', 1)
+    const page = jest.replaceProperty(limits, 'PAGE_SIZE', 1)
     try {
       const { actor } = await reader('annex5-cap')
-      const refused = await api(app, actor, ctx.storeA).get(
-        annexUrl(`?year=${back.year}&month=${back.month}`)
-      )
+      const refused = await api(app, actor, ctx.storeA).get(monthUrl(2))
       expect(refused.status).toBe(BAD_REQUEST)
       expect(opened).not.toHaveBeenCalled()
     } finally {
-      limit.restore()
+      page.restore()
+      cap.restore()
       opened.mockRestore()
     }
   })

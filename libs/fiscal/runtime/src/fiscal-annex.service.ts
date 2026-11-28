@@ -19,6 +19,7 @@ import {
   ErrorCodes,
   HttpStatusCodes,
   PlatformException,
+  errorName,
   resourceConflict,
   resourceNotFound
 } from '@platform/core/errors'
@@ -173,6 +174,19 @@ export class FiscalAnnexService {
         HttpStatusCodes.BAD_REQUEST
       )
     }
+    // The cap first, on the count alone: no seller is opened for a month that is too large for a file, however many pages it has
+    const total = await this.unit(organizationId, () =>
+      this.prisma.client.excludedSubjectPurchase.count({
+        where: { organizationId, purchasedOn: { gte: from, lt: until } }
+      })
+    )
+    if (total > FiscalAnnexLimits.MAX_DOCUMENTS) {
+      throw new PlatformException(
+        ErrorCodes.EXPORT_TOO_LARGE,
+        'the annex would be made from more documents than one file: narrow the month',
+        HttpStatusCodes.BAD_REQUEST
+      )
+    }
     const purchases: FiscalAnnexExcludedSubjectPurchase[] = []
     const sources: string[] = []
     const unreadable: string[] = []
@@ -214,11 +228,18 @@ export class FiscalAnnexService {
           [
             row.id,
             row.purchasedOn.toISOString().slice(0, 10),
+            row.sellerDocumentType,
+            row.documentSeries ?? '-',
+            row.generationCode ?? '-',
             row.amountCents,
-            row.vatWithheldCents
+            row.vatWithheldCents,
+            row.operationType,
+            row.expenseClass,
+            row.sector,
+            row.costType
           ].join('|')
         )
-        const seller = this.openedSeller(row.sellerEncrypted)
+        const seller = this.openedSeller(row.id, row.sellerEncrypted)
         if (seller === null) {
           unreadable.push(row.id)
           continue
@@ -271,13 +292,23 @@ export class FiscalAnnexService {
   }
 
   // The name and the number of the seller of a purchase, or null when no key opens it or it is not what was sealed. Nothing of the error is kept
-  private openedSeller(sealed: Uint8Array): { documentNumber: string; name: string } | null {
+  private openedSeller(
+    purchaseId: string,
+    sealed: Uint8Array
+  ): { documentNumber: string; name: string } | null {
     try {
       const { documentNumber, name } = this.cipher.openRotating(sealed).credentials
-      return typeof documentNumber === 'string' && typeof name === 'string'
-        ? { documentNumber, name }
-        : null
-    } catch {
+      if (typeof documentNumber === 'string' && typeof name === 'string') {
+        return { documentNumber, name }
+      }
+      this.logger.error({ purchaseId }, 'the sealed seller of a purchase has not the shape sealed')
+      return null
+    } catch (error) {
+      // The name of the error and the id of the row, never what was sealed
+      this.logger.error(
+        { errorName: errorName(error), purchaseId },
+        'the sealed seller of a purchase from an excluded subject cannot be opened'
+      )
       return null
     }
   }

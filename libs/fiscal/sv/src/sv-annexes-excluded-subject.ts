@@ -42,10 +42,16 @@ const DOCUMENT_PROBLEMS: readonly string[] = [
   ExcludedSubjectProblems.GENERATION_CODE_INVALID
 ]
 
+const CLASSIFICATION_PROBLEMS: readonly string[] = [
+  ExcludedSubjectProblems.OPERATION_TYPE_INVALID,
+  ExcludedSubjectProblems.CLASSIFICATION_INVALID
+]
+
 interface Refused {
   seller: string[]
   document: string[]
   amounts: string[]
+  classification: string[]
 }
 
 function rowOf(
@@ -68,11 +74,13 @@ function rowOf(
     sector: purchase.sector,
     costType: purchase.costType
   }).filter(
-    // Before February 2024 the four columns I to L hold "0": the classification of the record is not declared, so it is not judged
+    // Before February 2024 the four columns I to L hold "0": the classification of the record is not declared, so it is not judged. The day
+    // is the month's own (the caller keeps the purchases of the month), so "in the future" is a fact of the day it was written, not of the file
     problem =>
-      classified ||
-      (problem !== ExcludedSubjectProblems.OPERATION_TYPE_INVALID &&
-        problem !== ExcludedSubjectProblems.CLASSIFICATION_INVALID)
+      problem !== ExcludedSubjectProblems.PURCHASED_IN_THE_FUTURE &&
+      (classified ||
+        (problem !== ExcludedSubjectProblems.OPERATION_TYPE_INVALID &&
+          problem !== ExcludedSubjectProblems.CLASSIFICATION_INVALID))
   )
   const name = textCell(purchase.sellerName)
   if (name === '' || problems.some(problem => SELLER_PROBLEMS.includes(problem))) {
@@ -86,7 +94,11 @@ function rowOf(
     refused.document.push(id)
     return null
   }
-  // The figures the column can hold (ten characters with the point, p.28) and the 13 % check; anything else the provider found is the same cause
+  if (problems.some(problem => CLASSIFICATION_PROBLEMS.includes(problem))) {
+    refused.classification.push(id)
+    return null
+  }
+  // The figures the column can hold (ten characters with the point, p.28) and the 13 % check
   if (
     !Number.isSafeInteger(purchase.amountCents) ||
     purchase.amountCents < 1 ||
@@ -125,7 +137,7 @@ export function excludedSubjectAnnex(
 ): FiscalAnnexFile {
   const key = periodKey(period)
   const classified = key >= SvAnnex.PURCHASE_CLASSIFICATION_FROM
-  const refused: Refused = { seller: [], document: [], amounts: [] }
+  const refused: Refused = { seller: [], document: [], amounts: [], classification: [] }
   const counts = { withoutDocument: 0 }
   const rows: Row[] = []
   for (const purchase of purchases) {
@@ -137,6 +149,7 @@ export function excludedSubjectAnnex(
   for (const [code, ids] of [
     [SvAnnexErrors.EXCLUDED_SELLER, refused.seller],
     [SvAnnexErrors.EXCLUDED_DOCUMENT, refused.document],
+    [SvAnnexErrors.EXCLUDED_CLASSIFICATION, refused.classification],
     [SvAnnexErrors.EXCLUDED_AMOUNTS, refused.amounts]
   ] as const) {
     if (ids.length > 0) throw new FiscalAnnexError(code, [...ids].sort())
