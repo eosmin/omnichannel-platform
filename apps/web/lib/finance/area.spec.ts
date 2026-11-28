@@ -104,7 +104,7 @@ describe('the finance area', () => {
       visibleEntries(FINANCE_SETTINGS_ENTRIES, holding(Permissions.FINANCE_MANAGE_PURCHASES)).map(
         entry => entry.id
       )
-    ).toEqual(['suppliers', 'purchases', 'payables'])
+    ).toEqual(['suppliers', 'purchases', 'excludedSubjectPurchases', 'payables'])
     expect(
       firstVisibleHref(FINANCE_SETTINGS_ENTRIES, holding(Permissions.FINANCE_MANAGE_PURCHASES))
     ).toBe('/finance/suppliers')
@@ -303,6 +303,7 @@ describe('the exact family of every entry', () => {
       settings: FinanceAreaFamily.BOOKS,
       suppliers: FinanceAreaFamily.PURCHASES,
       purchases: FinanceAreaFamily.PURCHASES,
+      excludedSubjectPurchases: FinanceAreaFamily.PURCHASES,
       payables: FinanceAreaFamily.PURCHASES,
       fiscal: FinanceAreaFamily.FISCAL,
       fiscalIssuer: FinanceAreaFamily.FISCAL,
@@ -323,6 +324,7 @@ describe('the exact family of every entry', () => {
     expect(ids(Permissions.FINANCE_MANAGE_PURCHASES)).toEqual([
       'suppliers',
       'purchases',
+      'excludedSubjectPurchases',
       'payables'
     ])
     expect(ids(Permissions.FINANCE_MOVE_MONEY)).toEqual(['payables'])

@@ -3276,6 +3276,7 @@
         "reconciliation": "Bank reconciliation",
         "suppliers": "Suppliers",
         "purchases": "Purchases",
+        "excludedSubjectPurchases": "Purchases from excluded subjects",
         "payables": "Payables",
         "statements": "Statements",
         "aging": "Aging",
@@ -7885,6 +7886,101 @@
         "from_not_cash": "The account the money leaves must be one of cash, a bank or a wallet.",
         "into_not_cash": "The account the money comes back into must be one of cash, a bank or a wallet.",
         "before_payment": "The money cannot come back before the day it was paid."
+      },
+      "excludedSubject": {
+        "title": "Purchases from excluded subjects",
+        "description": "Record what you paid to a seller who is not a VAT taxpayer, against the invoice of an excluded subject that you issue. A record cannot be edited or deleted afterwards: a mistake is corrected with a new record.",
+        "saved": "The purchase was recorded.",
+        "form": {
+          "label": "New purchase from an excluded subject",
+          "seller": "Seller",
+          "document": "Document and day",
+          "classification": "Classification of the cost or expense",
+          "lines": "Concepts",
+          "save": "Record the purchase",
+          "saving": "Recording…",
+          "fixProblems": "{count, plural, one {There is 1 field to correct.} other {There are # fields to correct.}}",
+          "notSent": "This purchase could not be sent. Check the form and try again."
+        },
+        "fields": {
+          "sellerDocumentType": "Type of identity document (code)",
+          "sellerDocumentNumber": "Number of the identity document",
+          "sellerName": "Full name of the seller",
+          "purchasedOn": "Day of the purchase",
+          "vatWithheld": "VAT withheld (13 %)",
+          "vatWithheldHint": "Leave it at 0 or blank when you withheld none.",
+          "documentSeries": "Series or seal of reception",
+          "generationCode": "Code of generation",
+          "electronicHint": "Only when the electronic invoice is already accepted: write both the series and the code.",
+          "codeHint": "A numeric code of the list of your tax provider.",
+          "operationType": "Type of operation (code)",
+          "expenseClass": "Class of the cost or expense (code)",
+          "sector": "Sector (code)",
+          "costType": "Type of cost or expense (code)"
+        },
+        "lines": {
+          "legend": "Concept {n}",
+          "description": "What was bought",
+          "kind": "Kind",
+          "amount": "Amount paid (US$)",
+          "add": "Add a concept",
+          "remove": "Remove concept {n}",
+          "kinds": {
+            "goods": "Goods",
+            "service": "Service"
+          }
+        },
+        "figures": {
+          "total": "Total paid",
+          "incomeTax": "Income tax withheld",
+          "vat": "VAT withheld",
+          "incomeTaxNote": "The income tax is calculated as 10 % of the services and nothing on goods. It is shown for your check: the system calculates it again when the purchase is recorded."
+        },
+        "problems": {
+          "date": "Write a real day.",
+          "dateFuture": "The day of the purchase cannot be in the future.",
+          "dateTooOld": "The year is before the first one that can be declared.",
+          "code": "Write the numeric code (digits only).",
+          "documentNumber": "Write letters and digits only, with no spaces or dashes.",
+          "name": "Write the name on one line, within the limit.",
+          "seriesAndCode": "The series and the code of generation go together: write both or none.",
+          "series": "The series is not valid or is too long.",
+          "generationCode": "The code of generation can only have letters, digits and dashes.",
+          "amount": "Write an amount above zero with at most two decimals, for example 25.50.",
+          "vatMoreThanPaid": "The VAT withheld cannot be more than the total paid.",
+          "noLines": "Add at least one concept.",
+          "tooManyLines": "There are too many concepts in one purchase.",
+          "description": "Describe what was bought on one line, within the limit.",
+          "totalTooBig": "The purchase adds up to more than the annex can declare.",
+          "vatAmount": "Write an amount of zero or more with at most two decimals, for example 13.00."
+        },
+        "conflicts": {
+          "excluded_subject_key_reused": "This send was already used for a different purchase. Edit the form again and send it once more.",
+          "excluded_subject_generation_code_in_use": "That electronic invoice is already recorded in another purchase. It cannot be declared twice."
+        },
+        "rules": {
+          "seller_document_type_invalid": "The type of document of the seller is not accepted.",
+          "seller_document_number_invalid": "The number of the document does not match its type. Check it.",
+          "purchased_in_the_future": "The day of the purchase cannot be in the future.",
+          "series_invalid": "The series is not valid.",
+          "generation_code_invalid": "The code of generation is not valid.",
+          "vat_withheld_invalid": "The VAT withheld does not match the amount paid.",
+          "operation_type_invalid": "The type of operation is not accepted.",
+          "classification_invalid": "The class, the sector and the type of cost do not go together. Check the three codes."
+        },
+        "list": {
+          "title": "Recorded purchases",
+          "loading": "Loading the purchases…",
+          "empty": "No purchase from an excluded subject has been recorded yet.",
+          "noMask": "Not available",
+          "document": "Document type {code} · {number}",
+          "summary": "{date} · {lines, plural, one {1 concept} other {# concepts}}",
+          "total": "Total",
+          "incomeTax": "Income tax",
+          "vat": "VAT",
+          "refreshFailed": "The list could not be refreshed. Try again in a moment.",
+          "loadMore": "Load more"
+        }
       }
     },
     "reports": {

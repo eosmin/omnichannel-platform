@@ -3276,6 +3276,7 @@
         "reconciliation": "Conciliación bancaria",
         "suppliers": "Proveedores",
         "purchases": "Compras",
+        "excludedSubjectPurchases": "Compras a sujetos excluidos",
         "payables": "Cuentas por pagar",
         "statements": "Estados financieros",
         "aging": "Antigüedad de saldos",
@@ -7885,6 +7886,101 @@
         "from_not_cash": "La cuenta de donde sale el dinero tiene que ser de efectivo, banco o billetera.",
         "into_not_cash": "La cuenta a la que vuelve el dinero tiene que ser de efectivo, banco o billetera.",
         "before_payment": "El dinero no puede volver antes del día en que se pagó."
+      },
+      "excludedSubject": {
+        "title": "Compras a sujetos excluidos",
+        "description": "Registra lo que pagaste a un vendedor que no es contribuyente del IVA, contra la factura de sujeto excluido que tú emites. Un registro no se edita ni se borra después: un error se corrige con un registro nuevo.",
+        "saved": "La compra quedó registrada.",
+        "form": {
+          "label": "Nueva compra a un sujeto excluido",
+          "seller": "Vendedor",
+          "document": "Documento y día",
+          "classification": "Clasificación del costo o gasto",
+          "lines": "Conceptos",
+          "save": "Registrar la compra",
+          "saving": "Registrando…",
+          "fixProblems": "{count, plural, one {Hay 1 campo por corregir.} other {Hay # campos por corregir.}}",
+          "notSent": "No se pudo enviar esta compra. Revisa el formulario e inténtalo de nuevo."
+        },
+        "fields": {
+          "sellerDocumentType": "Tipo de documento de identidad (código)",
+          "sellerDocumentNumber": "Número del documento de identidad",
+          "sellerName": "Nombre completo del vendedor",
+          "purchasedOn": "Día de la compra",
+          "vatWithheld": "IVA retenido (13 %)",
+          "vatWithheldHint": "Déjalo en 0 o vacío si no retuviste.",
+          "documentSeries": "Serie o sello de recepción",
+          "generationCode": "Código de generación",
+          "electronicHint": "Solo cuando la factura electrónica ya fue aceptada: escribe la serie y el código.",
+          "codeHint": "Un código numérico de la lista de tu proveedor fiscal.",
+          "operationType": "Tipo de operación (código)",
+          "expenseClass": "Clase del costo o gasto (código)",
+          "sector": "Sector (código)",
+          "costType": "Tipo de costo o gasto (código)"
+        },
+        "lines": {
+          "legend": "Concepto {n}",
+          "description": "Qué se compró",
+          "kind": "Tipo",
+          "amount": "Monto pagado (US$)",
+          "add": "Agregar un concepto",
+          "remove": "Quitar el concepto {n}",
+          "kinds": {
+            "goods": "Bien",
+            "service": "Servicio"
+          }
+        },
+        "figures": {
+          "total": "Total pagado",
+          "incomeTax": "Renta retenida",
+          "vat": "IVA retenido",
+          "incomeTaxNote": "La renta se calcula como el 10 % de los servicios y nada sobre los bienes. Se muestra para que la revises: el sistema la calcula de nuevo al registrar la compra."
+        },
+        "problems": {
+          "date": "Escribe un día real.",
+          "dateFuture": "El día de la compra no puede estar en el futuro.",
+          "dateTooOld": "El año es anterior al primero que se puede declarar.",
+          "code": "Escribe el código numérico (solo dígitos).",
+          "documentNumber": "Escribe solo letras y dígitos, sin espacios ni guiones.",
+          "name": "Escribe el nombre en una línea y dentro del límite.",
+          "seriesAndCode": "La serie y el código de generación van juntos: escribe los dos o ninguno.",
+          "series": "La serie no es válida o es demasiado larga.",
+          "generationCode": "El código de generación solo puede tener letras, dígitos y guiones.",
+          "amount": "Escribe un monto mayor que cero con a lo sumo dos decimales, por ejemplo 25.50.",
+          "vatMoreThanPaid": "El IVA retenido no puede ser mayor que el total pagado.",
+          "noLines": "Agrega al menos un concepto.",
+          "tooManyLines": "Hay demasiados conceptos en una sola compra.",
+          "description": "Describe lo comprado en una línea y dentro del límite.",
+          "totalTooBig": "La compra suma más de lo que el anexo puede declarar.",
+          "vatAmount": "Escribe un monto de cero o más con a lo sumo dos decimales, por ejemplo 13.00."
+        },
+        "conflicts": {
+          "excluded_subject_key_reused": "Este envío ya se usó para otra compra distinta. Edita el formulario de nuevo y envíalo otra vez.",
+          "excluded_subject_generation_code_in_use": "Esa factura electrónica ya está registrada en otra compra. No se puede declarar dos veces."
+        },
+        "rules": {
+          "seller_document_type_invalid": "El tipo de documento del vendedor no se acepta.",
+          "seller_document_number_invalid": "El número del documento no corresponde a su tipo. Revísalo.",
+          "purchased_in_the_future": "El día de la compra no puede estar en el futuro.",
+          "series_invalid": "La serie no es válida.",
+          "generation_code_invalid": "El código de generación no es válido.",
+          "vat_withheld_invalid": "El IVA retenido no corresponde al monto pagado.",
+          "operation_type_invalid": "El tipo de operación no se acepta.",
+          "classification_invalid": "La clase, el sector y el tipo de costo no van juntos. Revisa los tres códigos."
+        },
+        "list": {
+          "title": "Compras registradas",
+          "loading": "Cargando las compras…",
+          "empty": "Aún no se ha registrado ninguna compra a un sujeto excluido.",
+          "noMask": "No disponible",
+          "document": "Documento tipo {code} · {number}",
+          "summary": "{date} · {lines, plural, one {1 concepto} other {# conceptos}}",
+          "total": "Total",
+          "incomeTax": "Renta",
+          "vat": "IVA",
+          "refreshFailed": "No se pudo actualizar la lista. Inténtalo de nuevo en un momento.",
+          "loadMore": "Cargar más"
+        }
       }
     },
     "reports": {

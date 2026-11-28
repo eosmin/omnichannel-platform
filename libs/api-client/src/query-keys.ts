@@ -350,7 +350,10 @@ export const QueryKeys = {
       ['finance', storeId, 'purchases', 'orders', filters] as const,
     order: (storeId: string, id: string) => ['finance', storeId, 'purchases', 'order', id] as const,
     orderPayments: (storeId: string, id: string) =>
-      ['finance', storeId, 'purchases', 'order', id, 'payments'] as const
+      ['finance', storeId, 'purchases', 'order', id, 'payments'] as const,
+    // The purchases from excluded subjects (D20b): one list, newest first
+    excludedSubject: (storeId: string) =>
+      ['finance', storeId, 'purchases', 'excluded-subject'] as const
   },
   // Keyed by the store of the request, like the warehouses: the books belong to the organization, so a mutation makes the ROOT
   // stale and every store's cache reads again (TDD_18 §3)
