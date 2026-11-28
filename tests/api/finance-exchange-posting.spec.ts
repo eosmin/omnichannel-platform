@@ -16,6 +16,8 @@ import {
   InventoryMovementType,
   InventoryReferenceType,
   JournalEntryType,
+  LegalBookField,
+  LegalBookKind,
   OrderReturnStatus
 } from '@platform/core/domain'
 import { FinanceCloseGuard, FinancePostingService } from '@platform/core/finance-ledger'
@@ -924,6 +926,53 @@ describe('The sale of an order with nothing to collect (an exchange, a full disc
       expect(after.revenue - before.revenue).toBe(15000)
       expect(after.tax - before.tax).toBe(1950)
       expect(after.unread).toBe(before.unread)
+    })
+
+    it('puts the replacement at the full price in the sales book, the same base and tax as the VAT report, and a net one as posted', async () => {
+      const { originalId } = await returnedOriginal(TODAY)
+      const bookTotals = async (): Promise<Record<string, number>> => {
+        const period = await owner.fiscalPeriod.findFirstOrThrow({
+          where: {
+            organizationId: ctx.orgA.id,
+            year: Number(TODAY.slice(0, 4)),
+            month: Number(TODAY.slice(5, 7))
+          },
+          select: { id: true }
+        })
+        const response = await api(app, ctx.adminA, ctx.storeA).get(
+          `${ApiRoutes.finance.books.byKind(LegalBookKind.SALES_CONSUMERS)}?periodId=${period.id}&layoutVersion=0`
+        )
+        expect(response.status).toBe(200)
+        return (response.body as { totals: Record<string, number> }).totals
+      }
+      const before = await bookTotals()
+      const make = async (mode: string | null): Promise<void> => {
+        const replacement = await delivered({
+          quantity: 1,
+          unitPriceCents: 16950,
+          lineTaxCents: 650,
+          pricesIncludeTax: true,
+          discountCents: 11300,
+          taxCents: 650,
+          totalCents: 5650,
+          method: 'TRANSFER',
+          cost: 9000,
+          exchange: { ofOrderId: originalId, mode }
+        })
+        await runEvents(replacement)
+      }
+      await make('gross')
+      const gross = await bookTotals()
+      expect((gross[LegalBookField.TAX] ?? 0) - (before[LegalBookField.TAX] ?? 0)).toBe(1950)
+      expect(
+        (gross[LegalBookField.BASE_TAXED] ?? 0) - (before[LegalBookField.BASE_TAXED] ?? 0)
+      ).toBe(15000)
+      await make(null)
+      const net = await bookTotals()
+      expect((net[LegalBookField.TAX] ?? 0) - (gross[LegalBookField.TAX] ?? 0)).toBe(650)
+      expect((net[LegalBookField.BASE_TAXED] ?? 0) - (gross[LegalBookField.BASE_TAXED] ?? 0)).toBe(
+        5000
+      )
     })
 
     it('leaves an exchange made before the mode exists exactly as it was posted (net), whatever the discount says', async () => {

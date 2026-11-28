@@ -3,6 +3,7 @@ import { ExchangeCreditMode, FinancePostingFailureReason, TaxRounding } from '@p
 import { saleAmounts } from './auto-entry-rules'
 import { type ExchangeLineRow, type ExchangeOrderRow, grossExchangeView } from './exchange-gross'
 import { lineBases } from './return-entry-rules'
+import { vatLinesOfOrder } from './vat-report'
 
 // The replacement of the exchange of the accountant's example: 169.50 with the tax included at 13 %, the credit of the return 113.00,
 // the customer pays 56.50 (its tax 6.50), the gross sale is 150.00 + 19.50
@@ -137,6 +138,36 @@ describe('grossExchangeView', () => {
     expect(saleAmounts(view.order)).toEqual({
       ok: false,
       reason: FinancePostingFailureReason.TAX_MISSING
+    })
+  })
+  // The sales books and the VAT report read the order through the view and then `vatLinesOfOrder`: the same lines as the sale entry
+  describe('the lines of the VAT report and of the sales books', () => {
+    const linesOf = (row: ExchangeOrderRow) => {
+      const view = grossExchangeView(row)
+      if (!view.ok) throw new Error('the order must be accepted')
+      return vatLinesOfOrder({
+        discountCents: view.order.discountCents,
+        shippingCents: view.order.shippingCents,
+        taxCents: view.order.taxCents ?? 0,
+        pricesIncludeTax: view.order.pricesIncludeTax === true,
+        shippingTaxRateBps: view.order.shippingTaxRateBps,
+        items: view.order.lines.map(item => ({
+          unitPriceCents: item.unitPriceCents,
+          quantity: item.quantity,
+          taxTreatment: item.taxTreatment ?? '',
+          taxRateBps: item.taxRateBps,
+          taxCents: item.taxCents ?? 0
+        }))
+      })
+    }
+
+    it('gives $150.00 of base and $19.50 of tax for a gross replacement, and $50.00 and $6.50 for a net one', () => {
+      expect(linesOf(order())).toEqual([
+        { kind: 'taxed', rateBps: 1300, baseCents: 15000, taxCents: 1950 }
+      ])
+      expect(linesOf(order({ exchangeCreditMode: null }))).toEqual([
+        { kind: 'taxed', rateBps: 1300, baseCents: 5000, taxCents: 650 }
+      ])
     })
   })
 })
