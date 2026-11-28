@@ -315,7 +315,8 @@ export const FiscalResourceTypes = {
   DELIVERY: 'fiscal_delivery',
   CUSTOMER_DATA: 'customer_fiscal_data',
   CONTINGENCY: 'fiscal_contingency',
-  ANNEX: 'fiscal_annex'
+  ANNEX: 'fiscal_annex',
+  BATCH: 'fiscal_contingency_batch'
 } as const
 
 // Contingency (Step 4B.7c-7): while the authority cannot be reached an issuer may go on making documents in a deferred model (made, signed
@@ -359,8 +360,16 @@ export const FiscalContingencyFailures = {
 export enum FiscalBatchStatus {
   PENDING = 'pending',
   RECEIVED = 'received',
-  PROCESSED = 'processed'
+  PROCESSED = 'processed',
+  // A person gave the lot up as an incident (D16-B): nothing is sent or asked about it again, and its documents are refused with a way out
+  ABANDONED = 'abandoned'
 }
+
+// A lot in one of these states asks nothing more of the authority: it is finished (decided, or given up by a person)
+export const FiscalBatchSettledStatuses: readonly FiscalBatchStatus[] = [
+  FiscalBatchStatus.PROCESSED,
+  FiscalBatchStatus.ABANDONED
+]
 
 // Why a lot did not go forward on an attempt, in codes (core's own, kept in `last_error`; never data of a document)
 export const FiscalBatchFailures = {
@@ -378,7 +387,46 @@ export const FiscalBatchLimits = {
   // How soon the lot is asked about again while the authority has not finished it (a lot of the most it takes is done in two to three minutes)
   CONSULT_DELAY_MS: 60_000,
   // The answers a lot may wait for, at most: it is asked about until the window to send it closes, so this only bounds a loop that does not end
-  CONSULT_MAX_ATTEMPTS: 4_500
+  CONSULT_MAX_ATTEMPTS: 4_500,
+  // The authority is asked at most one question for each of these milliseconds for a whole contingency (up to 400 lots may ask at once): each
+  // lot waits `max(CONSULT_DELAY_MS, active lots x this)` between two questions, so the total stays the same however many lots there are
+  CONSULT_SPACING_MS: 6_000,
+  // A lot is asked about until this long after the window to send it closed (the authority answers a lot in minutes, so a lot with no verdict
+  // by then is an incident a person gives up); the questions are spaced by the lots that are asking, so a count of them would not bound it
+  CONSULT_AFTER_WINDOW_MS: 6 * 60 * 60 * 1000
+} as const
+
+// The errors a lot keeps that go away by themselves (the authority did not answer, or answered in a shape that is not believed, or left a
+// document with no verdict that is asked about again): they do not let a person give the lot up before its window is over. Any other error a
+// lot keeps (it was refused for good, its send id is held by the authority, its credentials or documents cannot be read, the window closed)
+// is a fault that asking again does not mend.
+export const FiscalBatchTransientErrors: readonly string[] = [
+  FiscalBatchFailures.PROVIDER_UNAVAILABLE,
+  FiscalBatchFailures.PROVIDER_ANSWER_INVALID,
+  FiscalBatchFailures.NO_VERDICT,
+  // These three stop the lot from being asked about at all: giving it up needs that question, so they are no reason to give it up (the person
+  // mends the issuer or the credentials first)
+  FiscalBatchFailures.ISSUER_CHANGED,
+  FiscalBatchFailures.CREDENTIALS_UNREADABLE,
+  FiscalBatchFailures.DOCUMENT_UNREADABLE
+]
+
+// Why a lot was given up, in codes of core (kept in `abandon_reason`): the window to send it is over with no verdict, or the error it kept
+export const FiscalBatchAbandonReasons = {
+  WINDOW_OVER: 'window_over'
+} as const
+
+// Why a person's action on a lot is refused with a conflict (`details.reason`)
+export const FiscalBatchConflictReasons = {
+  NOT_ABANDONABLE: 'batch_not_abandonable',
+  ALREADY_ABANDONED: 'batch_already_abandoned',
+  STEP_RUNNING: 'batch_step_running',
+  PROCESSED: 'batch_processed',
+  // The final question to the authority before giving a lot up could not be answered: nothing is changed, so a document the authority may
+  // hold is never refused and made again under another code (the sale would be declared twice)
+  AUTHORITY_UNREACHABLE: 'authority_unreachable',
+  // The authority answered that it is still deciding the lot, and the hours it has to answer are not over: it may still take the documents
+  AUTHORITY_DECIDING: 'authority_still_deciding'
 } as const
 
 // The shape of a code a provider or an authority may give as the reason of a refusal: letters, digits and a few marks, never free text
@@ -481,7 +529,9 @@ export enum FiscalContingencyAlertKind {
   // The contingency has been open for more days than the authority allows without a technical report
   TECHNICAL_REPORT_REQUIRED = 'technical_report_required',
   // The authority refused the credentials while the contingency was open: nobody asks it again until they change
-  PROBE_HALTED = 'probe_halted'
+  PROBE_HALTED = 'probe_halted',
+  // A person gave up a lot of the contingency (D16-B): its documents were refused and wait for a person to make them again or explain them
+  BATCH_ABANDONED = 'batch_abandoned'
 }
 
 const REPORT_RETRY_INTERVAL_MS = 15 * 60 * 1000
@@ -593,7 +643,10 @@ export const FiscalRejectionReasons = {
   // The units of a return do not fit the sale they came from (more units back than were sold): no provider is asked to sign it
   RETURN_INCONSISTENT: 'return_inconsistent',
   // The series the provider numbers this document in has no number left: no document is sent that could carry a repeated one
-  SEQUENCE_EXHAUSTED: 'sequence_exhausted'
+  SEQUENCE_EXHAUSTED: 'sequence_exhausted',
+  // The lot of the document was given up by a person (D16-B): the authority never decided it and it cannot go the ordinary way as it is. A person
+  // makes it again (retry) inside the window of a refusal, or explains it to the accountant with the report of the lot
+  BATCH_ABANDONED: 'batch_abandoned'
 } as const
 
 // Why a person's action on a document is refused with a conflict (`details.reason`), for the interface to tell them apart

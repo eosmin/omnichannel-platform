@@ -28,7 +28,17 @@ const IDEMPOTENT = [
   ],
   ['20270213100000_fiscal_void_event.rollback.sql', 'fiscal_documents', 'void_event_encrypted'],
   ['20270214100000_fiscal_contingency_batch.rollback.sql', 'fiscal_documents', 'batch_id'],
-  ['20270221100000_orders_exchange_credit_mode.rollback.sql', 'orders', 'exchange_credit_mode']
+  ['20270221100000_orders_exchange_credit_mode.rollback.sql', 'orders', 'exchange_credit_mode'],
+  [
+    '20270222100000_fiscal_batch_abandon.rollback.sql',
+    'fiscal_contingency_batches',
+    'abandoned_at'
+  ],
+  [
+    '20270222100000_fiscal_batch_abandon.rollback.sql',
+    'fiscal_contingency_batches',
+    'abandon_reason'
+  ]
 ] as const
 
 // The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away
@@ -333,6 +343,52 @@ describe('Rollbacks that are safe to run twice', () => {
     } finally {
       await client.query('ROLLBACK')
     }
+  })
+
+  // The rollback of the lots given up: with a lot that was only held, the first run takes the two columns away and the second finds it done; with
+  // a lot that a person gave up, it FAILS and nothing changes (the record of that decision is never dropped). Rows are written with the foreign
+  // keys and the triggers off for the transaction, never committed.
+  describe('20270222100000_fiscal_batch_abandon.rollback.sql', () => {
+    const sql = body('20270222100000_fiscal_batch_abandon.rollback.sql')
+    const seed = async (status: string): Promise<void> => {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO fiscal_contingencies (id, organization_id, provider_id, environment, status, origin, reason, event_code, started_at, ended_at, reported_at, window_ends_at, updated_at)
+         VALUES ('rb-ab-c', 'o', 'p', 'sandbox', 'reported', 'user', 'r', 'rb-ab-event', now(), now(), now(), now(), now())`
+      )
+      await client.query(
+        `INSERT INTO fiscal_contingency_batches (id, organization_id, contingency_id, sequence, send_id, document_count, status, abandoned_at, abandon_reason, updated_at)
+         VALUES ('rb-ab-b', 'o', 'rb-ab-c', 1, 'rb-ab-send', 1, $1, CASE WHEN $1 = 'abandoned' THEN now() END, CASE WHEN $1 = 'abandoned' THEN 'window_over' END, now())`,
+        [status]
+      )
+    }
+    it('drops the columns with a held lot and runs twice', async () => {
+      await client.query('BEGIN')
+      try {
+        await seed('pending')
+        expect(await hasColumn('fiscal_contingency_batches', 'abandoned_at')).toBe(true)
+        await client.query(sql)
+        expect(await hasColumn('fiscal_contingency_batches', 'abandoned_at')).toBe(false)
+        expect(await hasColumn('fiscal_contingency_batches', 'abandon_reason')).toBe(false)
+        expect(
+          (await client.query(`SELECT 1 FROM fiscal_contingency_batches WHERE id = 'rb-ab-b'`))
+            .rowCount
+        ).toBe(1)
+        await client.query(sql)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+    it('refuses to run while a lot was given up, and leaves the columns', async () => {
+      await client.query('BEGIN')
+      try {
+        await seed('abandoned')
+        await expect(client.query(sql)).rejects.toThrow(/was given up/)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+      expect(await hasColumn('fiscal_contingency_batches', 'abandoned_at')).toBe(true)
+    })
   })
 
   // The rollback of the purchases from excluded subjects drops both tables and their five functions, with their rows (nothing else refers to
