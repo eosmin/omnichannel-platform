@@ -26,7 +26,8 @@ const IDEMPOTENT = [
     'purchase_receipt_documents',
     'issued_on'
   ],
-  ['20270213100000_fiscal_void_event.rollback.sql', 'fiscal_documents', 'void_event_encrypted']
+  ['20270213100000_fiscal_void_event.rollback.sql', 'fiscal_documents', 'void_event_encrypted'],
+  ['20270214100000_fiscal_contingency_batch.rollback.sql', 'fiscal_documents', 'batch_id']
 ] as const
 
 // The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away
@@ -236,6 +237,91 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('ROLLBACK')
     }
   })
+  // The rollback of the lots: with a lot and a document held in it, the first run takes the column, the check, the table and its guard away and
+  // gives the guard of the documents the form of 20270213100000 (it no longer names the column); the second finds it done. Written with the
+  // triggers off for the transaction (replica role), never committed.
+  it('20270214100000_fiscal_contingency_batch.rollback.sql drops the lots and the column, with a document held in a lot, and runs twice', async () => {
+    const sql = body('20270214100000_fiscal_contingency_batch.rollback.sql')
+    const hasTable = async (): Promise<boolean> =>
+      (
+        await client.query<{ found: string | null }>(
+          `SELECT to_regclass('fiscal_contingency_batches')::text AS found`
+        )
+      ).rows[0]?.found !== null
+    const guardNamesColumn = async (): Promise<boolean> =>
+      (
+        await client.query<{ named: boolean }>(
+          `SELECT prosrc LIKE '%batch_id%' AS named FROM pg_proc WHERE proname = 'fiscal_document_guard'`
+        )
+      ).rows[0]?.named === true
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO fiscal_contingencies (id, organization_id, provider_id, environment, status, origin, reason, event_code, started_at, ended_at, reported_at, window_ends_at, updated_at)
+         VALUES ('rb-c', 'o', 'p', 'sandbox', 'reported', 'user', 'r', 'rb-event', now(), now(), now(), now(), now())`
+      )
+      await client.query(
+        `INSERT INTO fiscal_contingency_batches (id, organization_id, contingency_id, sequence, send_id, document_count, updated_at)
+         VALUES ('rb-b', 'o', 'rb-c', 1, 'rb-send', 1, now())`
+      )
+      await client.query(
+        `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
+           issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, contingency_id, batch_id, updated_at)
+         VALUES ('rb-doc-b', 'o', 's', 'od', 987654322, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, 'rb-c', 'rb-b', now())`
+      )
+      expect(await hasTable()).toBe(true)
+      expect(await guardNamesColumn()).toBe(true)
+      await client.query(sql)
+      expect(await hasColumn('fiscal_documents', 'batch_id')).toBe(false)
+      expect(await hasTable()).toBe(false)
+      expect(await guardNamesColumn()).toBe(false)
+      // The row stays: only the lot goes with the column
+      expect(
+        (await client.query(`SELECT 1 FROM fiscal_documents WHERE id = 'rb-doc-b'`)).rowCount
+      ).toBe(1)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
+  // The rollback of the purchases from excluded subjects drops both tables and their five functions, with their rows (nothing else refers to
+  // them), and the second run finds nothing. Rows are written with the foreign keys and the triggers off for the transaction, never committed.
+  it('20270215100000_excluded_subject_purchases.rollback.sql drops the tables with their rows, and runs a second time on the result', async () => {
+    const sql = body('20270215100000_excluded_subject_purchases.rollback.sql')
+    const found = async (name: string): Promise<boolean> =>
+      (await client.query<{ found: string | null }>(`SELECT to_regclass($1) AS found`, [name]))
+        .rows[0]?.found !== null
+    const functions = async (): Promise<number> =>
+      (
+        await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('check_excluded_subject_purchase_total', 'check_excluded_subject_purchase_lines_total', 'forbid_excluded_subject_purchase_change', 'guard_excluded_subject_purchase', 'fiscal_reseal_excluded_subject')`
+        )
+      ).rows[0]?.n ?? -1
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+         VALUES ('rb-esp1', 'o', 'rb-key-1', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 5000, 0, 500, '1', '2', '2', '1', 'u')`
+      )
+      await client.query(
+        `INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
+         VALUES ('rb-espl1', 'o', 'rb-esp1', 1, 'flete', 'service', 5000)`
+      )
+      expect(await found('excluded_subject_purchases')).toBe(true)
+      expect(await functions()).toBe(5)
+      await client.query(sql)
+      expect(await found('excluded_subject_purchases')).toBe(false)
+      expect(await found('excluded_subject_purchase_lines')).toBe(false)
+      expect(await functions()).toBe(0)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
   // The rollback of the kinds of evidence of an invalidation: with no file of the new kinds the check goes back to the five kinds and the
   // second run finds it done; with one, the first run FAILS and nothing changes (the files a receiver was owed are never deleted).
   describe('20270216100000_fiscal_void_evidence_kinds.rollback.sql', () => {
