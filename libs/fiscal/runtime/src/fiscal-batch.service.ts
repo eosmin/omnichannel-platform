@@ -16,7 +16,7 @@ import {
   FiscalBatchSendOutcome,
   FiscalBatchSettledStatuses,
   FiscalBatchStatus,
-  FiscalBatchTransientErrors,
+  FiscalBatchNoGroundsErrors,
   FiscalConsultState,
   FiscalContingencyAlertKind,
   FiscalContingencyCodePattern,
@@ -642,7 +642,7 @@ export class FiscalBatchService {
         windowEnd +
           (status === FiscalBatchStatus.RECEIVED ? FiscalBatchLimits.CONSULT_AFTER_WINDOW_MS : 0)
     const keptError =
-      lot.lastError !== null && !FiscalBatchTransientErrors.includes(lot.lastError)
+      lot.lastError !== null && !FiscalBatchNoGroundsErrors.includes(lot.lastError)
         ? lot.lastError
         : null
     const reason = keptError ?? (windowOver ? FiscalBatchAbandonReasons.WINDOW_OVER : null)

@@ -396,16 +396,15 @@ export const FiscalBatchLimits = {
   CONSULT_AFTER_WINDOW_MS: 6 * 60 * 60 * 1000
 } as const
 
-// The errors a lot keeps that go away by themselves (the authority did not answer, or answered in a shape that is not believed, or left a
-// document with no verdict that is asked about again): they do not let a person give the lot up before its window is over. Any other error a
-// lot keeps (it was refused for good, its send id is held by the authority, its credentials or documents cannot be read, the window closed)
-// is a fault that asking again does not mend.
-export const FiscalBatchTransientErrors: readonly string[] = [
+// The errors a lot keeps that are NO grounds to give it up before its window is over: faults that go away by themselves (the authority did not
+// answer, or answered in a shape that is not believed, or left a document with no verdict that is asked about again) and faults that stop the
+// lot from being asked about at all (the issuer, the credentials or a document cannot be read: giving up needs that question, so the person
+// mends them first). Any other error a lot keeps (it was refused for good, its send id is held by the authority, the window closed) is a fault
+// that asking again does not mend, and the lot may be given up on it.
+export const FiscalBatchNoGroundsErrors: readonly string[] = [
   FiscalBatchFailures.PROVIDER_UNAVAILABLE,
   FiscalBatchFailures.PROVIDER_ANSWER_INVALID,
   FiscalBatchFailures.NO_VERDICT,
-  // These three stop the lot from being asked about at all: giving it up needs that question, so they are no reason to give it up (the person
-  // mends the issuer or the credentials first)
   FiscalBatchFailures.ISSUER_CHANGED,
   FiscalBatchFailures.CREDENTIALS_UNREADABLE,
   FiscalBatchFailures.DOCUMENT_UNREADABLE

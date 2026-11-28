@@ -945,6 +945,89 @@ describe('The contingency sent in lots (D16)', () => {
       expect((await lotRow(lot.id)).status).toBe(FiscalBatchStatus.RECEIVED)
     })
 
+    it('makes a document refused as abandoned again by the same road as one the authority refused for its data: the same fields, the same stable code', async () => {
+      control.perBatch = 1
+      const made = await reportedWith(2)
+      const [first, second] = await lotsOf(made.id)
+      if (first === undefined || second === undefined) throw new Error('no lots')
+      // The first lot is decided by the authority: its document is refused for its data (a code of the authority)
+      control.send = { outcome: FiscalBatchSendOutcome.RECEIVED, batchCode: 'CODE-DATA' }
+      await batches.process(ctx.orgA.id, first.id)
+      control.consult = () => ({
+        state: FiscalBatchConsultState.DONE,
+        verdicts: [{ index: 0, outcome: FiscalSubmitOutcome.REJECTED, reason: '802' }]
+      })
+      await batches.process(ctx.orgA.id, first.id)
+      // The second lot is given up on a fault that asking again does not mend
+      await owner.fiscalContingencyBatch.update({
+        where: { id: second.id },
+        data: { lastError: 'lot_refused', updatedAt: new Date(Date.now() - 3_600_000) }
+      })
+      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      expect((await give(second.id)).status).toBe(OK)
+      const [dataId, abandonedId] = made.documentIds as [string, string]
+      expect((await row(dataId)).rejectionReason).toBe('802')
+      expect((await row(abandonedId)).rejectionReason).toBe(FiscalRejectionReasons.BATCH_ABANDONED)
+      const fields = (id: string) =>
+        row(id).then(doc => ({
+          status: doc.status,
+          contingencyId: doc.contingencyId,
+          rejectionReason: doc.rejectionReason,
+          rejectedAt: doc.rejectedAt === null ? null : 'set',
+          attempts: doc.attempts,
+          submission: doc.submission
+        }))
+      const before = [await fields(dataId), await fields(abandonedId)]
+      // Both were refused once: the same submission, and each keeps the generation code of its document (it is derived from the document, not
+      // from the submission), so what the authority took of either is refused as already there when it is sent again
+      expect(before[0]?.submission).toBe(before[1]?.submission)
+      for (const id of [dataId, abandonedId]) {
+        expect((await asAdminA().post(ApiRoutes.fiscal.documents.retry(id)).send({})).status).toBe(
+          OK
+        )
+      }
+      const after = [await fields(dataId), await fields(abandonedId)]
+      expect(after[0]).toEqual(after[1])
+      expect(after[0]).toMatchObject({
+        status: FiscalDocumentStatus.QUEUED,
+        contingencyId: null,
+        rejectionReason: null,
+        rejectedAt: null,
+        attempts: 0
+      })
+    })
+
+    it('leaves a lot given up as it is when a step that was in flight writes afterwards: a step guarded by the state does nothing, one that is not is refused by the database', async () => {
+      const { lot } = await pendingPastWindow()
+      asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })
+      expect((await give(lot.id)).status).toBe(OK)
+      const given = await lotRow(lot.id)
+      // What a late send or a late question does: it writes only a lot that is still pending or received
+      const late = await owner.fiscalContingencyBatch.updateMany({
+        where: {
+          id: lot.id,
+          status: { in: [FiscalBatchStatus.PENDING, FiscalBatchStatus.RECEIVED] }
+        },
+        data: { sendAttempts: { increment: 1 }, lastError: 'late' }
+      })
+      expect(late.count).toBe(0)
+      // What a write that forgot the state would do: the guard refuses it
+      await expect(
+        owner.fiscalContingencyBatch.update({ where: { id: lot.id }, data: { lastError: 'late' } })
+      ).rejects.toThrow(/given up does not change/)
+      await expect(
+        owner.fiscalContingencyBatch.update({
+          where: { id: lot.id },
+          data: { status: FiscalBatchStatus.PROCESSED }
+        })
+      ).rejects.toThrow()
+      expect(await lotRow(lot.id)).toMatchObject({
+        status: FiscalBatchStatus.ABANDONED,
+        lastError: given.lastError,
+        sendAttempts: given.sendAttempts
+      })
+    })
+
     it('is a lot nothing asks about again: no send, no question, no job', async () => {
       const { lot } = await pendingPastWindow()
       asked.consultOne = () => ({ state: FiscalConsultState.UNKNOWN })

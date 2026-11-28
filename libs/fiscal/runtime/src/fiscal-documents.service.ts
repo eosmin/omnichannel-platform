@@ -1884,8 +1884,10 @@ export class FiscalDocumentsService {
   }
 
   // The documents of a lot a person gave up (D16-B) that the authority does not hold: held ones (queued, or in flight with a claim whose lease is
-  // over) are refused with the reason `batch_abandoned`, which opens the window to make them again and counts a new submission (the new
-  // generation code). They do NOT go the ordinary way as they are: the authority would refuse them for having no event. Nothing is announced
+  // over) are refused with the reason `batch_abandoned`, which opens the window to make them again (the retry) and counts a new submission (a new
+  // idempotency key; the generation code of a document is stable, `fiscalDocumentUuid`, so a document the authority took later is refused as
+  // already there when it is sent again, never declared twice). They do not stay in the contingency: our team's reading, not a text of the
+  // authority, is that the ordinary road would refuse them for having no event. Nothing is announced
   // for each one (a lot has up to 100 and the person is told once for the lot). Returns the ids it refused.
   async refuseAbandonedBatchDocuments(
     tx: PrismaTransaction,
