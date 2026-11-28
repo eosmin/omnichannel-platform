@@ -17,6 +17,7 @@ import {
 import { FiscalDocumentsService, FiscalProviderRegistry } from '@platform/fiscal/runtime'
 import { SIMULATOR_PROVIDER_ID } from '@platform/fiscal/simulator'
 
+import { createOrder } from '../builders'
 import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
@@ -275,6 +276,20 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
       expect(await countOf(purchaseId)).toBe(1)
     })
 
+    it('answers the conflict, not a raw error, when the second look meets the unique index too', async () => {
+      const purchaseId = await record()
+      const violation = Object.assign(new Error('Unique constraint failed'), { code: 'P2002' })
+      const inTx = jest
+        .spyOn(documents as unknown as { inTx: () => Promise<never> }, 'inTx')
+        .mockRejectedValue(violation)
+      const refused = await issue(ctx.adminA, ctx.storeA, purchaseId)
+      expect(inTx).toHaveBeenCalledTimes(2)
+      expect(refused.status).toBe(CONFLICT)
+      expect(errorOf(refused).metadata?.reason).toBe(
+        FiscalConflictReasons.PURCHASE_ALREADY_INVOICED
+      )
+    })
+
     it('refuses a record that already carries the seal and the code of an invoice made elsewhere, and makes nothing', async () => {
       const purchaseId = await record({
         documentSeries: '2026A1B2C3D4E5F60718293A4B5C6D7E8F901234',
@@ -447,17 +462,9 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
 
     it('ties the order to the kind: a purchase document names no order and every other kind names one', async () => {
       const purchaseId = await record()
+      const order = await createOrder(owner, { storeId: ctx.storeA.id })
       await expect(
-        owner.$executeRawUnsafe(
-          `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, kind, sequence_number, document_type, status, provider_id,
-             environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
-           SELECT $1, $2, $3, o.id, $4, 'purchase', 2000000001, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now()
-           FROM orders o WHERE o.store_id = $3 LIMIT 1`,
-          randomUUID(),
-          ctx.orgA.id,
-          ctx.storeA.id,
-          purchaseId
-        )
+        owner.fiscalDocument.create({ data: base(purchaseId, { orderId: order.id }) })
       ).rejects.toThrow(/chk_fiscal_documents_order_or_purchase|violates check constraint/)
       await expect(
         owner.fiscalDocument.create({

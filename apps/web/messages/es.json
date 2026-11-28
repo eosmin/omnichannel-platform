@@ -8450,7 +8450,11 @@
         "note_already_replaced": "La devolución de esta nota de crédito ya tiene una nota de crédito vigente.",
         "replace_first_unavailable": "Este proveedor no pide el reemplazo antes de invalidar, o este documento ya es un reemplazo. Anúlalo y haz el documento nuevo después.",
         "replacement_pending": "Esta venta ya tiene un reemplazo hecho primero. Invalida primero el original.",
-        "tax_snapshot_missing": "Este pedido no tiene el impuesto guardado (se hizo antes de que los pedidos guardaran su impuesto), así que no se puede hacer un documento de venta de él."
+        "tax_snapshot_missing": "Este pedido no tiene el impuesto guardado (se hizo antes de que los pedidos guardaran su impuesto), así que no se puede hacer un documento de venta de él.",
+        "purchase_already_invoiced": "Esta compra ya tiene una factura.",
+        "purchase_already_documented": "Esta compra ya trae el documento electrónico de una factura hecha en otro lugar.",
+        "purchase_document_unsupported": "El proveedor del emisor no hace facturas de sujeto excluido.",
+        "purchase_seller_unreadable": "No se puede leer el vendedor de esta compra."
       },
       "receiver": {
         "title": "Corregir el receptor del documento N.º {number}",

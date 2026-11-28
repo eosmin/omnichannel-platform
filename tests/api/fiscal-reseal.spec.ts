@@ -557,8 +557,11 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
             await expect(
               raw.query(`UPDATE ${table} SET "${name}" = ${value ?? 'NULL'} WHERE id = $1`, [id])
             ).rejects.toMatchObject({
-              // The guard's own refusal; a decided row that is given a claim token is refused by the rule of S11a before it
-              message: expect.stringMatching(/only the sealed|holds no claim token/) as string
+              // The guard's own refusal; a decided row that is given a claim token is refused by the rule of S11a before it, and the purchase of a
+              // document (D20c) is refused by the first check of the guard, in every state
+              message: expect.stringMatching(
+                /only the sealed|holds no claim token|the purchase of a fiscal document does not change/
+              ) as string
             })
             tried.push(name)
           } finally {

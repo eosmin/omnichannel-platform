@@ -665,6 +665,15 @@ export class FiscalDocumentsService {
     } catch (error) {
       // Two requests for the same record: the unique index let one in. The unit of this one is rolled back (its number with it), and the
       // second look finds the winner's document
+      if (afterRace && isUniqueViolation(error)) {
+        // The second look met the index too (the winner's unit was not visible yet): the record has an invoice, which is all that is told
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the purchase already has an invoice',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.PURCHASE_ALREADY_INVOICED }
+        )
+      }
       if (!afterRace && isUniqueViolation(error)) {
         return this.createForExcludedSubjectPurchase(
           organizationId,

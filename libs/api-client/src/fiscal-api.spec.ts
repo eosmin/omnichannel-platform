@@ -79,6 +79,7 @@ const document = {
   id: 'd1',
   storeId: 's1',
   orderId: 'o1',
+  purchaseId: null,
   kind: 'sale',
   shipmentId: null,
   returnId: null,

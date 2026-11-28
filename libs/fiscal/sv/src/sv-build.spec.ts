@@ -1209,6 +1209,8 @@ describe('the invoice of an excluded subject (14)', () => {
     expect(kindOf('2')).toBe(2)
     expect(kindOf(null)).toBe(1)
     expect(kindOf('unknown')).toBe(1)
+    // "Other charges" (4) is not an item of this invoice (Anexo II, p.61): the document is not built
+    expect(refused(line('4'))).toBe(SvBuildErrors.PURCHASE_ITEM_KIND_NOT_ALLOWED)
   })
 
   it('subtracts the withholding the caller states from what is paid, and refuses a purchase that does not state one', () => {

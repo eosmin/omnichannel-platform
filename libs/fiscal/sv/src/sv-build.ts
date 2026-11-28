@@ -715,6 +715,9 @@ function purchaseItemsOf(input: FiscalBuildInput): PurchaseItem[] {
         : line.itemKind === ExcludedSubjectLineKinds.GOODS
           ? SvItemDefaults.KIND_GOODS
           : Number(line.itemKind)
+    if (kind === SvItemDefaults.KIND_OTHER_CHARGES) {
+      throw new SvBuildError(SvBuildErrors.PURCHASE_ITEM_KIND_NOT_ALLOWED)
+    }
     const safeKind =
       Number.isInteger(kind) && kind >= 1 && kind <= 4 ? kind : SvItemDefaults.KIND_GOODS
     const discount = discounts[index] ?? 0

@@ -409,6 +409,11 @@ describe('Rollbacks that are safe to run twice', () => {
       )
       expect(await found('excluded_subject_purchases')).toBe(true)
       expect(await functions()).toBe(5)
+      // The invoice of an excluded subject (20270223100000) points at the table: its own rollback goes first in a real rollback, and refuses while an
+      // invoice exists. Here no invoice exists, so the dependency is removed as that rollback would
+      await client.query(
+        `ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_purchase_fkey`
+      )
       await client.query(sql)
       expect(await found('excluded_subject_purchases')).toBe(false)
       expect(await found('excluded_subject_purchase_lines')).toBe(false)
