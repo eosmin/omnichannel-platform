@@ -428,7 +428,8 @@ describe('the exporter', () => {
       SvAnnexIds.SALES_TAXPAYERS,
       SvAnnexIds.SALES_CONSUMERS,
       SvAnnexIds.VOIDED,
-      SvAnnexIds.PURCHASES
+      SvAnnexIds.PURCHASES,
+      SvAnnexIds.EXCLUDED_SUBJECT_PURCHASES
     ])
     expect(svAnnexes.build('constructor', NOV, [])).toBeNull()
     expect(svAnnexes.build('nope', NOV, [])).toBeNull()

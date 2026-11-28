@@ -77,7 +77,9 @@ export const FiscalAnnexLimits = {
 // out on purpose, or that has no document and credits no tax, is not, and is only counted
 export const FiscalAnnexRefusals = {
   PURCHASE_DOCUMENT_MISSING: 'annex_purchase_document_missing',
-  PURCHASE_LINES_INCONSISTENT: 'annex_purchase_lines_inconsistent'
+  PURCHASE_LINES_INCONSISTENT: 'annex_purchase_lines_inconsistent',
+  // A purchase from an excluded subject whose sealed seller no key opens (the annex 5 is never made with a hole)
+  EXCLUDED_SUBJECT_SELLER_UNREADABLE: 'annex_excluded_subject_seller_unreadable'
 } as const
 
 // What an annex leaves out on purpose and counts (the response header and the audit row carry the counts, never a row): the accountant sees
@@ -86,6 +88,9 @@ export const FiscalAnnexNotices = {
   NO_DOCUMENT_NO_CREDIT: 'no_document_no_credit',
   LEFT_OUT: 'left_out',
   LEFT_OUT_WITH_DOCUMENT: 'left_out_with_document',
+  // A purchase from an excluded subject that has no seal and no code of generation yet (the invoice `14` is not issued from the platform
+  // yet): it goes in the file with those two cells empty, counted so the accountant completes them
+  EXCLUDED_SUBJECT_WITHOUT_DOCUMENT: 'excluded_subject_without_document',
   // The month was exported before: how many of its receipts changed, came in or went out of the file since the last export (the accountant
   // re-files the month, or knows why the figures moved)
   RE_EXPORT: 're_export',

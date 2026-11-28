@@ -19,12 +19,15 @@ import {
   ErrorCodes,
   HttpStatusCodes,
   PlatformException,
+  errorName,
   resourceConflict,
   resourceNotFound
 } from '@platform/core/errors'
 import {
   FiscalAnnexError,
   type FiscalAnnexDocument,
+  type FiscalAnnexExcludedSubjectPurchase,
+  type FiscalAnnexExporter,
   type FiscalAnnexFile,
   type FiscalAnnexPeriod,
   type FiscalAnnexPurchase
@@ -108,6 +111,9 @@ export class FiscalAnnexService {
     if (exporter === undefined || !exporter.ids.includes(annexId)) {
       throw resourceNotFound('fiscal annex')
     }
+    if (exporter.excludedSubjectIds?.includes(annexId) === true) {
+      return this.buildExcludedSubject(organizationId, exporter, annexId, period)
+    }
     const purchaseAnnex = exporter.purchaseIds?.includes(annexId) === true
     const documents = purchaseAnnex
       ? []
@@ -134,6 +140,164 @@ export class FiscalAnnexService {
         })
       }
       throw error
+    }
+  }
+
+  // The annex 5: the purchases from excluded subjects whose day is in the month. Their record is immutable (a trigger), so nothing can move
+  // under the file after it is read, and the digest of what it was read from is enough for the audit row. The sealed seller is opened here
+  // and only here, after the cap on the count (no seller is opened for a month that is refused as too large), and never reaches a log, an
+  // error, a refusal or a notice: a seller that no key opens refuses the month by the id of the purchase.
+  private async buildExcludedSubject(
+    organizationId: string,
+    exporter: FiscalAnnexExporter,
+    annexId: string,
+    period: FiscalAnnexPeriod
+  ): Promise<FiscalAnnexResult> {
+    const from = new Date(Date.UTC(period.year, period.month - 1, 1))
+    const until = new Date(Date.UTC(period.year, period.month, 1))
+    if (from.getTime() - DAY_MS > Date.now()) {
+      throw new PlatformException(
+        ErrorCodes.VALIDATION_FAILED,
+        'the month has not started',
+        HttpStatusCodes.BAD_REQUEST
+      )
+    }
+    // The cap first, on the count alone: no seller is opened for a month that is too large for a file, however many pages it has
+    const total = await this.unit(organizationId, () =>
+      this.prisma.client.excludedSubjectPurchase.count({
+        where: { organizationId, purchasedOn: { gte: from, lt: until } }
+      })
+    )
+    if (total > FiscalAnnexLimits.MAX_DOCUMENTS) {
+      throw new PlatformException(
+        ErrorCodes.EXPORT_TOO_LARGE,
+        'the annex would be made from more documents than one file: narrow the month',
+        HttpStatusCodes.BAD_REQUEST
+      )
+    }
+    const purchases: FiscalAnnexExcludedSubjectPurchase[] = []
+    const sources: string[] = []
+    const unreadable: string[] = []
+    let read = 0
+    let after: string | undefined
+    for (;;) {
+      const page = await this.unit(organizationId, () =>
+        this.prisma.client.excludedSubjectPurchase.findMany({
+          where: { organizationId, purchasedOn: { gte: from, lt: until } },
+          orderBy: { id: 'asc' },
+          take: FiscalAnnexLimits.PAGE_SIZE,
+          ...(after === undefined ? {} : { cursor: { id: after }, skip: 1 }),
+          select: {
+            id: true,
+            purchasedOn: true,
+            sellerDocumentType: true,
+            sellerEncrypted: true,
+            documentSeries: true,
+            generationCode: true,
+            amountCents: true,
+            vatWithheldCents: true,
+            operationType: true,
+            expenseClass: true,
+            sector: true,
+            costType: true
+          }
+        })
+      )
+      read += page.length
+      if (read > FiscalAnnexLimits.MAX_DOCUMENTS) {
+        throw new PlatformException(
+          ErrorCodes.EXPORT_TOO_LARGE,
+          'the annex would be made from more documents than one file: narrow the month',
+          HttpStatusCodes.BAD_REQUEST
+        )
+      }
+      for (const row of page) {
+        sources.push(
+          [
+            row.id,
+            row.purchasedOn.toISOString().slice(0, 10),
+            row.sellerDocumentType,
+            row.documentSeries ?? '-',
+            row.generationCode ?? '-',
+            row.amountCents,
+            row.vatWithheldCents,
+            row.operationType,
+            row.expenseClass,
+            row.sector,
+            row.costType
+          ].join('|')
+        )
+        const seller = this.openedSeller(row.id, row.sellerEncrypted)
+        if (seller === null) {
+          unreadable.push(row.id)
+          continue
+        }
+        purchases.push({
+          purchaseId: row.id,
+          purchasedOn: row.purchasedOn.toISOString().slice(0, 10),
+          sellerDocumentType: row.sellerDocumentType,
+          sellerDocumentNumber: seller.documentNumber,
+          sellerName: seller.name,
+          documentSeries: row.documentSeries,
+          generationCode: row.generationCode,
+          amountCents: row.amountCents,
+          vatWithheldCents: row.vatWithheldCents,
+          operationType: row.operationType,
+          expenseClass: row.expenseClass,
+          sector: row.sector,
+          costType: row.costType
+        })
+      }
+      const last = page.at(-1)
+      if (page.length < FiscalAnnexLimits.PAGE_SIZE || last === undefined) break
+      after = last.id
+    }
+    if (unreadable.length > 0) {
+      throw resourceConflict('the annex cannot be made from the purchases of the month', {
+        reason: FiscalConflictReasons.ANNEX_REFUSED,
+        code: FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_UNREADABLE,
+        ...refsOf(unreadable)
+      })
+    }
+    try {
+      const file = exporter.buildExcludedSubjectPurchases?.(annexId, period, purchases) ?? null
+      if (file === null) throw resourceNotFound('fiscal annex')
+      sources.sort()
+      return {
+        ...file,
+        sourcesSha256: createHash('sha256').update(sources.join('\n')).digest('hex')
+      }
+    } catch (error) {
+      if (error instanceof FiscalAnnexError) {
+        throw resourceConflict('the annex cannot be made from the purchases of the month', {
+          reason: FiscalConflictReasons.ANNEX_REFUSED,
+          code: error.code,
+          ...(error.refs.length === 0 ? {} : refsOf(error.refs))
+        })
+      }
+      throw error
+    }
+  }
+
+  // The name and the number of the seller of a purchase, or null when no key opens it or it is not what was sealed. Nothing of the error is kept
+  private openedSeller(
+    purchaseId: string,
+    sealed: Uint8Array
+  ): { documentNumber: string; name: string } | null {
+    try {
+      const { documentNumber, name } = this.cipher.openRotating(sealed).credentials
+      if (typeof documentNumber === 'string' && typeof name === 'string') {
+        return { documentNumber, name }
+      }
+      this.logger.error({ purchaseId }, 'the sealed seller of a purchase has not the shape sealed')
+      return null
+    } catch (error) {
+      // The name of the error and the id of the row, never what was sealed
+      this.logger.error(
+        { errorName: errorName(error), purchaseId },
+        'the sealed seller of a purchase from an excluded subject cannot be opened'
+      )
+      return null
     }
   }
 
