@@ -46,6 +46,12 @@ export function SettingsFrame({
     event.preventDefault()
     setLeaving(href)
   }
+  const currentHref = entries
+    .filter(entry => pathname === entry.href || pathname.startsWith(`${entry.href}/`))
+    .reduce<string | null>(
+      (best, entry) => (best === null || entry.href.length > best.length ? entry.href : best),
+      null
+    )
   // The keys are built from the area and the entry, and a spec checks every one exists
   type MessageKey = Parameters<typeof t>[0]
   const label = (key: string): string => t(`${area}.${key}` as MessageKey)
@@ -68,7 +74,8 @@ export function SettingsFrame({
           </h2>
           <ul className="flex gap-1 overflow-x-auto md:flex-col">
             {entries.map(entry => {
-              const isCurrent = pathname === entry.href || pathname.startsWith(`${entry.href}/`)
+              // The entry whose address is the longest start of the path: a page under another entry's address is not that entry's
+              const isCurrent = currentHref !== null && entry.href === currentHref
               return (
                 <li key={entry.id}>
                   <Link
