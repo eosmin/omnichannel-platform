@@ -22,6 +22,14 @@ const entries: SettingsEntry[] = [
     href: '/finance/purchases/excluded-subject',
     permission: 'p'
   },
+  { id: 'fiscal', labelKey: 'fiscal', href: '/finance/fiscal', permission: 'p' },
+  {
+    id: 'fiscalAnnexes',
+    labelKey: 'fiscalAnnexes',
+    href: '/finance/fiscal/annexes',
+    permission: 'p'
+  },
+  { id: 'fiscalIssuer', labelKey: 'fiscalIssuer', href: '/finance/fiscal/issuer', permission: 'p' },
   { id: 'payables', labelKey: 'payables', href: '/finance/payables', permission: 'p' }
 ] as unknown as SettingsEntry[]
 
@@ -47,6 +55,10 @@ describe('the entry marked as current', () => {
     ])
     expect(currentOf('/finance/purchases/abc')).toEqual(['/finance/purchases'])
     expect(currentOf('/finance/purchases')).toEqual(['/finance/purchases'])
+    // The fiscal pages sit under /finance/fiscal: each marks itself and not the parent
+    expect(currentOf('/finance/fiscal')).toEqual(['/finance/fiscal'])
+    expect(currentOf('/finance/fiscal/issuer')).toEqual(['/finance/fiscal/issuer'])
+    expect(currentOf('/finance/fiscal/annexes')).toEqual(['/finance/fiscal/annexes'])
     expect(currentOf('/finance/payables')).toEqual(['/finance/payables'])
     expect(currentOf('/finance/elsewhere')).toEqual([])
   })
