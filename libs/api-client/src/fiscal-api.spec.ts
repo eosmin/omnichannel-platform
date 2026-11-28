@@ -9,6 +9,7 @@ import {
 import { createApiClient } from './api-client'
 import {
   confirmFiscalIssuerChange,
+  fetchFiscalAnnex,
   fetchFiscalDelivery,
   fetchFiscalDocument,
   fetchFiscalDocumentPage,
@@ -306,12 +307,14 @@ describe('the fiscal issuer', () => {
                 reasonMaxLength: 200
               }
             },
-            contingency: null
+            contingency: null,
+            annexes: [{ id: 'a-sales', purchases: false }]
           }
         ]
       })
     )
     const providers = await fetchFiscalProviders(client, 's')
+    expect(providers[0]?.annexes).toEqual([{ id: 'a-sales', purchases: false }])
     expect(providers[0]?.manifest.credentialKeys).toEqual(['signingKey'])
     // What an invalidation asks of the person is read as the provider declares it
     expect(providers[0]?.manifest.catalogs).toEqual({ activities: [{ code: '1', label: 'One' }] })
@@ -531,5 +534,42 @@ describe('the delivery of the files of a document', () => {
   it('refuses an answer with a route or a file kind it does not know', async () => {
     const { client } = setup(json(200, { data: { ...delivery, route: 'carrier-pigeon' } }))
     await expect(fetchFiscalDelivery(client, 's1', 'd1')).rejects.toBeDefined()
+  })
+})
+
+describe('the annexes of the monthly return', () => {
+  it('asks for one by id, year and month and hands the bytes back as they came, with the notices header', async () => {
+    const bytes = new Uint8Array([0x31, 0x3b, 0x32, 0x0d, 0x0a, 0xc3, 0xa9])
+    const { client, fetchImpl } = setup(
+      new Response(bytes, { status: 200, headers: { 'x-annex-notices': 'left_out=1,re_export=1' } })
+    )
+    const file = await fetchFiscalAnnex(client, 's1', { annexId: 'a-sales', year: 2026, month: 11 })
+    expect([...new Uint8Array(file.bytes)]).toEqual([...bytes])
+    expect(file.notices).toBe('left_out=1,re_export=1')
+    const call = callOf(fetchImpl)
+    expect(call.url).toBe(
+      'https://api.example.com/api/v1/fiscal/annexes/a-sales?year=2026&month=11'
+    )
+    expect(call.headers.get('x-store-id')).toBe('s1')
+  })
+
+  it('has no notices when the header is missing, and reads the refusal of a month as the api error', async () => {
+    const { client } = setup(new Response(new Uint8Array([0x41]), { status: 200 }))
+    expect(
+      (await fetchFiscalAnnex(client, 's1', { annexId: 'a', year: 2026, month: 1 })).notices
+    ).toBeNull()
+    const refused = setup(
+      json(409, {
+        error: {
+          code: 'conflict',
+          message: 'x',
+          metadata: { reason: 'annex_refused', code: 'c', count: 3, ids: ['r1'] }
+        },
+        correlationId: 'c-1'
+      })
+    )
+    await expect(
+      fetchFiscalAnnex(refused.client, 's1', { annexId: 'a', year: 2026, month: 1 })
+    ).rejects.toMatchObject({ status: 409, metadata: { count: 3, ids: ['r1'] } })
   })
 })

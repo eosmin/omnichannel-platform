@@ -3276,6 +3276,7 @@
         "aging": "Antigüedad de saldos",
         "books": "Libros legales",
         "fiscal": "Documentos fiscales",
+        "fiscalAnnexes": "Anexos de la declaración",
         "fiscalIssuer": "Emisor fiscal",
         "vat": "IVA",
         "margin": "Margen"
@@ -8694,6 +8695,60 @@
           "documentType": "Documento",
           "establishmentCode": "Establecimiento",
           "pointOfSaleCode": "Punto de venta"
+        }
+      },
+      "annexes": {
+        "title": "Anexos de la declaración mensual",
+        "description": "Los archivos de un mes que la autoridad tributaria carga con la declaración, hechos con los documentos y las compras de la organización.",
+        "caution": "El archivo contiene datos personales de clientes y proveedores. Se hace cuando lo pides, se guarda en este equipo y el sistema nunca lo conserva. Cárgalo en el formulario de la autoridad tributaria sin cambiarlo.",
+        "noIssuer": "La organización todavía no tiene un emisor fiscal, así que no hay anexos que sacar.",
+        "noIssuerLink": "Configurar el emisor",
+        "none": "El proveedor del emisor no hace anexos de la declaración.",
+        "annex": "Anexo",
+        "year": "Año",
+        "month": "Mes",
+        "download": "Descargar archivo",
+        "downloading": "Descargando…",
+        "building": "Haciendo el archivo. Puede tardar en un mes grande.",
+        "saved": "Se guardó el archivo {name}.",
+        "noticesTitle": "Lo que este archivo dejó fuera o cambió, contado:",
+        "personalData": "Borra el archivo de este equipo cuando ya lo hayas cargado.",
+        "names": {
+          "sales-taxpayers": "Ventas a contribuyentes",
+          "sales-consumers": "Ventas a consumidores finales",
+          "voided": "Documentos anulados",
+          "purchases": "Compras"
+        },
+        "problems": {
+          "annex": "Elige un anexo.",
+          "year": "Elige un año válido.",
+          "month": "Elige un mes válido.",
+          "future": "Ese mes todavía no empieza: aún no hay nada que declarar."
+        },
+        "notices": {
+          "no_document_no_credit": "{count, plural, one {# recibo de compra no tiene documento y no da crédito de impuesto: no está en el archivo.} other {# recibos de compra no tienen documento y no dan crédito de impuesto: no están en el archivo.}}",
+          "left_out": "{count, plural, one {# recibo de compra se dejó fuera del archivo a propósito.} other {# recibos de compra se dejaron fuera del archivo a propósito.}}",
+          "left_out_with_document": "{count, plural, one {# recibo de compra se dejó fuera aunque tiene documento: revísalo antes de presentar.} other {# recibos de compra se dejaron fuera aunque tienen documento: revísalos antes de presentar.}}",
+          "re_export": "{count, plural, one {# recibo de este mes estaba en un archivo sacado antes.} other {# recibos de este mes estaban en un archivo sacado antes.}}",
+          "changed_since_export": "{count, plural, one {# recibo cambió desde el último archivo de este mes.} other {# recibos cambiaron desde el último archivo de este mes.}}",
+          "added_since_export": "{count, plural, one {# recibo es nuevo desde el último archivo de este mes.} other {# recibos son nuevos desde el último archivo de este mes.}}",
+          "removed_since_export": "{count, plural, one {# recibo del último archivo de este mes ya no está en él.} other {# recibos del último archivo de este mes ya no están en él.}}"
+        },
+        "refused": {
+          "title": "El archivo de este mes todavía no se puede hacer",
+          "generic": "A un documento de este mes le falta algo que el archivo necesita, por eso no se hizo: un archivo con un hueco sería una declaración equivocada.",
+          "annex_purchase_document_missing": "{count, plural, one {# recibo de compra de este mes no tiene el documento del proveedor.} other {# recibos de compra de este mes no tienen el documento del proveedor.}}",
+          "annex_purchase_lines_inconsistent": "{count, plural, one {# recibo de compra de este mes tiene líneas que no cuadran con su impuesto.} other {# recibos de compra de este mes tienen líneas que no cuadran con su impuesto.}}",
+          "firstIds": "Los primeros {shown} recibos, por id:",
+          "whatToDo": "Abre las compras, completa el documento de cada uno de estos recibos (o márcalo como fuera del anexo si no da crédito de impuesto) y vuelve a pedir el archivo.",
+          "purchasesLink": "Ir a las compras"
+        },
+        "failures": {
+          "in_progress": "Se está haciendo otro anexo en este momento. Espera un momento y vuelve a intentar.",
+          "source_changed": "Se escribió un documento del mes mientras se hacía el archivo, por eso no se entregó. Vuelve a pedirlo.",
+          "forbidden": "No puedes sacar este archivo. Hace falta ver los documentos fiscales y sacar los archivos financieros en todas las tiendas de la organización: pídelo a una persona administradora.",
+          "not_found": "Este anexo no existe para el proveedor del emisor. Recarga la página y elige otro.",
+          "save_failed": "El archivo se hizo, pero este navegador no dejó guardarlo. Revisa que las descargas estén permitidas para este sitio y vuelve a pedirlo."
         }
       }
     },

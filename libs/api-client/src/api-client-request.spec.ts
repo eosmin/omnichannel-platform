@@ -148,6 +148,41 @@ describe('createApiClient', () => {
     )
   })
 
+  it('hands the bytes over untouched when asked, with the headers of the answer', async () => {
+    // A mark of encoding at the start and a CRLF: a text read would drop the first and a later normalisation could change the second
+    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, 0x41, 0x3b, 0x42, 0x0d, 0x0a, 0xc3, 0xa9])
+    const { client, fetchImpl } = setup([
+      new Response(bytes, { status: 200, headers: { 'x-annex-notices': 'left_out=2' } })
+    ])
+    let seen: string | null = null
+    const buffer = await client.request('/x', {
+      schema: z.instanceof(ArrayBuffer),
+      responseType: 'bytes',
+      onResponseHeaders: headers => {
+        seen = headers.get('x-annex-notices')
+      }
+    })
+    expect([...new Uint8Array(buffer)]).toEqual([...bytes])
+    expect(fetchImpl.mock.calls[0]?.[1].cache).toBe('no-store')
+    expect(seen).toBe('left_out=2')
+  })
+
+  it('does not take an answer with no body for a file', async () => {
+    const { client } = setup([new Response(null, { status: 204 })])
+    await expect(
+      client.request('/x', { schema: z.instanceof(ArrayBuffer), responseType: 'bytes' })
+    ).rejects.toMatchObject({ status: 204 })
+  })
+
+  it('does not call for the headers of an answer that is an error', async () => {
+    const { client } = setup([json(409, errorBody(ErrorCodes.PERMISSION_DENIED))])
+    const onResponseHeaders = jest.fn()
+    await expect(
+      client.request('/x', { schema, onResponseHeaders, responseType: 'bytes' })
+    ).rejects.toMatchObject({ status: 409 })
+    expect(onResponseHeaders).not.toHaveBeenCalled()
+  })
+
   it('still reads the error of a text request as the api error', async () => {
     const { client } = setup([json(403, errorBody(ErrorCodes.PERMISSION_DENIED))])
     await expect(

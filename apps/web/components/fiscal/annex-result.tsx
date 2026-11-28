@@ -1,0 +1,98 @@
+'use client'
+
+import { CircleCheck, TriangleAlert } from 'lucide-react'
+import Link from 'next/link'
+import { useTranslations } from 'next-intl'
+import type { ReactElement } from 'react'
+
+import { AppPaths } from '@platform/api-client'
+
+import { type AnnexFailure, AnnexFailureKinds } from '../../lib/fiscal/annex-error'
+import type { AnnexNotice } from '../../lib/fiscal/annex-notices'
+import { useErrorText } from '../../lib/use-error-text'
+
+// What the file of a month said when it was saved: counted, never named (the api sends counts only), and what a refusal asks the staff to do.
+export function AnnexSaved({
+  fileName,
+  notices
+}: {
+  fileName: string
+  notices: readonly AnnexNotice[]
+}): ReactElement {
+  const t = useTranslations('finance.fiscal.annexes')
+  return (
+    <div
+      role="status"
+      className="flex flex-col gap-2 rounded-md border p-3 text-sm"
+      data-testid="annex-saved"
+    >
+      <p className="flex items-center gap-2 font-medium">
+        <CircleCheck aria-hidden className="size-4" />
+        {t('saved', { name: fileName })}
+      </p>
+      {notices.length === 0 ? null : (
+        <div className="flex flex-col gap-1">
+          <p className="text-muted-foreground text-xs">{t('noticesTitle')}</p>
+          <ul className="list-disc pl-5" data-testid="annex-notices">
+            {notices.map(notice => (
+              <li key={notice.code}>{t(`notices.${notice.code}`, { count: notice.count })}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-muted-foreground text-xs">{t('personalData')}</p>
+    </div>
+  )
+}
+
+export function AnnexFailed({ failure }: { failure: AnnexFailure }): ReactElement {
+  const t = useTranslations('finance.fiscal.annexes')
+  const generic = useErrorText()
+  const box = 'flex flex-col gap-2 rounded-md border border-destructive/40 p-3 text-sm'
+  if (failure.kind === AnnexFailureKinds.REFUSED) {
+    const body =
+      failure.code === null
+        ? t('refused.generic')
+        : t(`refused.${failure.code}` as 'refused.title', { count: failure.count ?? 0 })
+    return (
+      <div role="alert" className={box} data-testid="annex-refused">
+        <p className="flex items-center gap-2 font-medium">
+          <TriangleAlert aria-hidden className="size-4" />
+          {t('refused.title')}
+        </p>
+        <p>{body}</p>
+        {failure.ids.length === 0 ? null : (
+          <div>
+            <p className="text-muted-foreground text-xs">
+              {t('refused.firstIds', { shown: failure.ids.length })}
+            </p>
+            <ul className="font-mono text-xs" data-testid="annex-refused-ids">
+              {failure.ids.map(id => (
+                <li key={id}>{id}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <p>{t('refused.whatToDo')}</p>
+        <Link
+          href={AppPaths.finance.purchases}
+          className="text-primary w-fit underline underline-offset-2 pointer-coarse:min-h-11"
+        >
+          {t('refused.purchasesLink')}
+        </Link>
+      </div>
+    )
+  }
+  const text =
+    failure.kind === AnnexFailureKinds.OTHER
+      ? generic(failure.error)
+      : t(`failures.${failure.kind}`)
+  return (
+    <div role="alert" className={box} data-testid="annex-failed">
+      <p className="flex items-center gap-2">
+        <TriangleAlert aria-hidden className="size-4" />
+        {text}
+      </p>
+    </div>
+  )
+}

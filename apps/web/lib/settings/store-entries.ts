@@ -12,6 +12,9 @@ export interface SettingsEntry {
   permission: Permission | null
   // A second permission the page needs to read its own data, when the api asks one the entry does not
   also?: Permission
+  // More permissions the page needs, ALL of them (the api asks for each on the same call): the entry is shown only to who holds the
+  // permission and every one of these
+  and?: readonly Permission[]
   // Another permission that opens the page in place of `permission`. Only the organization list uses it, and
   // `visibleEntries` of `entries.ts` reads it: the store navigation, which every screen of the store loads, does not
   or?: Permission
@@ -164,6 +167,7 @@ export function visibleEntries(
   return entries.filter(
     entry =>
       (entry.permission === null || can(entry.permission)) &&
-      (entry.also === undefined || can(entry.also))
+      (entry.also === undefined || can(entry.also)) &&
+      (entry.and ?? []).every(permission => can(permission))
   )
 }
