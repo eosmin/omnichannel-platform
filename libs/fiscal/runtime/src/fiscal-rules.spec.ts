@@ -43,7 +43,8 @@ import {
   saleAddsUp,
   shippingTaxFits,
   saleOf,
-  sameIssuer
+  sameIssuer,
+  withheldOfSnapshot
 } from './fiscal-rules'
 
 describe('the entry of the books a fiscal document belongs to', () => {
@@ -60,6 +61,23 @@ describe('the entry of the books a fiscal document belongs to', () => {
     expect(
       entryKeyOfDocument({ kind: FiscalDocumentKind.REMISSION_NOTE, orderId: 'o1', returnId: null })
     ).toBeNull()
+  })
+
+  it('is none for the invoice of an excluded subject: it has no order and no sale entry', () => {
+    expect(
+      entryKeyOfDocument({ kind: FiscalDocumentKind.PURCHASE, orderId: null, returnId: null })
+    ).toBeNull()
+  })
+})
+
+describe('the withholding kept in the snapshot of an invoice of an excluded subject', () => {
+  it('is the whole number of cents the snapshot holds, and none when it holds anything else', () => {
+    expect(withheldOfSnapshot({ withheldIncomeTaxCents: 2000 })).toBe(2000)
+    expect(withheldOfSnapshot({ withheldIncomeTaxCents: 0 })).toBe(0)
+    for (const bad of [undefined, null, '2000', -1, 1.5, Number.NaN, Number.MAX_VALUE]) {
+      expect(withheldOfSnapshot({ withheldIncomeTaxCents: bad })).toBeNull()
+    }
+    expect(withheldOfSnapshot({})).toBeNull()
   })
 })
 
@@ -920,6 +938,16 @@ describe('what a person may do with a document', () => {
     expect(isStuck(FiscalDocumentStatus.REJECTED, max, true)).toBe(false)
     // An ordinary document is as before
     expect(isStuck(FiscalDocumentStatus.QUEUED, FiscalLimits.MAX_ATTEMPTS, false)).toBe(true)
+  })
+
+  it('lets the seller of a refused invoice of an excluded subject be fixed, and never replaces a voided one (a new one is made from its record)', () => {
+    const invoice = { ...base, kind: FiscalDocumentKind.PURCHASE }
+    expect(
+      allowedActionsOf({ ...invoice, status: FiscalDocumentStatus.REJECTED, attempts: 2 })
+    ).toEqual({ ...none, editReceiver: true, retry: true })
+    expect(allowedActionsOf({ ...invoice, status: FiscalDocumentStatus.VOIDED }).replace).toBe(
+      false
+    )
   })
 
   it('lets an accepted document be voided and nothing else', () => {

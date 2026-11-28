@@ -496,6 +496,8 @@ export const SvCodePatterns = {
 
 // Why this provider refuses to build a document, in codes of its own (the error carries no customer data)
 export const SvBuildErrors = {
+  // The invoice of an excluded subject takes no item of the kind "other charges" (4): the manual forbids it (Anexo II, p.61)
+  PURCHASE_ITEM_KIND_NOT_ALLOWED: 'purchase_item_kind_not_allowed',
   TAX_TREATMENT_UNKNOWN: 'tax_treatment_unknown',
   TAX_RATE_UNSUPPORTED: 'tax_rate_unsupported',
   PRICES_EXCLUDE_TAX_FOR_INVOICE: 'prices_exclude_tax_for_invoice',

@@ -373,7 +373,9 @@ export const ApiRoutes = {
   excludedSubjectPurchases: {
     list: '/excluded-subject-purchases',
     create: '/excluded-subject-purchases',
-    byId: (id: string) => `/excluded-subject-purchases/${id}`
+    byId: (id: string) => `/excluded-subject-purchases/${id}`,
+    // POST makes the invoice of an excluded subject from the record (D20c), in the store of X-Store-Id; the answer is the fiscal document
+    invoice: (id: string) => `/excluded-subject-purchases/${id}/invoice`
   },
   purchaseOrders: {
     list: '/purchase-orders',

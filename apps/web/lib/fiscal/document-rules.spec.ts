@@ -36,6 +36,16 @@ const base = {
 const none = new Set<string>()
 
 describe('what a person may do with a fiscal document', () => {
+  it('fixes the seller of a refused invoice of an excluded subject and never replaces a voided one', () => {
+    const invoice = { ...base, kind: FiscalDocumentKind.PURCHASE }
+    expect(
+      fiscalActionsOf({ ...invoice, status: FiscalDocumentStatus.REJECTED, attempts: 2 }, none)
+    ).toMatchObject({ editReceiver: true, retry: true })
+    expect(fiscalActionsOf({ ...invoice, status: FiscalDocumentStatus.VOIDED }, none).replace).toBe(
+      false
+    )
+  })
+
   it('completes the receiver of a remission note, voids it, and makes a voided one again for its guide', () => {
     const note = { ...base, kind: FiscalDocumentKind.REMISSION_NOTE }
     expect(

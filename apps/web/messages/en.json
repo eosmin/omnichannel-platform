@@ -8455,7 +8455,11 @@
         "note_already_replaced": "The return of this credit note already has a live credit note.",
         "replace_first_unavailable": "This provider does not ask for the replacement before an invalidation, or this document is itself a replacement. Void it and make the new document after.",
         "replacement_pending": "This sale already has a replacement made first. Invalidate the original first.",
-        "tax_snapshot_missing": "This order has no tax snapshot (it was made before orders kept their tax), so no sale document can be made of it."
+        "tax_snapshot_missing": "This order has no tax snapshot (it was made before orders kept their tax), so no sale document can be made of it.",
+        "purchase_already_invoiced": "This purchase already has an invoice.",
+        "purchase_already_documented": "This purchase already carries the electronic document of an invoice made elsewhere.",
+        "purchase_document_unsupported": "The provider of the issuer makes no invoice of an excluded subject.",
+        "purchase_seller_unreadable": "The seller of this purchase cannot be read."
       },
       "receiver": {
         "title": "Fix the receiver of document No. {number}",

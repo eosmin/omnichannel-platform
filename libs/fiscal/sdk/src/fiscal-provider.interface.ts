@@ -273,6 +273,7 @@ export interface FiscalLine {
   readonly taxTreatment: TaxTreatment | null
   // What the line is and its unit of measure, in the words of the provider's own manifest. Optional and null until the catalog of the
   // store keeps them: a provider falls back on the default it declares (a unit, goods or services).
+  // (a purchase document names it in core's own words, `goods` or `service`, and the provider maps them)
   readonly itemKind?: string | null
   readonly unit?: string | null
 }

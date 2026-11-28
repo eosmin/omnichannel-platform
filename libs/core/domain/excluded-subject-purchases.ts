@@ -1,9 +1,11 @@
 import { z } from 'zod'
 
 import { FiscalAnnexLimits } from './fiscal-constants'
+import { fiscalAddressSchema, FiscalFieldLimits } from './fiscal-schemas'
 import { isIsoDate } from './ledger-days'
 import { PurchaseLimits } from './purchase-constants'
 import { purchaseIdempotencyKey } from './purchase-schemas'
+import { PaymentMethod } from './status-enums'
 import { singleLineText } from './validation'
 
 // Purchases from an excluded subject (D20b): what is bought from a person who is not a taxpayer of the VAT and is paid against the invoice of
@@ -147,3 +149,16 @@ export const createExcludedSubjectPurchaseSchema = z
     message: 'the VAT withheld is more than what was paid'
   })
 export type CreateExcludedSubjectPurchaseBody = z.infer<typeof createExcludedSubjectPurchaseSchema>
+
+// What the person adds to issue the invoice of an excluded subject from a record (D20c). The record keeps the seller's document and name, sealed;
+// the invoice also needs where the seller lives and how the purchase was paid, which the record does not hold and core does not guess. The
+// seller is never in this body: it is opened from the record. The address is the provider's own fields (fiscalAddressSchema).
+export const issueExcludedSubjectInvoiceSchema = z.strictObject({
+  address: fiscalAddressSchema,
+  email: singleLineText(FiscalFieldLimits.EMAIL, 1).optional(),
+  phone: singleLineText(FiscalFieldLimits.PHONE, 1).optional(),
+  economicActivity: singleLineText(FiscalFieldLimits.CODE, 1).optional(),
+  paymentMethod: z.enum(PaymentMethod),
+  paymentReference: singleLineText(FiscalFieldLimits.CODE, 1).optional()
+})
+export type IssueExcludedSubjectInvoiceBody = z.output<typeof issueExcludedSubjectInvoiceSchema>

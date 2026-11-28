@@ -230,6 +230,7 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'excludedSubjectPurchases.list': { step: '4B.9' },
   'excludedSubjectPurchases.create': { step: '4B.9' },
   'excludedSubjectPurchases.byId': { step: '4B.9' },
+  'excludedSubjectPurchases.invoice': { step: '4B.9' },
   'purchaseOrders.close': { step: '4B.9' },
   'purchaseOrders.cancel': { step: '4B.9' },
   'purchaseOrders.payments': { step: '4B.9' },

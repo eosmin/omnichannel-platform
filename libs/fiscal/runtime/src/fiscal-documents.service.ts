@@ -14,6 +14,7 @@ import {
   type PrismaTransaction
 } from '@platform/core/database'
 import {
+  FinanceCurrency,
   FinancePostingKey,
   FiscalConflictReasons,
   FiscalConsultState,
@@ -39,8 +40,10 @@ import {
   FiscalVoidConsultState,
   type FiscalVoidKind,
   hasReceivedUnits,
+  type IssueExcludedSubjectInvoiceBody,
   OrderReturnStatus,
   OrderStatus,
+  PaymentStatus,
   SealedValueKind,
   ShipmentKind,
   ShipmentStatus,
@@ -62,6 +65,7 @@ import type {
   FiscalCreditedDocument,
   FiscalDocumentProvider,
   FiscalIssuerInput,
+  FiscalLine,
   FiscalReceiver,
   ProviderContext,
   FiscalVoidDetails,
@@ -94,6 +98,7 @@ import {
   maskedReceiverView,
   originalStateOf,
   paymentOfSnapshot,
+  withheldOfSnapshot,
   receiverEditable,
   receiverOf,
   receiverRecord,
@@ -150,7 +155,9 @@ const hasNumber = (value: unknown): value is string =>
 export interface FiscalDocumentView {
   id: string
   storeId: string
-  orderId: string
+  // Null only for the invoice of an excluded subject (kind `purchase`): made for a purchase, not for an order
+  orderId: string | null
+  purchaseId: string | null
   // A sale document, or the credit note of a return; a credit note names its return (null for an order that came back as a whole) and
   // the sale document it cancels (part of), and a sale document made again names the voided one it replaces
   kind: FiscalDocumentKind
@@ -234,6 +241,7 @@ const SELECT = {
   id: true,
   storeId: true,
   orderId: true,
+  purchaseId: true,
   kind: true,
   shipmentId: true,
   returnId: true,
@@ -276,6 +284,22 @@ const partyKey = (party: FiscalVoidParty | undefined): string[] | null =>
 interface VoidEvent {
   readonly code: string
   readonly at: Date
+}
+
+// The order and the store of a document made for an order (every kind but the purchase one). The database ties the order to the kind (a CHECK), so a
+// purchase document reaching a path that reads the order is a call that does not belong to it: refused, never read with a null.
+export function orderScopeOf(doc: { orderId: string | null; storeId: string }): {
+  orderId: string
+  storeId: string
+} {
+  if (doc.orderId === null) {
+    throw new PlatformException(
+      ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+      'the document was not made for an order',
+      HttpStatusCodes.CONFLICT
+    )
+  }
+  return { orderId: doc.orderId, storeId: doc.storeId }
 }
 
 // What a person gives to invalidate a document besides the reason (the screen draws the fields from the manifest of the provider)
@@ -480,6 +504,230 @@ export class FiscalDocumentsService {
       })
       return created.id
     })
+  }
+
+  // ---------------------------------------------------------------- a purchase from an excluded subject makes its invoice
+
+  // The invoice of an excluded subject (D20c) of a record of the purchases of D20b-1, issued in the store of the person's request. The record
+  // is the organization's and sealed (the seller's document and name); the invoice is a document like the others, in a store, and takes the
+  // reach of that store. The seller is opened here and nowhere else, into the sealed receiver of the document; no log, error, alert or audit
+  // row carries it. One live invoice per record (the partial unique index decides when two requests race); a record whose invoice was made
+  // elsewhere (it holds the seal and the code) is refused, because a second one would be declared twice. The withholding is the record's own
+  // figure (computed when it was written), never a number of the request. Returns the document and whether this call made it: an invoice of
+  // ANOTHER store is not told (not its id, not its store), only that the record has one.
+  async createForExcludedSubjectPurchase(
+    organizationId: string,
+    storeId: string,
+    purchaseId: string,
+    input: IssueExcludedSubjectInvoiceBody,
+    actor: FiscalActor,
+    // Set by the call that meets a race: the winner's document stands, so the second look finds it and answers it
+    afterRace = false
+  ): Promise<{ id: string; submission: number; created: boolean; waiting: boolean }> {
+    let made: { id: string; submission: number; created: boolean; waiting: boolean }
+    try {
+      made = await this.inTx(organizationId, async tx => {
+        const issuer = await tx.fiscalIssuer.findUnique({ where: { organizationId } })
+        const provider = issuer === null ? undefined : this.providers.find(issuer.providerId)
+        if (issuer === null || provider === undefined) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_PROVIDER_UNAVAILABLE,
+            'the organization has no issuer set up',
+            HttpStatusCodes.CONFLICT
+          )
+        }
+        if (!provider.manifest.documentTypes.some(type => type.purchase === true)) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_PROVIDER_UNAVAILABLE,
+            'the provider makes no invoice of an excluded subject',
+            HttpStatusCodes.CONFLICT,
+            { reason: FiscalConflictReasons.PURCHASE_DOCUMENT_UNSUPPORTED }
+          )
+        }
+        const purchase = await tx.excludedSubjectPurchase.findFirst({
+          where: { id: purchaseId, organizationId },
+          select: {
+            id: true,
+            sellerDocumentType: true,
+            sellerEncrypted: true,
+            documentSeries: true,
+            generationCode: true,
+            amountCents: true,
+            incomeTaxWithheldCents: true,
+            lines: {
+              orderBy: { lineNo: 'asc' },
+              select: { description: true, kind: true, amountCents: true }
+            }
+          }
+        })
+        if (purchase === null) throw resourceNotFound('excluded subject purchase')
+        const live = await tx.fiscalDocument.findFirst({
+          where: {
+            organizationId,
+            purchaseId,
+            kind: FiscalDocumentKind.PURCHASE,
+            status: { not: FiscalDocumentStatus.VOIDED }
+          },
+          select: { id: true, storeId: true, submission: true, status: true, attempts: true }
+        })
+        if (live !== null) {
+          // Another store's invoice is not described: no id, no store
+          if (live.storeId !== storeId) {
+            throw new PlatformException(
+              ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+              'the purchase already has an invoice',
+              HttpStatusCodes.CONFLICT,
+              { reason: FiscalConflictReasons.PURCHASE_ALREADY_INVOICED }
+            )
+          }
+          // Still waiting and never tried: the first request may have died before it queued the job, so the caller queues it again (idempotent)
+          const waiting =
+            live.status === (FiscalDocumentStatus.QUEUED as string) && live.attempts === 0
+          return { id: live.id, submission: live.submission, created: false, waiting }
+        }
+        if (purchase.generationCode !== null || purchase.documentSeries !== null) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+            'the purchase already has its electronic document',
+            HttpStatusCodes.CONFLICT,
+            { reason: FiscalConflictReasons.PURCHASE_ALREADY_DOCUMENTED }
+          )
+        }
+        // A figure the document could never carry is refused here, so a document that every attempt would reject is never made
+        if (purchase.incomeTaxWithheldCents > purchase.amountCents) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+            'the withholding of the purchase is more than its amount',
+            HttpStatusCodes.CONFLICT
+          )
+        }
+        const seller = this.openedPurchaseSeller(purchase.id, purchase.sellerEncrypted)
+        const receiver: FiscalReceiver = {
+          name: seller.name,
+          taxId: seller.documentNumber,
+          registrationId: null,
+          address: input.address,
+          email: input.email ?? null,
+          phone: input.phone ?? null,
+          documentType: purchase.sellerDocumentType,
+          ...(input.economicActivity === undefined
+            ? {}
+            : { economicActivity: input.economicActivity })
+        }
+        const sequenceNumber = await this.takeSequence(tx, organizationId)
+        const lines: FiscalLine[] = purchase.lines.map(line => ({
+          description: line.description,
+          quantity: 1,
+          unitPriceCents: line.amountCents,
+          taxRateBps: null,
+          taxCents: 0,
+          totalCents: line.amountCents,
+          taxTreatment: null,
+          // The words of core's own (goods or service): the provider maps them to the catalog of its authority
+          itemKind: line.kind
+        }))
+        const created = await tx.fiscalDocument.create({
+          data: {
+            organizationId,
+            storeId,
+            orderId: null,
+            purchaseId,
+            kind: FiscalDocumentKind.PURCHASE,
+            sequenceNumber,
+            documentType: FiscalPendingDocumentType,
+            status: FiscalDocumentStatus.QUEUED,
+            providerId: issuer.providerId,
+            environment: issuer.environment,
+            issuerSnapshot: toJson(this.issuerInput(issuer)),
+            linesSnapshot: toJson({
+              lines,
+              shippingCents: 0,
+              shippingTaxCents: 0,
+              discountCents: 0,
+              pricesIncludeTax: false,
+              // What was paid: the person's word, and paid (the purchase is recorded against a payment made)
+              paymentMethod: input.paymentMethod,
+              ...(input.paymentReference === undefined
+                ? {}
+                : { paymentReference: input.paymentReference }),
+              paymentStatus: PaymentStatus.COMPLETED,
+              withheldIncomeTaxCents: purchase.incomeTaxWithheldCents
+            }),
+            receiverEncrypted: new Uint8Array(this.cipher.seal(receiverRecord(receiver))),
+            ...maskColumnsOf(receiver),
+            currency: FinanceCurrency,
+            totalCents: purchase.amountCents,
+            taxCents: 0
+          },
+          select: { id: true, submission: true }
+        })
+        return { id: created.id, submission: created.submission, created: true, waiting: true }
+      })
+    } catch (error) {
+      // Two requests for the same record: the unique index let one in. The unit of this one is rolled back (its number with it), and the
+      // second look finds the winner's document
+      if (afterRace && isUniqueViolation(error)) {
+        // The second look met the index too (the winner's unit was not visible yet): the record has an invoice, which is all that is told
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the purchase already has an invoice',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.PURCHASE_ALREADY_INVOICED }
+        )
+      }
+      if (!afterRace && isUniqueViolation(error)) {
+        return this.createForExcludedSubjectPurchase(
+          organizationId,
+          storeId,
+          purchaseId,
+          input,
+          actor,
+          true
+        )
+      }
+      throw error
+    }
+    if (made.created) {
+      // Ids only: never the seller, the address or what was paid
+      this.audit.log({
+        action: AuditAction.FISCAL_PURCHASE_INVOICE_ISSUED,
+        actor: { userId: actor.userId },
+        organizationId,
+        storeId: actor.storeId,
+        resourceType: FiscalResourceTypes.DOCUMENT,
+        resourceId: made.id,
+        metadata: { purchaseId },
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent
+      })
+    }
+    return made
+  }
+
+  // The seller of a record, opened for the invoice. What cannot be opened is the person's to know (a conflict), never what was sealed
+  private openedPurchaseSeller(
+    purchaseId: string,
+    sealed: Uint8Array
+  ): { documentNumber: string; name: string } {
+    try {
+      const { documentNumber, name } = this.cipher.openRotating(sealed).credentials
+      if (typeof documentNumber === 'string' && typeof name === 'string') {
+        return { documentNumber, name }
+      }
+      this.logger.error({ purchaseId }, 'the sealed seller of a purchase has not the shape sealed')
+    } catch (error) {
+      // The name of the error and the id of the row, never what was sealed
+      this.logger.error(
+        { errorName: errorName(error), purchaseId },
+        'the sealed seller of a purchase from an excluded subject cannot be opened'
+      )
+    }
+    throw new PlatformException(
+      ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+      'the seller of the purchase cannot be read',
+      HttpStatusCodes.CONFLICT,
+      { reason: FiscalConflictReasons.PURCHASE_SELLER_UNREADABLE }
+    )
   }
 
   // ---------------------------------------------------------------- a dispatch makes a remission note
@@ -1181,9 +1429,23 @@ export class FiscalDocumentsService {
       )
       return
     }
+    // The invoice of an excluded subject states the income tax withheld: the figure of the record, kept in the snapshot. Nothing is assumed
+    // (a snapshot without it is never sent); what is paid is the total less that tax
+    const purchase = doc.kind === (FiscalDocumentKind.PURCHASE as string)
+    const withheld = purchase ? withheldOfSnapshot(parts) : null
+    if (purchase && (withheld === null || withheld > sale.totalCents)) {
+      await this.reject(
+        doc.id,
+        organizationId,
+        doc.claimToken,
+        FiscalRejectionReasons.BUILD_FAILED,
+        { beforeSending: true }
+      )
+      return
+    }
     const payment = paymentOfSnapshot(
       parts,
-      sale.totalCents,
+      sale.totalCents - (withheld ?? 0),
       doc.kind === (FiscalDocumentKind.CREDIT_NOTE as string)
     )
     // An open contingency of this issuer (the provider has the deferred model): the document is made in it
@@ -1214,6 +1476,7 @@ export class FiscalDocumentsService {
         // Fixed when the document was made: every attempt of every submission builds the same document
         issuedAt: doc.createdAt.toISOString(),
         orderNumber: typeof parts['orderNumber'] === 'string' ? parts['orderNumber'] : '',
+        ...(withheld === null ? {} : { withheldIncomeTaxCents: withheld }),
         currency: doc.currency,
         issuer: issuerInput,
         receiver,
@@ -2270,7 +2533,12 @@ export class FiscalDocumentsService {
 
   private announce(
     tx: PrismaTransaction,
-    doc: { id: string; organizationId: string; storeId: string; orderId: string },
+    doc: {
+      id: string
+      organizationId: string
+      storeId: string
+      orderId: string | null
+    },
     reason: string
   ): void {
     this.events.publish(tx, Events.FISCAL_DOCUMENT_REJECTED, {
@@ -2422,7 +2690,7 @@ export class FiscalDocumentsService {
         // A credit note names the sale document that is live now: the one it was made for may have been voided and replaced since
         let parentDocumentId = doc.parentDocumentId
         if (isNote) {
-          const live = await this.soleLiveSaleOrThrow(tx, organizationId, doc.orderId)
+          const live = await this.soleLiveSaleOrThrow(tx, organizationId, orderScopeOf(doc).orderId)
           if (live === null) {
             throw new PlatformException(
               ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
@@ -2434,14 +2702,16 @@ export class FiscalDocumentsService {
           parentDocumentId = live.id
         }
         // A sale that did not add up is read again from the order: a person may have corrected it since
+        // (the document of a purchase has no order to read it from: what it was made with is what it is sent with)
         const inconsistent =
-          doc.rejectionReason === FiscalRejectionReasons.SALE_INCONSISTENT ||
-          doc.rejectionReason === FiscalRejectionReasons.RETURN_INCONSISTENT
+          doc.kind !== (FiscalDocumentKind.PURCHASE as string) &&
+          (doc.rejectionReason === FiscalRejectionReasons.SALE_INCONSISTENT ||
+            doc.rejectionReason === FiscalRejectionReasons.RETURN_INCONSISTENT)
         const sale = !inconsistent
           ? null
           : isNote
-            ? await this.readCreditNote(tx, organizationId, doc.orderId, doc.returnId)
-            : await this.readSale(tx, organizationId, doc.orderId, false)
+            ? await this.readCreditNote(tx, organizationId, orderScopeOf(doc).orderId, doc.returnId)
+            : await this.readSale(tx, organizationId, orderScopeOf(doc).orderId, false)
         // The same answer as `replace`: a sale read again with no tax snapshot is not queued to be refused again with the same snapshot
         if (!isNote && sale !== null && 'taxSnapshotMissing' in sale && sale.taxSnapshotMissing) {
           throw new PlatformException(
@@ -2547,7 +2817,7 @@ export class FiscalDocumentsService {
       // A credit note names the sale document that is live now
       let parentDocumentId = doc.parentDocumentId
       if (doc.kind === (FiscalDocumentKind.CREDIT_NOTE as string)) {
-        const live = await this.soleLiveSaleOrThrow(tx, organizationId, doc.orderId)
+        const live = await this.soleLiveSaleOrThrow(tx, organizationId, orderScopeOf(doc).orderId)
         if (live === null) {
           throw new PlatformException(
             ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
@@ -3084,6 +3354,7 @@ export class FiscalDocumentsService {
     const made = await this.inTx(organizationId, async tx => {
       await guard()
       const old = await this.lock(tx, organizationId, id)
+      const scope = orderScopeOf(old)
       // The replacement of a voided document, or (when the provider's authority asks for the replacement before an invalidation) the
       // replacement of an accepted one, made first: the invalidation then names it
       const first = old.status === (FiscalDocumentStatus.ACCEPTED as string)
@@ -3114,7 +3385,14 @@ export class FiscalDocumentsService {
           { reason: FiscalConflictReasons.ALREADY_REPLACED }
         )
       }
-      if (first) await this.assertReplaceFirst(tx, organizationId, old, issuer)
+      if (first) {
+        await this.assertReplaceFirst(
+          tx,
+          organizationId,
+          { ...old, orderId: scope.orderId },
+          issuer
+        )
+      }
       // One live sale document per order: the index says it too, this gives the answer a person can read. The replacement made first has
       // the original alive beside it on purpose (the index leaves it out, and the one-replacement index keeps it single)
       const live = first
@@ -3122,7 +3400,7 @@ export class FiscalDocumentsService {
         : await tx.fiscalDocument.findFirst({
             where: {
               organizationId,
-              orderId: old.orderId,
+              orderId: scope.orderId,
               kind: FiscalDocumentKind.SALE,
               status: { not: FiscalDocumentStatus.VOIDED }
             },
@@ -3136,7 +3414,7 @@ export class FiscalDocumentsService {
           { reason: FiscalConflictReasons.ALREADY_REPLACED }
         )
       }
-      const sale = await this.readSale(tx, organizationId, old.orderId, false)
+      const sale = await this.readSale(tx, organizationId, scope.orderId, false)
       if (sale === null) throw resourceNotFound('order')
       if (sale.taxSnapshotMissing) {
         throw new PlatformException(
@@ -3152,7 +3430,7 @@ export class FiscalDocumentsService {
           organizationId,
           idempotencyKey: this.entryKeyOf({
             kind: FiscalDocumentKind.SALE,
-            orderId: old.orderId,
+            orderId: scope.orderId,
             returnId: null
           })
         },
@@ -3162,7 +3440,7 @@ export class FiscalDocumentsService {
         data: {
           organizationId,
           storeId: sale.storeId,
-          orderId: old.orderId,
+          orderId: scope.orderId,
           kind: FiscalDocumentKind.SALE,
           replacesDocumentId: old.id,
           journalEntryId: entry?.id ?? null,
@@ -3206,8 +3484,8 @@ export class FiscalDocumentsService {
       // left as it is. An order that came back as a whole with no return row gets its one note.
       const returns = await tx.orderReturn.findMany({
         where: {
-          orderId: old.orderId,
-          storeId: old.storeId,
+          orderId: scope.orderId,
+          storeId: scope.storeId,
           status: { in: [OrderReturnStatus.RECEIVED, OrderReturnStatus.COMPLETED] },
           receivedAt: { not: null }
         },
@@ -3215,15 +3493,15 @@ export class FiscalDocumentsService {
         select: { id: true }
       })
       const order = await tx.order.findFirst({
-        where: { id: old.orderId },
+        where: { id: scope.orderId },
         select: { status: true }
       })
       // The whole-order note follows the rule of `createCreditNoteForOrder`: only an order with no received return at all (by status, as
       // the books count them)
       const withReturns = await tx.orderReturn.count({
         where: {
-          orderId: old.orderId,
-          storeId: old.storeId,
+          orderId: scope.orderId,
+          storeId: scope.storeId,
           status: { in: [OrderReturnStatus.RECEIVED, OrderReturnStatus.COMPLETED] }
         }
       })
@@ -3238,7 +3516,7 @@ export class FiscalDocumentsService {
       // Made first, the replacement makes no note: the original stands beside it with none, and the notes of the returns wait until the
       // original is voided (the sweep names them)
       for (const returnId of first ? [] : targets) {
-        const again = await this.makeCreditNote(tx, organizationId, old.orderId, returnId, {
+        const again = await this.makeCreditNote(tx, organizationId, scope.orderId, returnId, {
           id: created.id
         })
         if (again !== null) creditNoteIds.push(again)
@@ -3285,6 +3563,7 @@ export class FiscalDocumentsService {
     const made = await this.inTx(organizationId, async tx => {
       await guard()
       const old = await this.lock(tx, organizationId, id)
+      const scope = orderScopeOf(old)
       if (
         old.kind !== (FiscalDocumentKind.CREDIT_NOTE as string) ||
         old.status !== (FiscalDocumentStatus.VOIDED as string)
@@ -3296,7 +3575,7 @@ export class FiscalDocumentsService {
           { reason: FiscalConflictReasons.NOTE_NOT_VOIDED }
         )
       }
-      const live = await this.soleLiveSaleOrThrow(tx, organizationId, old.orderId)
+      const live = await this.soleLiveSaleOrThrow(tx, organizationId, scope.orderId)
       if (live === null) {
         throw new PlatformException(
           ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
@@ -3311,7 +3590,7 @@ export class FiscalDocumentsService {
           kind: FiscalDocumentKind.CREDIT_NOTE,
           status: { not: FiscalDocumentStatus.VOIDED },
           ...(old.returnId === null
-            ? { orderId: old.orderId, returnId: null }
+            ? { orderId: scope.orderId, returnId: null }
             : { returnId: old.returnId })
         },
         select: { id: true }
@@ -3332,7 +3611,7 @@ export class FiscalDocumentsService {
           HttpStatusCodes.CONFLICT
         )
       }
-      const created = await this.makeCreditNote(tx, organizationId, old.orderId, old.returnId, {
+      const created = await this.makeCreditNote(tx, organizationId, scope.orderId, old.returnId, {
         id: live.id
       })
       // Nothing made, or made REJECTED for units that do not fit the sale (that row is rolled back with the error: a person sees why)
@@ -3344,7 +3623,7 @@ export class FiscalDocumentsService {
             kind: FiscalDocumentKind.CREDIT_NOTE,
             status: { not: FiscalDocumentStatus.VOIDED },
             ...(old.returnId === null
-              ? { orderId: old.orderId, returnId: null }
+              ? { orderId: scope.orderId, returnId: null }
               : { returnId: old.returnId })
           },
           select: { id: true }
@@ -3513,7 +3792,12 @@ export class FiscalDocumentsService {
   private announceNote(
     tx: PrismaTransaction,
     organizationId: string,
-    note: { id: string; storeId: string; orderId: string; providerId: string },
+    note: {
+      id: string
+      storeId: string
+      orderId: string | null
+      providerId: string
+    },
     shipmentId: string,
     stored: StoredFiscalDocument | null,
     now: Date
@@ -3850,14 +4134,14 @@ export class FiscalDocumentsService {
     organizationId: string,
     doc: {
       kind: string
-      orderId: string
+      orderId: string | null
       createdAt: Date
       environment: string
       providerId: string
     },
     issuer: Parameters<typeof sameIssuer>[1]
   ): Promise<FiscalCreditedDocument[]> {
-    if (doc.kind !== (FiscalDocumentKind.SALE as string)) return []
+    if (doc.kind !== (FiscalDocumentKind.SALE as string) || doc.orderId === null) return []
     const notes = await this.inUnit(organizationId, () =>
       this.prisma.client.fiscalDocument.findMany({
         where: {
@@ -3912,7 +4196,8 @@ export class FiscalDocumentsService {
   private view(row: {
     id: string
     storeId: string
-    orderId: string
+    orderId: string | null
+    purchaseId: string | null
     kind: string
     shipmentId: string | null
     returnId: string | null
@@ -3959,6 +4244,7 @@ export class FiscalDocumentsService {
       id: row.id,
       storeId: row.storeId,
       orderId: row.orderId,
+      purchaseId: row.purchaseId,
       kind,
       shipmentId: row.shipmentId,
       returnId: row.returnId,

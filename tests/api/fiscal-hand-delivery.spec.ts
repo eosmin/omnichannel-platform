@@ -32,6 +32,7 @@ import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { orderOf } from '../helpers/fiscal-order'
 import { api } from '../helpers/http'
 
 const OK = 200
@@ -257,7 +258,7 @@ describe('The hand delivery of the files of a fiscal document (Step 4B.7d)', () 
         organizationId: ctx.orgA.id,
         storeId: document.storeId,
         documentId,
-        orderId: document.orderId,
+        orderId: orderOf(document),
         status: FiscalDeliveryStatus.NOT_SENT,
         route: FiscalDeliveryRoute.NONE,
         reason: FiscalDeliveryReason.NO_CHANNEL
@@ -333,7 +334,7 @@ describe('The hand delivery of the files of a fiscal document (Step 4B.7d)', () 
         organizationId: ctx.orgA.id,
         storeId: row.storeId,
         documentId: delivered,
-        orderId: row.orderId,
+        orderId: orderOf(row),
         status: FiscalDeliveryStatus.SENT,
         route: FiscalDeliveryRoute.EMAIL
       }
@@ -423,7 +424,7 @@ describe('The hand delivery of the files of a fiscal document (Step 4B.7d)', () 
           storeId: document.storeId,
           documentId,
           subject: VOID,
-          orderId: document.orderId,
+          orderId: orderOf(document),
           status: FiscalDeliveryStatus.NOT_SENT,
           route: FiscalDeliveryRoute.NONE,
           reason: FiscalDeliveryReason.VOID_EVENT_UNAVAILABLE

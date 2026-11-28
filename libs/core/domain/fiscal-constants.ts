@@ -653,6 +653,15 @@ export const FiscalRejectionReasons = {
 
 // Why a person's action on a document is refused with a conflict (`details.reason`), for the interface to tell them apart
 export const FiscalConflictReasons = {
+  // The record of a purchase from an excluded subject already has the electronic document typed by hand (the invoice was issued elsewhere):
+  // a second one would be declared twice
+  PURCHASE_ALREADY_DOCUMENTED: 'purchase_already_documented',
+  // The record already has a live invoice; no more is said (the document belongs to a store the person may not reach)
+  PURCHASE_ALREADY_INVOICED: 'purchase_already_invoiced',
+  // The provider of the issuer makes no invoice of an excluded subject
+  PURCHASE_DOCUMENT_UNSUPPORTED: 'purchase_document_unsupported',
+  // The seller of the record cannot be read (the key that sealed it does not open it): nothing is made from it
+  PURCHASE_SELLER_UNREADABLE: 'purchase_seller_unreadable',
   // A document refused inside a lot of a contingency is made again only once its lot is finished (the lot is asked about with the documents it was sent with)
   BATCH_NOT_FINISHED: 'batch_not_finished',
   // An annex of the organization is being made: one at a time (the file is made in memory and its construction is not short)

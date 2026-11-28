@@ -31,7 +31,8 @@ export interface FiscalFinding {
   kind: FiscalSweepKind
   // The row the finding is about: an order, a document or a return (by kind)
   id: string
-  orderId: string
+  // Null for the invoice of an excluded subject, which is made for a purchase
+  orderId: string | null
   // STALLED_DOCUMENT: the submission the job is asked again for
   submission?: number
   // STALLED_DOCUMENT: the document was kept in a contingency and released, so its job is the one of a released document
@@ -257,6 +258,8 @@ export class FiscalSweepService {
       where: {
         organizationId,
         ...reach,
+        // The invoice of an excluded subject has no customer to deliver to: the system never delivers it, so it is never missing a delivery
+        kind: { not: FiscalDocumentKind.PURCHASE },
         OR: [
           {
             status: FiscalDocumentStatus.ACCEPTED,
@@ -442,7 +445,11 @@ export class FiscalSweepService {
       const entries = await db.journalEntry.findMany({
         where: {
           organizationId,
-          idempotencyKey: { in: docs.map(doc => FinancePostingKey.ORDER_SALE(doc.orderId)) }
+          idempotencyKey: {
+            in: docs.flatMap(doc =>
+              doc.orderId === null ? [] : [FinancePostingKey.ORDER_SALE(doc.orderId)]
+            )
+          }
         },
         select: { id: true, idempotencyKey: true }
       })
@@ -457,6 +464,8 @@ export class FiscalSweepService {
       })
       const entryOfKey = new Map(entries.map(entry => [entry.idempotencyKey, entry.id]))
       for (const doc of docs) {
+        // Only sale documents are read here, each made for an order
+        if (doc.orderId === null) continue
         const entryId = entryOfKey.get(FinancePostingKey.ORDER_SALE(doc.orderId))
         if (entryId === undefined) continue
         let total = 0

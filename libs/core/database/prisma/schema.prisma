@@ -2990,6 +2990,7 @@ model ExcludedSubjectPurchase {
 
   organization Organization                  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   lines        ExcludedSubjectPurchaseLine[]
+  documents    FiscalDocument[]
 
   // The partial unique index on the code of generation and the index of the month are raw SQL of the migration
   @@unique([organizationId, id])
@@ -3426,7 +3427,8 @@ model FiscalDocument {
   id                    String    @id @default(uuid())
   organizationId        String    @map("organization_id")
   storeId               String    @map("store_id")
-  orderId               String    @map("order_id")
+  orderId               String?   @map("order_id") // null only for a purchase document (an invoice of an excluded subject): it is made for a purchase, in the store where it was issued; the database ties it to `kind`
+  purchaseId            String?   @map("purchase_id") // the record of the purchase from an excluded subject a purchase document was made for; null for every other kind
   kind                  String    @default("sale") // FiscalDocumentKind: the document of a sale, the credit note of a return, or the remission note of a guide
   shipmentId            String?   @map("shipment_id") // a remission note: the guide of the dispatch it backs; null for every other kind
   returnId              String?   @map("return_id") // a credit note of one return; null for the credit note of an order that came back as a whole
@@ -3476,20 +3478,21 @@ model FiscalDocument {
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
 
-  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  store        Store                   @relation(fields: [storeId], references: [id], onDelete: Restrict)
-  contingency  FiscalContingency?      @relation(fields: [contingencyId], references: [id], onDelete: Restrict)
-  batch        FiscalContingencyBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
-  order        Order                   @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  entry        JournalEntry?           @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
-  orderReturn  OrderReturn?            @relation(fields: [returnId], references: [id], onDelete: Restrict)
-  shipment     Shipment?               @relation(fields: [storeId, shipmentId], references: [storeId, id], onDelete: Restrict)
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  store        Store                    @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  purchase     ExcludedSubjectPurchase? @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+  contingency  FiscalContingency?       @relation(fields: [contingencyId], references: [id], onDelete: Restrict)
+  batch        FiscalContingencyBatch?  @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  order        Order?                   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  entry        JournalEntry?            @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  orderReturn  OrderReturn?             @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  shipment     Shipment?                @relation(fields: [storeId, shipmentId], references: [storeId, id], onDelete: Restrict)
   // NoAction (checked when the statement ends), so a statement that removes a document and the ones that name it works in one go
-  parent       FiscalDocument?         @relation("FiscalCreditNotes", fields: [parentDocumentId], references: [id], onDelete: NoAction)
-  creditNotes  FiscalDocument[]        @relation("FiscalCreditNotes")
-  replaces     FiscalDocument?         @relation("FiscalReplacement", fields: [replacesDocumentId], references: [id], onDelete: NoAction)
-  replacedBy   FiscalDocument[]        @relation("FiscalReplacement")
-  evidence     Media[]                 @relation("FiscalEvidence")
+  parent       FiscalDocument?          @relation("FiscalCreditNotes", fields: [parentDocumentId], references: [id], onDelete: NoAction)
+  creditNotes  FiscalDocument[]         @relation("FiscalCreditNotes")
+  replaces     FiscalDocument?          @relation("FiscalReplacement", fields: [replacesDocumentId], references: [id], onDelete: NoAction)
+  replacedBy   FiscalDocument[]         @relation("FiscalReplacement")
+  evidence     Media[]                  @relation("FiscalEvidence")
   deliveries   FiscalDelivery[]
 
   // At most one live sale document per order, one live credit note per return and one per order that came back with no return row: the

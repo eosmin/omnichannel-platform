@@ -1,4 +1,5 @@
 import {
+  ExcludedSubjectLineKinds,
   FiscalDocumentKind,
   FiscalOperationCondition,
   PaymentMethod,
@@ -707,7 +708,16 @@ function purchaseItemsOf(input: FiscalBuildInput): PurchaseItem[] {
   }
   const discounts = allocate(input.discountCents, gross)
   return input.lines.map((line, index) => {
-    const kind = Number(line.itemKind)
+    // A purchase line says what it is in core's words (goods or service); a number is the catalog's own, as on a sale
+    const kind =
+      line.itemKind === ExcludedSubjectLineKinds.SERVICE
+        ? SvItemDefaults.KIND_SERVICE
+        : line.itemKind === ExcludedSubjectLineKinds.GOODS
+          ? SvItemDefaults.KIND_GOODS
+          : Number(line.itemKind)
+    if (kind === SvItemDefaults.KIND_OTHER_CHARGES) {
+      throw new SvBuildError(SvBuildErrors.PURCHASE_ITEM_KIND_NOT_ALLOWED)
+    }
     const safeKind =
       Number.isInteger(kind) && kind >= 1 && kind <= 4 ? kind : SvItemDefaults.KIND_GOODS
     const discount = discounts[index] ?? 0

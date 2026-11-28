@@ -394,7 +394,8 @@ export interface FiscalDocumentAcceptedPayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
 }
 
 // A fiscal document was voided: ids only, never the receiver's data
@@ -402,7 +403,8 @@ export interface FiscalDocumentVoidedPayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
 }
 
 // The files of an accepted document could not be given to its receiver: ids and a reason code (FiscalDeliveryReason), never the receiver's data
@@ -410,7 +412,8 @@ export interface FiscalDeliveryNotSentPayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
   reason: string
 }
 
@@ -419,7 +422,8 @@ export interface FiscalDocumentRejectedPayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
   reason: string
 }
 
@@ -428,7 +432,8 @@ export interface FiscalRetransmitDeadlinePayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
   expired: boolean
 }
 
@@ -437,7 +442,8 @@ export interface FiscalRemissionVoidDeadlinePayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
   shipmentId: string
   // Null when the provider cannot tell it: the notice then says no date
   deadline: string | null
@@ -456,7 +462,8 @@ export interface FiscalDocumentStuckPayload {
   organizationId: string
   storeId: string
   documentId: string
-  orderId: string
+  // Null for the document of a purchase from an excluded subject: it has a store (where it was issued) and no order
+  orderId: string | null
   attempts: number
 }
 

@@ -39,6 +39,7 @@ import { createOrder } from '../builders'
 import { createTestApp } from '../helpers/app'
 import { createActor, seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { orderOf } from '../helpers/fiscal-order'
 import { type Actor, api, type TestAgent } from '../helpers/http'
 import { queueOf } from '../helpers/queue'
 
@@ -562,7 +563,7 @@ describe('RLS phase 6 (F6-3): the fiscal routes of a person on a document of a s
       await useIssuer(SIMULATOR_PROVIDER_ID)
       const documentId = await sale({ taxId: RECEIVER_TAX_ID, accept: true })
       const saleDoc = await row(documentId)
-      const { returnId, noteId } = await returnWithNote(saleDoc.orderId)
+      const { returnId, noteId } = await returnWithNote(orderOf(saleDoc))
       const returned = { id: returnId }
       const note = { id: noteId }
       await documents.submit(ctx.orgA.id, note.id)
@@ -593,7 +594,7 @@ describe('RLS phase 6 (F6-3): the fiscal routes of a person on a document of a s
       expect(live).toBe(1)
 
       // A voided note of another return, for the people who must not reach it: nothing is made
-      const second = await returnWithNote(saleDoc.orderId)
+      const second = await returnWithNote(orderOf(saleDoc))
       await documents.submit(ctx.orgA.id, second.noteId)
       expect(
         (

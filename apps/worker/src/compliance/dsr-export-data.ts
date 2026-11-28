@@ -410,28 +410,32 @@ export async function collectDsrExport(
       ...(record ?? {})
     }
   })
-  const fiscalDocumentRows = fiscalDocuments.map(doc => {
+  const fiscalDocumentRows = fiscalDocuments.flatMap(doc => {
+    // The query is by the customers of the orders, so every row has an order; the invoice of an excluded subject (no order) is a seller's, not a customer's
+    if (doc.order === null) return []
     const receiver = openRecord(doc.receiverEncrypted)
-    return {
-      customerId: doc.order.customerId,
-      orderNumber: doc.order.orderNumber,
-      kind: doc.kind,
-      documentType: doc.documentType,
-      status: doc.status,
-      number: doc.externalNumber,
-      sequenceNumber: doc.sequenceNumber,
-      correlative: doc.correlative,
-      currency: doc.currency,
-      totalCents: doc.totalCents,
-      taxCents: doc.taxCents,
-      issuedAt: doc.issuedAt,
-      voidedAt: doc.voidedAt,
-      createdAt: doc.createdAt,
-      lines: linesOf(doc.linesSnapshot),
-      ...totalsOf(doc.linesSnapshot),
-      receiverReadable: receiver !== null,
-      receiver
-    }
+    return [
+      {
+        customerId: doc.order.customerId,
+        orderNumber: doc.order.orderNumber,
+        kind: doc.kind,
+        documentType: doc.documentType,
+        status: doc.status,
+        number: doc.externalNumber,
+        sequenceNumber: doc.sequenceNumber,
+        correlative: doc.correlative,
+        currency: doc.currency,
+        totalCents: doc.totalCents,
+        taxCents: doc.taxCents,
+        issuedAt: doc.issuedAt,
+        voidedAt: doc.voidedAt,
+        createdAt: doc.createdAt,
+        lines: linesOf(doc.linesSnapshot),
+        ...totalsOf(doc.linesSnapshot),
+        receiverReadable: receiver !== null,
+        receiver
+      }
+    ]
   })
 
   const messagesOf = new Map<string, unknown[]>()
