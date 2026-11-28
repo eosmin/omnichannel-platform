@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { ApiRoutes } from '@platform/core/api'
 import {
+  FiscalAnnexHeaders,
   FiscalDocumentKind,
   FiscalDocumentStatus,
   FiscalDeliveryPending,
@@ -168,7 +169,10 @@ const providerSchema = z.object({
       .optional()
   }),
   // What the provider does while the authority is down, in its own words
-  contingency: z.string().nullable()
+  contingency: z.string().nullable(),
+  // The annexes of the periodic return it makes (none when it makes none); `purchases` marks the ones made from the receipts of the purchases
+  // (an api that does not say it yet is read as one that makes none)
+  annexes: z.array(z.object({ id: z.string(), purchases: z.boolean() })).default([])
 })
 export type FiscalProviderView = z.output<typeof providerSchema>
 
@@ -443,4 +447,37 @@ export async function handOverFiscalDelivery(
     storeId
   })
   return answer.data
+}
+
+// A file of the annexes of the monthly return, as the api wrote it: the bytes are never decoded or changed (the tax authority loads them as
+// they are), and `notices` is the raw `X-Annex-Notices` header (`code=count` pairs, counts only) or null. The person takes the file out
+// of memory by saving it at once; nothing here keeps it, caches it or logs it, and the id, the year and the month are all the address says.
+export interface FiscalAnnexFileView {
+  bytes: ArrayBuffer
+  notices: string | null
+}
+
+export async function fetchFiscalAnnex(
+  client: ApiClient,
+  storeId: string,
+  input: { annexId: string; year: number; month: number },
+  signal?: AbortSignal
+): Promise<FiscalAnnexFileView> {
+  let notices: string | null = null
+  const bytes = await client.request(
+    `${ApiRoutes.fiscal.annex(encodeURIComponent(input.annexId))}?year=${input.year}&month=${input.month}`,
+    {
+      // Checked by tag, not by `instanceof`: an ArrayBuffer made in another realm is one too
+      schema: z.custom<ArrayBuffer>(
+        value => Object.prototype.toString.call(value) === '[object ArrayBuffer]'
+      ),
+      responseType: 'bytes',
+      onResponseHeaders: headers => {
+        notices = headers.get(FiscalAnnexHeaders.NOTICES)
+      },
+      storeId,
+      signal
+    }
+  )
+  return { bytes, notices }
 }

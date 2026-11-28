@@ -124,12 +124,18 @@ export class FiscalProviderRegistry {
     countryCode: string
     manifest: FiscalProviderManifest
     contingency: string | null
+    annexes: { id: string; purchases: boolean }[]
   }[] {
     return [...this.byId.values()].map(provider => ({
       id: provider.id,
       countryCode: provider.countryCode,
       manifest: provider.manifest,
-      contingency: provider.contingency?.description ?? null
+      contingency: provider.contingency?.description ?? null,
+      // The annexes of the periodic return it makes, so the screen that takes them out offers exactly these (and knows no country)
+      annexes: (provider.annexes?.ids ?? []).map(id => ({
+        id,
+        purchases: provider.annexes?.purchaseIds?.includes(id) === true
+      }))
     }))
   }
 }

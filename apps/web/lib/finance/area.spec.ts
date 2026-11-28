@@ -306,6 +306,7 @@ describe('the exact family of every entry', () => {
       payables: FinanceAreaFamily.PURCHASES,
       fiscal: FinanceAreaFamily.FISCAL,
       fiscalIssuer: FinanceAreaFamily.FISCAL,
+      fiscalAnnexes: FinanceAreaFamily.FISCAL,
       statements: FinanceAreaFamily.BOOKS,
       aging: FinanceAreaFamily.BOOKS,
       books: FinanceAreaFamily.BOOKS,

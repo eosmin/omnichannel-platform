@@ -129,6 +129,15 @@ export const FINANCE_SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     href: AppPaths.finance.fiscal,
     permission: ClientPermissions.FISCAL_VIEW
   },
+  // The annexes of the monthly return: the api asks for the fiscal documents and for the two permissions of the financial files, and reads
+  // the documents of every store (it says so itself when the person cannot)
+  {
+    id: 'fiscalAnnexes',
+    labelKey: 'fiscalAnnexes',
+    href: AppPaths.finance.fiscalAnnexes,
+    permission: ClientPermissions.FISCAL_VIEW,
+    and: [ClientPermissions.FINANCE_VIEW, ClientPermissions.FINANCE_EXPORT]
+  },
   {
     id: 'fiscalIssuer',
     labelKey: 'fiscalIssuer',
@@ -195,7 +204,10 @@ export function visibleEntries(
   can: (permission: Permission) => boolean
 ): SettingsEntry[] {
   const alternative = (entry: SettingsEntry): boolean =>
-    entry.or !== undefined && entry.permission !== null && can(entry.or)
+    entry.or !== undefined &&
+    entry.permission !== null &&
+    can(entry.or) &&
+    (entry.and ?? []).every(permission => can(permission))
   // An entry that its second permission does not allow stays out whichever one opened the page
   return entries.filter(
     entry =>

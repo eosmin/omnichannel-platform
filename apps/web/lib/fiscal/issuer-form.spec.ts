@@ -20,6 +20,7 @@ const provider: FiscalProviderView = {
     credentialKeys: ['signingKey', 'secret'],
     environments: [FiscalEnvironment.SANDBOX]
   },
+  annexes: [],
   contingency: null
 }
 

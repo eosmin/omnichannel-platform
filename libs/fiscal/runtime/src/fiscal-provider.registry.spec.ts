@@ -14,6 +14,26 @@ describe('the registry of fiscal providers', () => {
     expect(listed?.manifest.credentialKeys).toEqual(['signingKey'])
   })
 
+  it('lists the annexes a provider makes, and marks the ones made from purchases', () => {
+    const base = simulatorProvider()
+    const withAnnexes = Object.create(base, {
+      annexes: {
+        value: {
+          ids: ['a-sales', 'a-purchases'],
+          purchaseIds: ['a-purchases'],
+          build: () => null
+        },
+        enumerable: true
+      }
+    }) as FiscalDocumentProvider
+    expect(new FiscalProviderRegistry([withAnnexes]).list()[0]?.annexes).toEqual([
+      { id: 'a-sales', purchases: false },
+      { id: 'a-purchases', purchases: true }
+    ])
+    // One that makes none lists none
+    expect(new FiscalProviderRegistry([base]).list()[0]?.annexes).toEqual([])
+  })
+
   describe('the catalogs of a manifest', () => {
     const base = simulatorProvider()
     // The simulator with another manifest: its methods stay on the prototype

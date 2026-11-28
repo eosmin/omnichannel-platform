@@ -100,6 +100,12 @@ export const FiscalAnnexLocks = {
   constancy: (organizationId: string): string => `${organizationId}:fiscal_annex_constancy`
 } as const
 
+// What the screen that takes the annexes out suggests (never what the file holds: the month of a file is the provider's, by its country's
+// civil time): the zone the first suggested month is counted in
+export const FiscalAnnexScreen = {
+  DEFAULT_TIME_ZONE: 'America/El_Salvador'
+} as const
+
 export const FiscalAnnexHeaders = {
   // `code=count` pairs separated by commas
   NOTICES: 'X-Annex-Notices'

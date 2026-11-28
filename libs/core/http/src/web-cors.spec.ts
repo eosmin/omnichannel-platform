@@ -2,6 +2,7 @@ import { Controller, Get, type INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 
 import { API_PREFIX } from '@platform/core/api'
+import { FiscalAnnexHeaders } from '@platform/core/domain'
 import { LoggerModule } from '@platform/core/logger'
 import { MetricsModule, OPEN_METRICS_ACCESS } from '@platform/core/metrics-module'
 
@@ -61,8 +62,10 @@ describe('CORS of the web app', () => {
     const response = await fetch(url, { headers: { origin: WEB_ORIGIN } })
     expect(response.status).toBe(200)
     expect(response.headers.get('access-control-allow-origin')).toBe(WEB_ORIGIN)
+    // The counts of what an annex of the tax return left out are read by the web app and nothing else of the files is: no name of a file, no
+    // other header of what is taken out
     expect(response.headers.get('access-control-expose-headers')).toBe(
-      'x-correlation-id, retry-after'
+      `x-correlation-id, retry-after, ${FiscalAnnexHeaders.NOTICES}`
     )
   })
 

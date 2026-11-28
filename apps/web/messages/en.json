@@ -3276,6 +3276,7 @@
         "aging": "Aging",
         "books": "Legal books",
         "fiscal": "Fiscal documents",
+        "fiscalAnnexes": "Annexes of the return",
         "fiscalIssuer": "Fiscal issuer",
         "vat": "VAT",
         "margin": "Margin"
@@ -8679,6 +8680,60 @@
           "documentType": "Document",
           "establishmentCode": "Establishment",
           "pointOfSaleCode": "Point of sale"
+        }
+      },
+      "annexes": {
+        "title": "Annexes of the monthly return",
+        "description": "The files of one month that the tax authority loads with the return, made from the documents and the purchases of the organization.",
+        "caution": "The file holds personal data of customers and suppliers. It is made when you ask for it, saved on this computer and never kept by the system. Load it in the tax authority's form without changing it.",
+        "noIssuer": "The organization has no fiscal issuer yet, so there are no annexes to take out.",
+        "noIssuerLink": "Set up the issuer",
+        "none": "The provider of the issuer makes no annexes of the return.",
+        "annex": "Annex",
+        "year": "Year",
+        "month": "Month",
+        "download": "Download file",
+        "downloading": "Downloading…",
+        "building": "Making the file. It can take a while for a large month.",
+        "saved": "The file {name} was saved.",
+        "noticesTitle": "What this file left out or changed, counted:",
+        "personalData": "Delete the file from this computer once it is loaded.",
+        "names": {
+          "sales-taxpayers": "Sales to taxpayers",
+          "sales-consumers": "Sales to final consumers",
+          "voided": "Voided documents",
+          "purchases": "Purchases"
+        },
+        "problems": {
+          "annex": "Choose an annex.",
+          "year": "Choose a valid year.",
+          "month": "Choose a valid month.",
+          "future": "That month has not begun: there is nothing to declare yet."
+        },
+        "notices": {
+          "no_document_no_credit": "{count, plural, one {# purchase receipt has no document and credits no tax: it is not in the file.} other {# purchase receipts have no document and credit no tax: they are not in the file.}}",
+          "left_out": "{count, plural, one {# purchase receipt was left out of the file on purpose.} other {# purchase receipts were left out of the file on purpose.}}",
+          "left_out_with_document": "{count, plural, one {# purchase receipt was left out although it has a document: check it before you file.} other {# purchase receipts were left out although they have a document: check them before you file.}}",
+          "re_export": "{count, plural, one {# receipt of this month was in a file taken out before.} other {# receipts of this month were in a file taken out before.}}",
+          "changed_since_export": "{count, plural, one {# receipt changed since the last file of this month.} other {# receipts changed since the last file of this month.}}",
+          "added_since_export": "{count, plural, one {# receipt is new since the last file of this month.} other {# receipts are new since the last file of this month.}}",
+          "removed_since_export": "{count, plural, one {# receipt of the last file of this month is no longer in it.} other {# receipts of the last file of this month are no longer in it.}}"
+        },
+        "refused": {
+          "title": "The file of this month cannot be made yet",
+          "generic": "A document of this month lacks something the file needs, so it was not made: a file with a hole would be a wrong declaration.",
+          "annex_purchase_document_missing": "{count, plural, one {# purchase receipt of this month has no document of the supplier.} other {# purchase receipts of this month have no document of the supplier.}}",
+          "annex_purchase_lines_inconsistent": "{count, plural, one {# purchase receipt of this month has lines that do not match its tax.} other {# purchase receipts of this month have lines that do not match their tax.}}",
+          "firstIds": "The first {shown} receipts, by id:",
+          "whatToDo": "Open the purchases, complete the document of each of these receipts (or mark it as left out when it credits no tax) and ask for the file again.",
+          "purchasesLink": "Go to the purchases"
+        },
+        "failures": {
+          "in_progress": "Another annex is being made right now. Wait a moment and try again.",
+          "source_changed": "A document of the month was written while the file was being made, so it was not handed over. Ask for it again.",
+          "forbidden": "You cannot take this file out. It needs the fiscal documents and the financial files of every store of the organization: ask an administrator.",
+          "not_found": "This annex does not exist for the provider of the issuer. Reload the page and choose another.",
+          "save_failed": "The file was made but this browser did not let it be saved. Check that downloads are allowed for this site and ask for it again."
         }
       }
     },
