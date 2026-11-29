@@ -39,6 +39,8 @@ import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 import { lockScope } from '../finance/finance.support'
 import type { Actor } from '../tenancy'
 
+import { inOrganizationTransaction } from './dsr-seller-context'
+
 const TYPE = DsrType.EXCLUDED_SUBJECT_SELLER
 const ENDED: readonly string[] = [DsrStatus.COMPLETED, DsrStatus.REJECTED, DsrStatus.CANCELLED]
 const OPEN: readonly string[] = [DsrStatus.MANUAL_REVIEW, DsrStatus.IN_PROGRESS]
@@ -186,8 +188,11 @@ export class DsrSellerService {
       )
     )
     const now = new Date()
-    const outcome = await this.prisma
-      .transaction(async tx => {
+    const outcome = await inOrganizationTransaction(
+      this.prisma,
+      organizationId,
+      actor.userId,
+      async tx => {
         // One request at a time for an organization: the check that the index is complete, the search, the check that none is open and the insert
         // are ONE unit, so what the search finds is what the index held when it was checked
         await lockScope(tx, `${organizationId}:dsr_seller_request`)
@@ -251,16 +256,16 @@ export class DsrSellerService {
           gaps,
           purchases: purchases.length
         }
-      })
-      .catch((error: unknown) => {
-        // The lock above makes this rare (two keys at once); when it happens it is the same answer as the open request
-        if (isUniqueViolationOf(error, DsrSellerIndexNames.OPEN_REQUEST_OF_SELLER)) {
-          throw resourceConflict('a request for this seller is already open', {
-            conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
-          })
-        }
-        throw error
-      })
+      }
+    ).catch((error: unknown) => {
+      // The lock above makes this rare (two keys at once); when it happens it is the same answer as the open request
+      if (isUniqueViolationOf(error, DsrSellerIndexNames.OPEN_REQUEST_OF_SELLER)) {
+        throw resourceConflict('a request for this seller is already open', {
+          conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
+        })
+      }
+      throw error
+    })
     if (outcome === null) {
       this.audit.log({
         action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
@@ -298,7 +303,7 @@ export class DsrSellerService {
     organizationId: string,
     query: { status?: string | undefined; cursor?: string | undefined; limit: number }
   ): Promise<DsrSellerRequestPage> {
-    return this.prisma.transaction(async tx => {
+    return inOrganizationTransaction(this.prisma, organizationId, undefined, async tx => {
       if (query.cursor !== undefined) {
         const anchor = await tx.dataSubjectRequest.findFirst({
           where: { id: query.cursor, organizationId, type: TYPE },
@@ -328,7 +333,7 @@ export class DsrSellerService {
   }
 
   async get(organizationId: string, id: string): Promise<DsrSellerRequestView> {
-    return this.prisma.transaction(async tx => {
+    return inOrganizationTransaction(this.prisma, organizationId, undefined, async tx => {
       const row = await tx.dataSubjectRequest.findFirst({
         where: { id, organizationId, type: TYPE },
         select: SELECT
@@ -346,36 +351,41 @@ export class DsrSellerService {
     body: DsrSellerDecisionBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
-    const view = await this.prisma.transaction(async tx => {
-      const row = await this.lock(tx, organizationId, id)
-      if (row.status !== String(DsrStatus.MANUAL_REVIEW)) throw notReviewable(row.status)
-      if (row.requestedBy !== null && row.requestedBy === actor.userId) {
-        throw new PlatformException(
-          ErrorCodes.PERMISSION_DENIED,
-          'the approver is the person who made the request',
-          HttpStatusCodes.FORBIDDEN
-        )
-      }
-      const approvals = approvalsOf(row.approvals)
-      if (approvals.some(approval => approval.userId === actor.userId)) {
-        throw notReviewable(row.status)
-      }
-      const now = new Date()
-      const next = [...approvals, { userId: actor.userId, at: now.toISOString() }]
-      const complete = next.length >= ComplianceConfig.DSR_ERASURE_APPROVALS_REQUIRED
-      const done = await tx.dataSubjectRequest.updateMany({
-        where: { id, organizationId, type: TYPE, status: DsrStatus.MANUAL_REVIEW },
-        data: {
-          approvals: next,
-          reviewedBy: actor.userId,
-          reviewedAt: now,
-          notes: body.reason,
-          ...(complete ? { status: DsrStatus.IN_PROGRESS } : {})
+    const view = await inOrganizationTransaction(
+      this.prisma,
+      organizationId,
+      actor.userId,
+      async tx => {
+        const row = await this.lock(tx, organizationId, id)
+        if (row.status !== String(DsrStatus.MANUAL_REVIEW)) throw notReviewable(row.status)
+        if (row.requestedBy !== null && row.requestedBy === actor.userId) {
+          throw new PlatformException(
+            ErrorCodes.PERMISSION_DENIED,
+            'the approver is the person who made the request',
+            HttpStatusCodes.FORBIDDEN
+          )
         }
-      })
-      if (done.count !== 1) throw notReviewable(row.status)
-      return viewOf(await readRow(tx, organizationId, id))
-    })
+        const approvals = approvalsOf(row.approvals)
+        if (approvals.some(approval => approval.userId === actor.userId)) {
+          throw notReviewable(row.status)
+        }
+        const now = new Date()
+        const next = [...approvals, { userId: actor.userId, at: now.toISOString() }]
+        const complete = next.length >= ComplianceConfig.DSR_ERASURE_APPROVALS_REQUIRED
+        const done = await tx.dataSubjectRequest.updateMany({
+          where: { id, organizationId, type: TYPE, status: DsrStatus.MANUAL_REVIEW },
+          data: {
+            approvals: next,
+            reviewedBy: actor.userId,
+            reviewedAt: now,
+            notes: body.reason,
+            ...(complete ? { status: DsrStatus.IN_PROGRESS } : {})
+          }
+        })
+        if (done.count !== 1) throw notReviewable(row.status)
+        return viewOf(await readRow(tx, organizationId, id))
+      }
+    )
     this.log(AuditAction.DSR_APPROVED, organizationId, view, actor, {
       approvals: view.approvals.length
     })
@@ -390,28 +400,33 @@ export class DsrSellerService {
     body: DsrSellerDecisionBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
-    const view = await this.prisma.transaction(async tx => {
-      const row = await this.lock(tx, organizationId, id)
-      // Also an approved one: nothing has been done for it yet, and a request nobody can finish must not keep the seller's slot
-      if (!OPEN.includes(row.status)) throw notReviewable(row.status)
-      const now = new Date()
-      const done = await tx.dataSubjectRequest.updateMany({
-        where: { id, organizationId, type: TYPE, status: { in: [...OPEN] } },
-        data: {
-          status: DsrStatus.REJECTED,
-          sellerPurchaseIds: [],
-          rejectionReason: DsrRejectionReasons.REVIEWER_DECISION,
-          notes: body.reason,
-          reviewedBy: actor.userId,
-          reviewedAt: now,
-          completedAt: now,
-          sellerDocumentHash: null,
-          sellerIdentityProofSealed: null
-        }
-      })
-      if (done.count !== 1) throw notReviewable(row.status)
-      return viewOf(await readRow(tx, organizationId, id))
-    })
+    const view = await inOrganizationTransaction(
+      this.prisma,
+      organizationId,
+      actor.userId,
+      async tx => {
+        const row = await this.lock(tx, organizationId, id)
+        // Also an approved one: nothing has been done for it yet, and a request nobody can finish must not keep the seller's slot
+        if (!OPEN.includes(row.status)) throw notReviewable(row.status)
+        const now = new Date()
+        const done = await tx.dataSubjectRequest.updateMany({
+          where: { id, organizationId, type: TYPE, status: { in: [...OPEN] } },
+          data: {
+            status: DsrStatus.REJECTED,
+            sellerPurchaseIds: [],
+            rejectionReason: DsrRejectionReasons.REVIEWER_DECISION,
+            notes: body.reason,
+            reviewedBy: actor.userId,
+            reviewedAt: now,
+            completedAt: now,
+            sellerDocumentHash: null,
+            sellerIdentityProofSealed: null
+          }
+        })
+        if (done.count !== 1) throw notReviewable(row.status)
+        return viewOf(await readRow(tx, organizationId, id))
+      }
+    )
     this.log(AuditAction.DSR_REJECTED, organizationId, view, actor, {})
     return view
   }
@@ -426,62 +441,67 @@ export class DsrSellerService {
     body: DsrSellerDecisionBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
-    const view = await this.prisma.transaction(async tx => {
-      const row = await this.lock(tx, organizationId, id)
-      if (row.status !== String(DsrStatus.IN_PROGRESS)) throw notReviewable(row.status)
-      // The person who opened the request does not end it either: two people take part from the opening to the close
-      if (row.requestedBy !== null && row.requestedBy === actor.userId) {
-        throw new PlatformException(
-          ErrorCodes.PERMISSION_DENIED,
-          'the closer is the person who made the request',
-          HttpStatusCodes.FORBIDDEN
-        )
-      }
-      const purchaseIds = row.sellerPurchaseIds
-      const purchases = await tx.excludedSubjectPurchase.findMany({
-        where: { organizationId, id: { in: purchaseIds } },
-        select: { purchasedOn: true, createdAt: true }
-      })
-      const documents = await tx.fiscalDocument.findMany({
-        where: { organizationId, purchaseId: { in: purchaseIds } },
-        select: { createdAt: true, issuedAt: true }
-      })
-      const dates = [
-        ...purchases.flatMap(purchase => [purchase.purchasedOn, purchase.createdAt]),
-        ...documents.flatMap(document =>
-          document.issuedAt === null
-            ? [document.createdAt]
-            : [document.createdAt, document.issuedAt]
-        )
-      ]
-      const last = dates.reduce<Date | null>(
-        (latest, date) => (latest === null || date > latest ? date : latest),
-        null
-      )
-      const now = new Date()
-      const summary: DsrSellerRetainedSummary = {
-        legalBasis: LegalBases.LEGAL_OBLIGATION,
-        inference: true,
-        purchases: purchases.length,
-        documents: documents.length,
-        retentionEndsOn: retentionEndsOn(last ?? now, DsrSellerRetention.YEARS)
-      }
-      const done = await tx.dataSubjectRequest.updateMany({
-        where: { id, organizationId, type: TYPE, status: DsrStatus.IN_PROGRESS },
-        data: {
-          status: DsrStatus.COMPLETED,
-          completedAt: now,
-          notes: body.reason,
-          reviewedBy: actor.userId,
-          reviewedAt: now,
-          retainedRecordsSummary: summary,
-          sellerDocumentHash: null,
-          sellerIdentityProofSealed: null
+    const view = await inOrganizationTransaction(
+      this.prisma,
+      organizationId,
+      actor.userId,
+      async tx => {
+        const row = await this.lock(tx, organizationId, id)
+        if (row.status !== String(DsrStatus.IN_PROGRESS)) throw notReviewable(row.status)
+        // The person who opened the request does not end it either: two people take part from the opening to the close
+        if (row.requestedBy !== null && row.requestedBy === actor.userId) {
+          throw new PlatformException(
+            ErrorCodes.PERMISSION_DENIED,
+            'the closer is the person who made the request',
+            HttpStatusCodes.FORBIDDEN
+          )
         }
-      })
-      if (done.count !== 1) throw notReviewable(row.status)
-      return viewOf(await readRow(tx, organizationId, id))
-    })
+        const purchaseIds = row.sellerPurchaseIds
+        const purchases = await tx.excludedSubjectPurchase.findMany({
+          where: { organizationId, id: { in: purchaseIds } },
+          select: { purchasedOn: true, createdAt: true }
+        })
+        const documents = await tx.fiscalDocument.findMany({
+          where: { organizationId, purchaseId: { in: purchaseIds } },
+          select: { createdAt: true, issuedAt: true }
+        })
+        const dates = [
+          ...purchases.flatMap(purchase => [purchase.purchasedOn, purchase.createdAt]),
+          ...documents.flatMap(document =>
+            document.issuedAt === null
+              ? [document.createdAt]
+              : [document.createdAt, document.issuedAt]
+          )
+        ]
+        const last = dates.reduce<Date | null>(
+          (latest, date) => (latest === null || date > latest ? date : latest),
+          null
+        )
+        const now = new Date()
+        const summary: DsrSellerRetainedSummary = {
+          legalBasis: LegalBases.LEGAL_OBLIGATION,
+          inference: true,
+          purchases: purchases.length,
+          documents: documents.length,
+          retentionEndsOn: retentionEndsOn(last ?? now, DsrSellerRetention.YEARS)
+        }
+        const done = await tx.dataSubjectRequest.updateMany({
+          where: { id, organizationId, type: TYPE, status: DsrStatus.IN_PROGRESS },
+          data: {
+            status: DsrStatus.COMPLETED,
+            completedAt: now,
+            notes: body.reason,
+            reviewedBy: actor.userId,
+            reviewedAt: now,
+            retainedRecordsSummary: summary,
+            sellerDocumentHash: null,
+            sellerIdentityProofSealed: null
+          }
+        })
+        if (done.count !== 1) throw notReviewable(row.status)
+        return viewOf(await readRow(tx, organizationId, id))
+      }
+    )
     this.log(AuditAction.DSR_SELLER_RETAINED, organizationId, view, actor, {
       purchases: view.retainedRecordsSummary?.purchases ?? 0,
       documents: view.retainedRecordsSummary?.documents ?? 0

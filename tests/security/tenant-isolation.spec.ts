@@ -8135,17 +8135,17 @@ describe('Tenant isolation', () => {
       {
         name: 'approve',
         path: ApiRoutes.compliance.dsrSellerApprove,
-        body: { confirm: true, reason: 'isolation-suite' }
+        body: { confirm: true, reason: 'identity_verified' }
       },
       {
         name: 'reject',
         path: ApiRoutes.compliance.dsrSellerReject,
-        body: { reason: 'isolation-suite' }
+        body: { reason: 'identity_verified' }
       },
       {
         name: 'close',
         path: ApiRoutes.compliance.dsrSellerClose,
-        body: { reason: 'isolation-suite' }
+        body: { reason: 'identity_verified' }
       }
     ]
 
@@ -8189,15 +8189,18 @@ describe('Tenant isolation', () => {
     it('reads and lists the requests of the organization from any of its stores, and none of another organization', async () => {
       const mine = await createDsrSellerRequest(owner, { organizationId: ctx.orgA.id })
       const theirs = await createDsrSellerRequest(owner, { organizationId: ctx.orgB.id })
-      for (const store of [ctx.storeA, ctx.storeA2]) {
-        const listed = await api(app, ctx.adminA, store).get(ApiRoutes.compliance.dsrSeller)
+      // The administrator of each store of the organization (each acts in its own store) reaches the same requests
+      for (const [actor, store] of [
+        [ctx.adminA, ctx.storeA],
+        [ctx.adminA2, ctx.storeA2]
+      ] as const) {
+        const listed = await api(app, actor, store).get(ApiRoutes.compliance.dsrSeller)
         expect(listed.status).toBe(200)
         const ids = (listed.body as { data: { id: string }[] }).data.map(row => row.id)
         expect(ids).toContain(mine.id)
         expect(ids).not.toContain(theirs.id)
         expect(
-          (await api(app, ctx.adminA, store).get(ApiRoutes.compliance.dsrSellerById(mine.id)))
-            .status
+          (await api(app, actor, store).get(ApiRoutes.compliance.dsrSellerById(mine.id))).status
         ).toBe(200)
       }
       const foreign = await api(app, ctx.adminA, ctx.storeA).get(
@@ -8232,7 +8235,7 @@ describe('Tenant isolation', () => {
       ).toBe(404)
       const crossed = await api(app, ctx.adminA, ctx.storeA)
         .post(ApiRoutes.compliance.dsrSellerReject(customer.id))
-        .send({ reason: 'isolation-suite' })
+        .send({ reason: 'identity_verified' })
       expect(crossed.status).toBe(404)
       expect(
         (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: customer.id } })).status

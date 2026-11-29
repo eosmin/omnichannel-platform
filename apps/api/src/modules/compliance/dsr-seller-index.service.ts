@@ -10,10 +10,14 @@ import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 
 import type { Actor } from '../tenancy'
 
+import { inOrganizationTransaction } from './dsr-seller-context'
+
 // The most unreadable sellers one answer lists (the rest is a count): a column full of seals that never open must not make an answer without end
 const LIST_CAP = 200
 
 export interface SellerIndexMarkView {
+  // The id of the purchase (the same as `purchaseId`): the page of every list of the api names its rows by `id`
+  id: string
   purchaseId: string
   failureCode: string
   flaggedAt: string
@@ -31,7 +35,7 @@ export interface SellerIndexStatusView {
   // seller's data is refused
   pending: number
   // The unreadable sellers: the ones awaiting a decision first, then the decided ones (they stay listed, with who and when)
-  unreadable: SellerIndexMarkView[]
+  data: SellerIndexMarkView[]
   hasMore: boolean
 }
 
@@ -47,7 +51,7 @@ export class DsrSellerIndexService {
   ) {}
 
   async status(organizationId: string): Promise<SellerIndexStatusView> {
-    return this.prisma.transaction(async tx => {
+    return inOrganizationTransaction(this.prisma, organizationId, undefined, async tx => {
       const pending = await tx.excludedSubjectPurchase.count({
         where: sellerIndexPendingWhere(organizationId, this.indexKey.id)
       })
@@ -81,7 +85,8 @@ export class DsrSellerIndexService {
       })
       return {
         pending,
-        unreadable: marks.slice(0, LIST_CAP).map(mark => ({
+        data: marks.slice(0, LIST_CAP).map(mark => ({
+          id: mark.purchaseId,
           purchaseId: mark.purchaseId,
           failureCode: mark.failureCode,
           flaggedAt: mark.flaggedAt.toISOString(),
@@ -103,30 +108,35 @@ export class DsrSellerIndexService {
     body: SettleUnreadableSellerBody,
     actor: Actor
   ): Promise<SellerIndexMarkView> {
-    const mark = await this.prisma.transaction(async tx => {
-      const known = await tx.excludedSubjectSellerIndexMark.findFirst({
-        where: { organizationId, purchaseId },
-        select: { purchaseId: true }
-      })
-      if (known === null) throw resourceNotFound('unreadable seller')
-      const answer = await tx.$queryRaw<{ changed: boolean }[]>`
+    const mark = await inOrganizationTransaction(
+      this.prisma,
+      organizationId,
+      actor.userId,
+      async tx => {
+        const known = await tx.excludedSubjectSellerIndexMark.findFirst({
+          where: { organizationId, purchaseId },
+          select: { purchaseId: true }
+        })
+        if (known === null) throw resourceNotFound('unreadable seller')
+        const answer = await tx.$queryRaw<{ changed: boolean }[]>`
         SELECT fiscal_settle_unreadable_seller(${organizationId}, ${purchaseId}, ${this.indexKey.id}, ${body.reason}) AS changed`
-      if (answer[0]?.changed !== true) {
-        throw resourceConflict('the seller is not waiting for a decision')
-      }
-      return tx.excludedSubjectSellerIndexMark.findFirstOrThrow({
-        where: { organizationId, purchaseId },
-        select: {
-          purchaseId: true,
-          failureCode: true,
-          flaggedAt: true,
-          settledAt: true,
-          settledBy: true,
-          settleReason: true,
-          settledKeyId: true
+        if (answer[0]?.changed !== true) {
+          throw resourceConflict('the seller is not waiting for a decision')
         }
-      })
-    })
+        return tx.excludedSubjectSellerIndexMark.findFirstOrThrow({
+          where: { organizationId, purchaseId },
+          select: {
+            purchaseId: true,
+            failureCode: true,
+            flaggedAt: true,
+            settledAt: true,
+            settledBy: true,
+            settleReason: true,
+            settledKeyId: true
+          }
+        })
+      }
+    )
     this.audit.log({
       action: AuditAction.SELLER_INDEX_UNREADABLE_SETTLED,
       actor: { userId: actor.userId },
@@ -140,6 +150,7 @@ export class DsrSellerIndexService {
       userAgent: actor.userAgent
     })
     return {
+      id: mark.purchaseId,
       purchaseId: mark.purchaseId,
       failureCode: mark.failureCode,
       flaggedAt: mark.flaggedAt.toISOString(),

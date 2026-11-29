@@ -257,7 +257,9 @@ describe('The data requests of the seller of a purchase from an excluded subject
         const exists = await open(actor, bodyOf(known.number))
         expect(unknown.status).toBe(FORBIDDEN)
         expect(exists.status).toBe(FORBIDDEN)
-        expect(exists.body).toEqual(unknown.body)
+        // The same answer, whatever the seller: only the id of the request differs
+        const bare = (body: unknown): unknown => ({ ...(body as object), correlationId: undefined })
+        expect(bare(exists.body)).toEqual(bare(unknown.body))
       }
     })
 
@@ -359,12 +361,10 @@ describe('The data requests of the seller of a purchase from an excluded subject
       const after = await asB().get(ApiRoutes.compliance.dsrSellerIndex)
       const listed = after.body as {
         pending: number
-        unreadable: { purchaseId: string; settledAt: string | null }[]
+        data: { purchaseId: string; settledAt: string | null }[]
       }
       expect(listed.pending).toBe(0)
-      expect(
-        listed.unreadable.find(mark => mark.purchaseId === unreadable)?.settledAt
-      ).not.toBeNull()
+      expect(listed.data.find(mark => mark.purchaseId === unreadable)?.settledAt).not.toBeNull()
       expect(
         (
           await asB()

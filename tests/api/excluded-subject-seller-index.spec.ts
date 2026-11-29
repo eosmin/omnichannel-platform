@@ -107,8 +107,8 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       await raw.query('ALTER TABLE excluded_subject_purchases DISABLE TRIGGER USER')
       await raw.query('ALTER TABLE excluded_subject_seller_index_marks DISABLE TRIGGER USER')
       await raw.query(
-        'DELETE FROM excluded_subject_seller_index_marks WHERE purchase_id = ANY($1)',
-        [made]
+        'DELETE FROM excluded_subject_seller_index_marks WHERE organization_id = ANY($1) AND purchase_id = ANY($2)',
+        [[ctx.orgA.id, ctx.orgB.id], made]
       )
       // The concepts of the rows this suite made, by their own ids
       const lines = await raw.query<{ id: string }>(

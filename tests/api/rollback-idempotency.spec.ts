@@ -650,6 +650,8 @@ describe('Rollbacks that are safe to run twice', () => {
       // The items of the annex 5 constancia (20270226100000) point at the table too: its rollback goes first as well (with no constancia here, as above)
       // The voids of the records (20270227100000) point at the table too: its rollback goes first as well (with none here)
       // The codes the records hold (20270227100000) point at the table too, and so do the voids: that rollback goes first (none here)
+      // The marks of the sellers the index could not read (20270228100000) point at it too: that rollback goes first (none decided here)
+      await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_marks')
       await client.query('DROP TABLE IF EXISTS excluded_subject_document_codes')
       await client.query('DROP TABLE IF EXISTS excluded_subject_purchase_voids')
       await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')

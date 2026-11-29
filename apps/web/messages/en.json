@@ -5227,15 +5227,15 @@
         "restriction": "Restriction",
         "objection": "Objection",
         "excluded_subject_seller": "Seller of an excluded-subject purchase",
-        "sellerDecisionReasons": {
-          "identity_verified": "Identity verified",
-          "identity_not_verified": "Identity not verified",
-          "request_withdrawn": "Request withdrawn",
-          "duplicate_request": "Duplicate request",
-          "not_applicable": "Does not apply",
-          "legal_retention": "Records kept by legal obligation"
-        },
         "unknown": "Other request"
+      },
+      "sellerDecisionReasons": {
+        "identity_verified": "Identity verified",
+        "identity_not_verified": "Identity not verified",
+        "request_withdrawn": "Request withdrawn",
+        "duplicate_request": "Duplicate request",
+        "not_applicable": "Does not apply",
+        "legal_retention": "Records kept by legal obligation"
       },
       "statuses": {
         "pending_verification": "Waiting for verification",
