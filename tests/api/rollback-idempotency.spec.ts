@@ -412,13 +412,13 @@ describe('Rollbacks that are safe to run twice', () => {
       triggers:
         (
           await client.query(
-            `SELECT 1 FROM pg_trigger WHERE tgname IN ('trg_excluded_subject_purchase_voids_no_live_invoice', 'trg_fiscal_documents_no_invoice_of_voided_record')`
+            `SELECT 1 FROM pg_trigger WHERE NOT tgisinternal AND tgname IN ('trg_excluded_subject_purchase_voids_no_live_invoice', 'trg_fiscal_documents_no_invoice_of_voided_record')`
           )
         ).rowCount ?? -1,
       functions:
         (
           await client.query(
-            `SELECT 1 FROM pg_proc WHERE proname IN ('guard_excluded_subject_void_live_invoice', 'guard_excluded_subject_invoice_of_voided_record')`
+            `SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('guard_excluded_subject_void_live_invoice', 'guard_excluded_subject_invoice_of_voided_record')`
           )
         ).rowCount ?? -1
     })
