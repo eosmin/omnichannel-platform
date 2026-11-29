@@ -9,6 +9,10 @@ describe('isRedisUnavailableError', () => {
     ['the retries of the client ran out', new MaxRetriesPerRequestError('Reached the max retries')],
     ['the command timed out', new Error('Command timed out')],
     ['the connection is closed', new Error('Connection is closed.')],
+    [
+      'a queue of the api has no connection and no offline queue',
+      new Error("Stream isn't writeable and enableOfflineQueue options is false")
+    ],
     ['an error that wraps one of them', { cause: new Error('Command timed out') }]
   ])('is true when %s', (_name, error) => {
     expect(isRedisUnavailableError(error)).toBe(true)

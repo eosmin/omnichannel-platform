@@ -10,6 +10,7 @@ import {
   FiscalLimits,
   PURCHASE_RECTIFICATION_REASONS
 } from '@platform/core/domain'
+import { HttpStatusCodes } from '@platform/core/errors'
 
 import { rectificationReasonOf } from '../../lib/finance/purchase-rectification'
 import { useMoney } from '../../lib/finance/use-money'
@@ -215,6 +216,13 @@ function VoidForm({
         setExported(months)
         setRectificationProblem(false)
         setRefusal(null)
+      } else if (
+        exported !== null &&
+        error instanceof ApiError &&
+        error.status === HttpStatusCodes.FORBIDDEN
+      ) {
+        // The second send, the rectification, asks for the fiscal permission in every store: its refusal says so
+        setRefusal(t('rectify.forbidden'))
       } else {
         setRefusal(refusalText(error))
       }

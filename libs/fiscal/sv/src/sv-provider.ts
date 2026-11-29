@@ -31,6 +31,13 @@ import type {
 } from '@platform/fiscal/sdk'
 
 import { ACTIVITIES } from './catalogs/activities'
+import {
+  PURCHASE_CLASSES,
+  PURCHASE_COST_TYPES,
+  PURCHASE_OPERATION_TYPES,
+  PURCHASE_SECTORS,
+  SELLER_DOCUMENT_TYPES
+} from './catalogs/excluded-subject-purchase'
 import { IDENTITY_DOCUMENTS } from './catalogs/identity-documents'
 import { svAnnexes } from './sv-annex-exporter'
 import { SvAuthenticator } from './sv-auth'
@@ -180,9 +187,25 @@ export class SvProvider implements FiscalDocumentProvider {
     // documents of the people of an invalidation (CAT-022)
     catalogs: {
       activities: ACTIVITIES.map(row => ({ code: row.code, label: row.name })),
-      identityDocuments: IDENTITY_DOCUMENTS.map(row => ({ code: row.code, label: row.name }))
+      identityDocuments: IDENTITY_DOCUMENTS.map(row => ({ code: row.code, label: row.name })),
+      // The coded fields of a purchase from an excluded subject (annex 5 of the F-07)
+      sellerDocumentTypes: SELLER_DOCUMENT_TYPES.map(row => ({ code: row.code, label: row.name })),
+      purchaseOperationTypes: PURCHASE_OPERATION_TYPES.map(row => ({
+        code: row.code,
+        label: row.name
+      })),
+      purchaseClasses: PURCHASE_CLASSES.map(row => ({ code: row.code, label: row.name })),
+      purchaseSectors: PURCHASE_SECTORS.map(row => ({ code: row.code, label: row.name })),
+      purchaseCostTypes: PURCHASE_COST_TYPES.map(row => ({ code: row.code, label: row.name }))
     },
     issuerFieldCatalogs: { activityCode: 'activities' },
+    purchaseFieldCatalogs: {
+      sellerDocumentType: 'sellerDocumentTypes',
+      operationType: 'purchaseOperationTypes',
+      expenseClass: 'purchaseClasses',
+      sector: 'purchaseSectors',
+      costType: 'purchaseCostTypes'
+    },
     // The authority asks who makes an invalidation and who asks for it, and tells three reasons apart (CAT-024)
     voidInputs: {
       kinds: Object.keys(SvInvalidation.KINDS) as FiscalVoidKind[],

@@ -1027,6 +1027,8 @@ export class ReturnsService {
       data: {
         status: OrderReturnStatus.COMPLETED,
         ...(refundCents === undefined ? {} : { refundAmountCents: refundCents }),
+        // The day the money was recorded as paid out, for the sweep of the books (E14); a refund of zero moved nothing, so it has no day
+        ...(refundCents === undefined || refundCents <= 0 ? {} : { refundedAt: new Date() }),
         ...(notes === undefined ? {} : { notes: await this.withNote(tx, loaded.id, notes) })
       }
     })

@@ -875,6 +875,7 @@ model Order {
   updatedAt                        DateTime  @updatedAt @map("updated_at")
   shippedAt                        DateTime? @map("shipped_at")
   deliveredAt                      DateTime? @map("delivered_at")
+  paidAt                           DateTime? @map("paid_at") // When the payment became COMPLETED (E1); null before the sweep read it, so the sweep never reads old rows. On a cash-on-delivery order it is the carrier collecting the cash, not money the store holds (that comes with the remittance)
   cancelledAt                      DateTime? @map("cancelled_at")
 
   store              Store                  @relation(fields: [storeId], references: [id]) // No cascade: tax retention
@@ -2085,6 +2086,7 @@ model Shipment {
   codExpectedCents   Int?      @map("cod_expected_cents") // Written when the shipment is delivered (§4.15)
   codRemittedCents   Int?      @map("cod_remitted_cents")
   codRemittanceId    String?   @map("cod_remittance_id") // The confirmed remittance that settled it (Step 4.13)
+  writtenOffAt       DateTime? @map("written_off_at") // When the difference of its remittance was written off (E7): null before the sweep existed
   deliveredAt        DateTime? @map("delivered_at") // When the carrier delivered it: the age of what it owes (§4.15)
   currency           String
   packageCount       Int       @default(1) @map("package_count")
@@ -2316,6 +2318,7 @@ model OrderReturn {
   replacementOrderId String?   @map("replacement_order_id") // Exchange: the new order
   returnShipmentId   String?   @map("return_shipment_id")
   refundAmountCents  Int?      @map("refund_amount_cents")
+  refundedAt         DateTime? @map("refunded_at") // When the refund was recorded (E14): null before the sweep existed, so the sweep never reads old rows
   notes              String?
   createdBy          String    @map("created_by")
   createdAt          DateTime  @default(now()) @map("created_at")
@@ -3053,10 +3056,27 @@ model ExcludedSubjectSellerIndexMark {
   settleReason   String?   @map("settle_reason")
   settledKeyId   String?   @map("settled_key_id") // the index key the decision was taken under: a rotation makes it stale
 
-  purchase ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+  purchase  ExcludedSubjectPurchase              @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+  decisions ExcludedSubjectSellerIndexDecision[]
 
   @@id([organizationId, purchaseId])
   @@map("excluded_subject_seller_index_marks")
+}
+
+// Every decision about an unreadable seller, kept (the mark holds only the last one). Append-only, written only by `fiscal_settle_unreadable_seller`.
+model ExcludedSubjectSellerIndexDecision {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  purchaseId     String   @map("purchase_id")
+  settledKeyId   String   @map("key_id") // the index key the decision was taken under (named like the mark's own, which the logs redact)
+  reason         String
+  decidedBy      String   @map("decided_by")
+  decidedAt      DateTime @map("decided_at")
+
+  mark ExcludedSubjectSellerIndexMark @relation(fields: [organizationId, purchaseId], references: [organizationId, purchaseId], onDelete: Restrict)
+
+  @@index([organizationId, purchaseId, decidedAt], map: "excluded_subject_seller_index_decisions_mark_idx")
+  @@map("excluded_subject_seller_index_decisions")
 }
 
 // The electronic document a record that stands holds (D20b-3): the constraint that keeps it on one record. Written by two triggers (a record holds its
@@ -3265,16 +3285,21 @@ model SupplierPaymentReturn {
 // A source whose automatic entry could not be posted (TDD_18 §6.1): visible, never silent, and a period will not close
 // over it. The posting service of Step 4B.6 writes it; Step 4B.2 only builds the table the close reads.
 model FinancePostingFailure {
-  id             String    @id @default(uuid())
-  organizationId String    @map("organization_id")
-  sourceType     String    @map("source_type") // FinanceSourceType
-  sourceId       String    @map("source_id")
-  eventKind      String    @map("event_kind") // which event of the source: sale, shipped, confirm...
-  reason         String // FinancePostingFailureReason: a code, never free text
-  attempts       Int       @default(1)
-  resolvedAt     DateTime? @map("resolved_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  id                String    @id @default(uuid())
+  organizationId    String    @map("organization_id")
+  sourceType        String    @map("source_type") // FinanceSourceType
+  sourceId          String    @map("source_id")
+  eventKind         String    @map("event_kind") // which event of the source: sale, shipped, confirm...
+  reason            String // FinancePostingFailureReason: a code, never free text
+  attempts          Int       @default(1)
+  resolvedAt        DateTime? @map("resolved_at")
+  // A person left it as it is (only a refunded payment, by a trigger of the migration): the row is also closed (resolved_at), and the
+  // services never open it again
+  dismissedAt       DateTime? @map("dismissed_at")
+  dismissedByUserId String?   @map("dismissed_by_user_id")
+  dismissedReason   String?   @map("dismissed_reason") @db.VarChar(500)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 

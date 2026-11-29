@@ -18,7 +18,7 @@ import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import { HttpStatusCodes } from '@platform/core/errors'
-import { ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -32,8 +32,10 @@ import {
 } from '../tenancy'
 
 import { FinanceAccountsService } from './finance-accounts.service'
+import { attachment } from './finance-csv-format'
 import { FinanceEntriesService } from './finance-entries.service'
 import { FinancePeriodsService } from './finance-periods.service'
+import { type DismissPostingBody, dismissPostingSchema } from './finance-reports.schemas'
 import { FinanceSettingsService } from './finance-settings.service'
 import { FinanceSetupService } from './finance-setup.service'
 import { FinanceStoreTaxSettingsService } from './finance-store-tax-settings.service'
@@ -317,6 +319,7 @@ export class FinanceController {
   @NoTenantTransaction(
     'reads the orders of every store of the organization: the service opens the context of the organization itself, because the one of the request holds the store of the header alone'
   )
+  @NoStore()
   @Get(ApiRoutes.finance.reports.vatCsv)
   async vatCsv(
     @CurrentOrganization() organization: Organization,
@@ -327,13 +330,7 @@ export class FinanceController {
     @Res({ passthrough: true }) res: Response
   ): Promise<string> {
     const file = await this.vatReport.csv(organization.id, query, actorOf(user, store, req))
-    res.setHeader('Content-Type', ExportContentTypes.CSV)
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="vat-${query.from}-${query.to}.${ExportFileExtensions.CSV}"`
-    )
-    // A financial file is not kept by a shared cache
-    res.setHeader('Cache-Control', 'no-store')
+    attachment(res, `vat-${query.from}-${query.to}`, CsvFormatId.FINANCE_VAT_REPORT)
     return file
   }
 
@@ -527,6 +524,22 @@ export class FinanceController {
     @Query(new ZodValidationPipe(balancesQuerySchema)) query: BalancesQuery
   ): Promise<{ data: BalanceView[] }> {
     return this.entries.balances(organization.id, query)
+  }
+
+  // Dismissing leaves a sale unposted for good: it is the accountant's call (manual entries), never the one of whoever maps accounts
+  @RequirePermissions(Permissions.FINANCE_POST_MANUAL)
+  @NoStore()
+  @Post(ApiRoutes.finance.postingDismiss(':id'))
+  @HttpCode(HttpStatusCodes.OK)
+  dismissPosting(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', id()) failureId: string,
+    @Body(new ZodValidationPipe(dismissPostingSchema)) body: DismissPostingBody,
+    @Req() req: AuthenticatedRequest
+  ): ReturnType<FinanceEntriesService['dismissPosting']> {
+    return this.entries.dismissPosting(organization.id, failureId, body, actorOf(user, store, req))
   }
 
   @RequirePermissions(Permissions.FINANCE_MANAGE_ACCOUNTS)

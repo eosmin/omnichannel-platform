@@ -17,6 +17,7 @@ import {
   JournalEntryType,
   MarginWarning
 } from '@platform/core/domain'
+import { CsvFormatId } from '@platform/core/exports'
 import { FinancePostingService } from '@platform/core/finance-ledger'
 
 import { createCarrierConnection, createOrder } from '../builders'
@@ -25,6 +26,7 @@ import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
+import { expectCsvFormat } from '../helpers/csv-format'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 
@@ -236,6 +238,9 @@ describe('The margin by product', () => {
       `${ApiRoutes.finance.reports.marginCsv}?${range}&storeId=${ctx.storeB.id}`
     )
     expect(foreignFile.status).toBe(NOT_FOUND)
+    // An error is never kept either: @NoStore only covers the answer of the handler, so the filter writes it on the refusals too
+    expect(foreign.headers['cache-control']).toBe('no-store')
+    expect(foreignFile.headers['cache-control']).toBe('no-store')
   })
 
   it('narrows to a store and compares that store with the ledger lines of the same store', async () => {
@@ -319,6 +324,7 @@ describe('The margin by product', () => {
     expect(response.status).toBe(OK)
     expect(response.headers['content-type']).toContain('text/csv')
     expect(response.headers['cache-control']).toBe('no-store')
+    expectCsvFormat(response, CsvFormatId.FINANCE_MARGIN)
     const text = response.text.replace('﻿', '')
     const lines = text.trim().split('\r\n')
     expect(lines[0]).toBe(
@@ -416,7 +422,9 @@ describe('The VAT file', () => {
     )
     const url = `${ApiRoutes.finance.reports.vatCsv}?from=2026-03-01&to=2026-03-31`
 
-    expect((await viewer.get(url)).status).toBe(FORBIDDEN)
+    const refused = await viewer.get(url)
+    expect(refused.status).toBe(FORBIDDEN)
+    expect(refused.headers['cache-control']).toBe('no-store')
     expect(
       (await viewer.get(`${ApiRoutes.finance.reports.vat}?from=2026-03-01&to=2026-03-31`)).status
     ).toBe(OK)

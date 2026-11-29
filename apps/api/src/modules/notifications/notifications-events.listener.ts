@@ -55,6 +55,7 @@ import {
   type CarrierStatusUnmappedPayload,
   type DsrAttentionPayload,
   type DsrDeadlinePayload,
+  type DsrSellerDeadlinePayload,
   type DsrManualReviewPayload,
   type RemittanceOverduePayload,
   type WebhookAutoDisabledPayload,
@@ -425,6 +426,76 @@ export class NotificationsEventsListener {
       payload.requestId,
       { days: payload.daysLeft }
     )
+  }
+
+  // The same alert for a request of the ORGANIZATION (the data of a seller: no store). Told to each person who holds BOTH permissions of the
+  // routes of those requests, once, in the first store where they hold them; the text is the one of any request and carries no seller
+  @OnEvent(Events.DSR_SELLER_DEADLINE_APPROACHING)
+  @InEventOrganization()
+  async onDsrSellerDeadlineApproaching(payload: DsrSellerDeadlinePayload): Promise<void> {
+    const { organizationId, requestId, daysLeft } = payload
+    try {
+      const request = await this.prisma.client.dataSubjectRequest.findFirst({
+        where: { id: requestId, organizationId, storeId: null },
+        select: { id: true }
+      })
+      if (request === null) {
+        this.logger.warn(
+          { requestId },
+          'a data request notice names a request of another organization'
+        )
+        return
+      }
+      const holders = (permissions: string[]) =>
+        this.prisma.client.membership.findMany({
+          where: {
+            organizationId,
+            status: MembershipStatus.ACTIVE,
+            revokedAt: null,
+            AND: permissions.map(name => ({ role: { permissions: { some: { name } } } }))
+          },
+          select: { userId: true, storeId: true },
+          orderBy: [{ storeId: 'asc' }, { userId: 'asc' }]
+        })
+      // The mark of the alert is already set: when nobody holds both permissions of the routes, the reviewers are told anyway (they find the
+      // request through whoever has the permissions of the purchases), and when there is nobody at all it is an error someone must see
+      let members = await holders([
+        Permissions.FINANCE_MANAGE_PURCHASES,
+        Permissions.CUSTOMERS_DSR_REVIEW
+      ])
+      if (members.length === 0) members = await holders([Permissions.CUSTOMERS_DSR_REVIEW])
+      if (members.length === 0) {
+        this.logger.error(
+          { requestId, organizationId },
+          'nobody can be told that a seller data request is close to its deadline'
+        )
+        return
+      }
+      const storeOf = new Map<string, string>()
+      for (const member of members) {
+        if (!storeOf.has(member.userId)) storeOf.set(member.userId, member.storeId)
+      }
+      for (const [userId, storeId] of storeOf) {
+        // One person whose notice fails does not leave the next ones untold
+        try {
+          await this.notifications.sendToUsersOnce([userId], {
+            storeId,
+            type: NotificationTypes.DSR_DEADLINE_APPROACHING,
+            params: { days: daysLeft },
+            resourceType: DsrSellerResourceTypes.REQUEST,
+            resourceId: requestId,
+            actionPath: AppPaths.finance.dsrSeller
+          })
+        } catch (error) {
+          this.logger.error(
+            { requestId, err: String(error) },
+            'a data request could not be notified to a person'
+          )
+        }
+      }
+    } catch (error) {
+      this.logger.error({ requestId, err: String(error) }, 'a data request could not be notified')
+    }
   }
 
   // The person proved their mailbox and the request waits for a reviewer. Raised once, inside the move that took it to manual review
