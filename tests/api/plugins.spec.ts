@@ -3,7 +3,7 @@ import type { INestApplication } from '@nestjs/common'
 import { MetaAppConfig } from '@platform/channels/meta'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, channelCredentialsAad } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   ChannelConnectFieldKeys,
@@ -714,7 +714,11 @@ describe('The plugin catalog and the installations of a store', () => {
       expect(disconnected).toContain(id)
       const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: connection.id } })
       expect(row.status).toBe(ChannelConnectionStatus.DISCONNECTED)
-      expect(app.get(CredentialCipher, { strict: false }).open(row.credentials)).toEqual({})
+      expect(
+        app
+          .get(CredentialCipher, { strict: false })
+          .open(row.credentials, channelCredentialsAad(row.storeId, row.id))
+      ).toEqual({})
       expect(await owner.conversation.count({ where: { id: conversation.id } })).toBe(1)
       expect(
         await owner.pluginInstallation.findUniqueOrThrow({

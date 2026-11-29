@@ -1,4 +1,4 @@
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { ErrorCodes } from '@platform/core/errors'
 import { PluginError } from '@platform/plugins/sdk'
 
@@ -13,7 +13,8 @@ const rowSealedWith = (cipher: CredentialCipher, credentials: Record<string, unk
   pluginId: 'plugin-1',
   connectionId: 'acct-1',
   status: 'active',
-  credentials: cipher.seal(credentials),
+  // Bound to its store and its row, as every writer of the column does (Step 7.3-S18)
+  credentials: cipher.seal(credentials, channelCredentialsAad('store-1', 'row-1')),
   metadata: {}
 })
 
@@ -65,5 +66,48 @@ describe('ChannelContextFactory', () => {
     expect(() => new ChannelContextFactory(reader).contextFor(row)).toThrow(
       CredentialsUnreadableError
     )
+  })
+
+  describe('the binding of the credentials to their row (Step 7.3-S18)', () => {
+    const factory = new ChannelContextFactory(sealer)
+
+    it('still opens credentials sealed before the binding (format 1)', () => {
+      const row = { ...rowSealedWith(sealer, {}), credentials: sealer.seal({ token: 'old' }) }
+      expect(factory.contextFor(row).credentials).toEqual({ token: 'old' })
+    })
+
+    it('does not open credentials copied to another row of the same store, or to a row of another store', () => {
+      const bound = rowSealedWith(sealer, { token: 't' })
+      expect(() => factory.contextFor({ ...bound, id: 'row-2' })).toThrow(
+        CredentialsUnreadableError
+      )
+      expect(() => factory.contextFor({ ...bound, storeId: 'store-2' })).toThrow(
+        CredentialsUnreadableError
+      )
+    })
+
+    it('binds to the id of the row and not to the id of the account at the provider', () => {
+      const bound = rowSealedWith(sealer, { token: 't' })
+      expect(factory.contextFor({ ...bound, connectionId: 'another-account' }).credentials).toEqual(
+        {
+          token: 't'
+        }
+      )
+    })
+
+    it('gives the context of credentials that are in hand, without opening anything', () => {
+      const context = factory.contextOf({
+        storeId: 'store-1',
+        connectionId: 'acct-1',
+        credentials: { token: 'held' },
+        metadata: 'not an object'
+      })
+      expect(context).toEqual({
+        storeId: 'store-1',
+        connectionId: 'acct-1',
+        credentials: { token: 'held' },
+        metadata: {}
+      })
+    })
   })
 })

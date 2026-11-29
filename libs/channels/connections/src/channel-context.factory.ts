@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { z } from 'zod'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { ErrorCodes } from '@platform/core/errors'
 import { type ChannelContext, PluginError } from '@platform/plugins/sdk'
 
@@ -48,7 +48,10 @@ export class ChannelContextFactory {
   contextFor(row: ConnectionRow): ChannelContext {
     let credentials
     try {
-      credentials = this.cipher.openRotating(row.credentials).credentials
+      credentials = this.cipher.openRotating(
+        row.credentials,
+        channelCredentialsAad(row.storeId, row.id)
+      ).credentials
     } catch {
       // Nothing of the original error travels on: its text names the cipher
       throw new CredentialsUnreadableError()
@@ -58,6 +61,21 @@ export class ChannelContextFactory {
       connectionId: row.connectionId,
       credentials,
       metadata: metadataSchema.catch({}).parse(row.metadata)
+    }
+  }
+
+  // The context of credentials that are in hand and not stored (what a plugin just answered to `connect`): nothing is opened
+  contextOf(held: {
+    storeId: string
+    connectionId: string
+    credentials: Record<string, unknown>
+    metadata: unknown
+  }): ChannelContext {
+    return {
+      storeId: held.storeId,
+      connectionId: held.connectionId,
+      credentials: held.credentials,
+      metadata: metadataSchema.catch({}).parse(held.metadata)
     }
   }
 }

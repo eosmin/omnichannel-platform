@@ -8,7 +8,8 @@ import {
   CredentialCipher,
   DecryptionFailure,
   SealedPurposes,
-  sealedAad
+  sealedAad,
+  channelCredentialsAad
 } from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
@@ -73,6 +74,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
   }
   let invitationAad = ''
   let webhookAad = ''
+  let connectionAad = ''
 
   beforeAll(async () => {
     owner = ownerClient()
@@ -92,6 +94,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     ids.request = (await createDataSubjectRequest(owner, { storeId: a })).id
     invitationAad = invitationOutboxAad(a, ids.invitation)
     webhookAad = sealedAad(SealedPurposes.WEBHOOK_SECRET, a, ids.webhook)
+    connectionAad = channelCredentialsAad(a, ids.connection)
     const b = ctx.storeB.id
     ids.otherConnection = (
       await createChannelConnection(owner, { storeId: b, channelType: `${prefix}-chan-b` })
@@ -269,7 +272,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     // Bound to its store and its row (Step 7.3-S18): it opens with that data
     expect(json('webhook', webhookAad)).toEqual({ secret: SECRET })
     expect(() => newCipher.open(rows['webhook'] as Uint8Array)).toThrow()
-    expect(json('connection')).toEqual({ token: SECRET })
+    expect(json('connection', connectionAad)).toEqual({ token: SECRET })
     expect(json('carrier')).toEqual({ apiKey: SECRET })
     expect(json('carrierWebhook')).toEqual({ secret: SECRET })
     expect(json('pluginWebhook')).toEqual({ secret: SECRET })
@@ -321,7 +324,9 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     expect(Buffer.from(rows['webhook'] as Uint8Array).equals(Buffer.from(foreign))).toBe(true)
     expect(Buffer.from(rows['carrierWebhook'] as Uint8Array).equals(damaged)).toBe(true)
     // The others were sealed again in the same run
-    expect(newCipher.open(rows['connection'] as Uint8Array)).toEqual({ token: SECRET })
+    expect(newCipher.open(rows['connection'] as Uint8Array, connectionAad)).toEqual({
+      token: SECRET
+    })
     expect(newCipher.openText(rows['request'] as Uint8Array)).toBe(ADDRESS)
     // The log names the column and the row, never the value
     expect(JSON.stringify(logged)).not.toContain(SECRET)
@@ -416,6 +421,29 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
       ).toBe(true)
     })
 
+    it('binds the credentials of a channel connection written before the binding, to its store and row, and the copy in another connection does not open', async () => {
+      await owner.channelConnection.update({
+        where: { id: ids.connection },
+        data: { credentials: new Uint8Array(newCipher.seal({ token: SECRET })) }
+      })
+
+      const report = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+
+      expect(report.failed).toEqual({})
+      const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: ids.connection } })
+      expect((row.credentials as Uint8Array)[0]).toBe(2)
+      expect(newCipher.open(row.credentials as Uint8Array, connectionAad)).toEqual({
+        token: SECRET
+      })
+      // Copied into the connection of another store, it does not open there
+      expect(() =>
+        newCipher.open(
+          row.credentials as Uint8Array,
+          channelCredentialsAad(ctx.storeB.id, ids.otherConnection)
+        )
+      ).toThrow()
+    })
+
     it('leaves a secret that no key opens byte for byte as it was and counts it as pending, by column, without opening what is bound', async () => {
       const foreign = new Uint8Array(stranger.seal({ secret: SECRET }))
       await owner.webhook.update({ where: { id: ids.webhook }, data: { secret: foreign } })
@@ -453,7 +481,9 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     const next = await service(rotated()).run(ctx.orgA.id, unitOf(ctx.orgA.id))
     expect(next.conflicts).toBe(0)
     const after = await owner.channelConnection.findUniqueOrThrow({ where: { id: ids.connection } })
-    expect(newCipher.open(after.credentials)).toEqual({ token: 'changed-by-a-person' })
+    expect(newCipher.open(after.credentials, connectionAad)).toEqual({
+      token: 'changed-by-a-person'
+    })
   })
 
   it('worst case: a WRONG previous key writes nothing, counts every value by code, and does not stop another organization', async () => {

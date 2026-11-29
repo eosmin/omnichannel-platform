@@ -8,7 +8,13 @@ import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
 import { CacheKeys } from '@platform/core/cache'
-import { CredentialCipher, hashToken } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  hashToken,
+  SealedPurposes,
+  sealedAad,
+  channelCredentialsAad
+} from '@platform/core/crypto'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
   ChannelAuthMethods,
@@ -367,7 +373,12 @@ describe('"Connect with Facebook": the login of a channel', () => {
       expect(ttl).toBeLessThanOrEqual(ChannelOAuthLimits.SESSION_TTL_SECONDS)
       // And it opens only with the key of the credentials
       const key = app.get(CredentialCipher, { strict: false })
-      expect(key.open(Buffer.from(record.sealed, 'base64'))).toEqual({ userToken: USER_TOKEN })
+      expect(
+        key.open(
+          Buffer.from(record.sealed, 'base64'),
+          sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, ctx.storeA.id, session)
+        )
+      ).toEqual({ userToken: USER_TOKEN })
     })
 
     it('reads the state once: the second callback with it finds nothing', async () => {
@@ -784,7 +795,9 @@ describe('"Connect with Facebook": the login of a channel', () => {
       // How it was connected is ours to say, whatever the plugin put in its metadata
       expect(row.metadata).toEqual({ region: 'sv', authMethod: ChannelAuthMethods.PROVIDER_LOGIN })
       const key = app.get(CredentialCipher, { strict: false })
-      expect(key.open(row.credentials)).toEqual({ token: `${PAGE_TOKEN_PREFIX}1100` })
+      expect(key.open(row.credentials, channelCredentialsAad(row.storeId, row.id))).toEqual({
+        token: `${PAGE_TOKEN_PREFIX}1100`
+      })
       // The credentials are not in the metadata, and the token of the person is nowhere in the row
       expect(JSON.stringify(row.metadata)).not.toContain(PAGE_TOKEN_PREFIX)
       expect(Buffer.from(row.credentials).toString('latin1')).not.toContain(USER_TOKEN)

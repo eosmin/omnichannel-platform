@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
+
 import { Injectable } from '@nestjs/common'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, channelCredentialsAad } from '@platform/core/crypto'
 import {
   inSavepoint,
   isUniqueViolation,
@@ -120,7 +122,7 @@ export class PluginChannelConnectionsService {
         where: { id: row.id, storeId: caller.storeId, status: NOT_DISCONNECTED },
         data: {
           status: ChannelConnectionStatus.DISCONNECTED,
-          credentials: this.cipher.seal({}),
+          credentials: this.cipher.seal({}, channelCredentialsAad(caller.storeId, row.id)),
           lastError: null
         }
       })
@@ -211,7 +213,7 @@ export class PluginChannelConnectionsService {
           ...(reactivating
             ? {
                 status: ChannelConnectionStatus.ACTIVE,
-                credentials: this.cipher.seal({}),
+                credentials: this.cipher.seal({}, channelCredentialsAad(storeId, existing.id)),
                 lastError: null,
                 lastHealthyAt: new Date(),
                 installationId
@@ -229,14 +231,17 @@ export class PluginChannelConnectionsService {
         return { created: false, id: existing.id, connected: reactivating }
       }
       await this.assertRoom(tx, installationId)
+      // The id is chosen first so that the (empty) credentials are sealed against the row that holds them
+      const id = randomUUID()
       const row = await tx.channelConnection.create({
         data: {
+          id,
           storeId,
           pluginId,
           connectionId,
           displayName: body.displayName,
           status: ChannelConnectionStatus.ACTIVE,
-          credentials: this.cipher.seal({}),
+          credentials: this.cipher.seal({}, channelCredentialsAad(storeId, id)),
           ...(body.metadata === undefined ? {} : { metadata: body.metadata }),
           lastHealthyAt: new Date(),
           installationId

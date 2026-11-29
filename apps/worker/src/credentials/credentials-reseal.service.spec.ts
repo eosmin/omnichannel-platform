@@ -357,8 +357,8 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       const prisma = prismaWith([], 1)
       await make(prisma, new CredentialCipher(newKey)).run('org-1', unit, bindOnly)
       expect(prisma.findMany).toHaveBeenCalled()
-      // the invitations and the requests are bound too; the connections and the plugins are not yet
-      expect(prisma.empty.findMany).toHaveBeenCalledTimes(2)
+      // the channel connections, the invitations and the requests are bound too; the carriers and the plugins are not yet
+      expect(prisma.empty.findMany).toHaveBeenCalledTimes(3)
     })
 
     it('leaves a value that opens with no key as it was, counts it as pending, and writes no line per value', async () => {

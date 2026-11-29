@@ -185,5 +185,9 @@ back**: after the first bound secret, going back to an older build leaves those 
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
 
+The guard of the repository (`pnpm validate:sealed-aad`) is a brake, not a border: it counts the calls that seal without the data, but an alias of the
+cipher, a call that passes `undefined` as the data and a direct `encrypt()` are not seen. Until the last step (below) a value of format 1 copied from
+another row still opens in any column: the window stays open, and it is the constraint of the database plus the refusal of format 1 by the readers that close it.
+
 The last step of the binding (the columns that refuse a value stored without the data, with a constraint in the database) is a later change and
 needs a count of zero unbound values in every environment first; it is not part of this procedure.

@@ -6,7 +6,7 @@ import {
   connectReasonOfError,
   withTimeout
 } from '@platform/channels/connections'
-import { CredentialCipher, generateToken } from '@platform/core/crypto'
+import { CredentialCipher, generateToken, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import {
   AppPaths,
   ASSET_ID_MAX_LENGTH,
@@ -210,7 +210,10 @@ export class ChannelOAuthService {
       storeId,
       pluginId,
       ...(record.connectionId === undefined ? {} : { connectionId: record.connectionId }),
-      sealed: this.cipher.seal({ userToken }).toString('base64')
+      // Bound to the store and to the id of the session: the sealed token of another session does not open here
+      sealed: this.cipher
+        .seal({ userToken }, sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, storeId, sessionId))
+        .toString('base64')
     })
     return this.back(storeId, { session: sessionId })
   }
@@ -360,12 +363,15 @@ export class ChannelOAuthService {
     const session = await this.ownedSession(storeId, userId, sessionId)
     const oauth = this.oauthFor(session.pluginId, storeId)
     if (oauth === null) throw resourceNotFound('oauth session')
-    return { session, oauth, userToken: this.tokenOf(session) }
+    return { session, oauth, userToken: this.tokenOf(session, storeId, sessionId) }
   }
 
-  private tokenOf(session: OAuthSessionRecord): string {
+  private tokenOf(session: OAuthSessionRecord, storeId: string, sessionId: string): string {
     try {
-      const opened = this.cipher.openRotating(Buffer.from(session.sealed, 'base64')).credentials
+      const opened = this.cipher.openRotating(
+        Buffer.from(session.sealed, 'base64'),
+        sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, storeId, sessionId)
+      ).credentials
       if (typeof opened['userToken'] === 'string' && opened['userToken'] !== '') {
         return opened['userToken']
       }

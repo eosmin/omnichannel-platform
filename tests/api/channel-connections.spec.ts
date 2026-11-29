@@ -10,7 +10,7 @@ import {
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, channelCredentialsAad } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -186,7 +186,9 @@ describe('The channel connections of a store', () => {
       expect(row.storeId).toBe(ctx.storeA.id)
       expect(Buffer.from(row.credentials).toString('utf8')).not.toContain(SECRET)
       const cipher = app.get(CredentialCipher, { strict: false })
-      expect(cipher.open(row.credentials)).toEqual({ token: SECRET })
+      expect(cipher.open(row.credentials, channelCredentialsAad(row.storeId, row.id))).toEqual({
+        token: SECRET
+      })
       expect(await auditCount(AuditAction.CHANNEL_CONNECTED, body.id, 1)).toBe(1)
     })
 
@@ -595,12 +597,12 @@ describe('The channel connections of a store', () => {
       agent().post(ApiRoutes.channels.updateToken(connectionId)).send({ credentials })
     const reasonOf = (body: unknown): unknown =>
       (body as { error: { metadata?: Record<string, unknown> } }).error.metadata?.['reason']
-    const openCredentials = async (rowId: string) =>
-      app
+    const openCredentials = async (rowId: string) => {
+      const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: rowId } })
+      return app
         .get(CredentialCipher, { strict: false })
-        .open(
-          (await owner.channelConnection.findUniqueOrThrow({ where: { id: rowId } })).credentials
-        )
+        .open(row.credentials, channelCredentialsAad(row.storeId, row.id))
+    }
 
     // A plugin that records what it was asked, in order, and tells the account a token belongs to
     function recording(accountOf: (token: string) => string, connectionId: string) {
@@ -2001,7 +2003,11 @@ describe('The channel connections of a store', () => {
       expect(disconnected.filter(entry => entry === id)).toHaveLength(1)
       const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: made.id } })
       expect(row.status).toBe(ChannelConnectionStatus.DISCONNECTED)
-      expect(app.get(CredentialCipher, { strict: false }).open(row.credentials)).toEqual({})
+      expect(
+        app
+          .get(CredentialCipher, { strict: false })
+          .open(row.credentials, channelCredentialsAad(row.storeId, row.id))
+      ).toEqual({})
       expect(await auditCount(AuditAction.CHANNEL_DISCONNECTED, made.id, 1)).toBe(1)
     })
 

@@ -14,7 +14,8 @@ import {
   isBoundSealed,
   SealedPurposes,
   sealedAad,
-  SealedWith
+  SealedWith,
+  channelCredentialsAad
 } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import {
@@ -292,17 +293,22 @@ export class CredentialsResealService {
         id: SealedTargetIds.CONNECTION_CREDENTIALS,
         resourceType: SealedResourceTypes.CHANNEL_CONNECTION,
         format: SealedFormats.JSON,
-        bound: false,
-        switched: false,
+        bound: true,
+        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().channelConnection.findMany({
               where: { store: { organizationId }, ...after(cursor) },
-              select: { id: true, credentials: true },
+              select: { id: true, storeId: true, credentials: true },
               orderBy: { id: 'asc' },
               take
             })
-          ).map(r => ({ id: r.id, sealed: r.credentials })),
+          ).map(r => ({
+            id: r.id,
+            sealed: r.credentials,
+            // Bound to its store and its row; credentials sealed before the binding (format 1) are sealed again with it
+            aad: channelCredentialsAad(r.storeId, r.id)
+          })),
         swap: async (organizationId, row, next) =>
           (
             await client().channelConnection.updateMany({
