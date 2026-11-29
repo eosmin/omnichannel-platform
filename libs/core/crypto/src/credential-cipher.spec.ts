@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { DecryptionError, DecryptionFailure, encrypt, failureOf } from './aes-gcm'
+import { DecryptionError, DecryptionFailure, encrypt, failureOf, LegacySeal } from './aes-gcm'
 import { CredentialCipher, SealedWith } from './credential-cipher'
 
 describe('CredentialCipher', () => {
@@ -231,5 +231,40 @@ describe('CredentialCipher, sealed text with a rotation (Step 7.3-S11c)', () => 
       )
       expect(withPrevious.fingerprint(label, 'x')).toMatch(/^[0-9a-f]{64}$/)
     })
+  })
+})
+
+describe('CredentialCipher with the refusal of unbound values', () => {
+  const current = randomBytes(32)
+  const previous = randomBytes(32)
+  const aad = 'webhook.secret:store-1:row-1'
+  const refuse = { legacy: LegacySeal.REFUSE }
+
+  it('does not open an unbound set of credentials when the caller refuses them, with either key', () => {
+    const cipher = new CredentialCipher(current, previous)
+    const unboundCurrent = cipher.seal({ secret: 's' })
+    const unboundPrevious = new CredentialCipher(previous).seal({ secret: 's' })
+    expect(cipher.openRotating(unboundCurrent, aad).credentials).toEqual({ secret: 's' })
+    expect(() => cipher.openRotating(unboundCurrent, aad, refuse)).toThrow(DecryptionError)
+    expect(() => cipher.openRotating(unboundPrevious, aad, refuse)).toThrow(DecryptionError)
+    expect(() => cipher.open(unboundCurrent, aad, refuse)).toThrow(DecryptionError)
+  })
+
+  it('does not open an unbound text when the caller refuses it', () => {
+    const cipher = new CredentialCipher(current, previous)
+    const unbound = cipher.sealText('t')
+    expect(cipher.openText(unbound, aad)).toBe('t')
+    expect(() => cipher.openText(unbound, aad, refuse)).toThrow(DecryptionError)
+    expect(() => cipher.openTextRotating(unbound, aad, refuse)).toThrow(DecryptionError)
+  })
+
+  it('opens a bound value, with the previous key too, when the caller refuses unbound ones', () => {
+    const cipher = new CredentialCipher(current, previous)
+    const boundWithPrevious = new CredentialCipher(previous).seal({ secret: 's' }, aad)
+    expect(cipher.openRotating(boundWithPrevious, aad, refuse)).toEqual({
+      credentials: { secret: 's' },
+      sealedWith: SealedWith.PREVIOUS
+    })
+    expect(cipher.openTextRotating(cipher.sealText('t', aad), aad, refuse).text).toBe('t')
   })
 })

@@ -601,6 +601,27 @@ describe('DSR_PUBLIC_INTAKE_ENABLED, the public intake of data subject requests'
   })
 })
 
+describe('SEALED_BINDING_SWEEP_ENABLED, the switch of an operation that has no way back (Step 7.3-S18)', () => {
+  it('is off by default', () => {
+    expect(parseEnv(validEnv).SEALED_BINDING_SWEEP_ENABLED).toBe(false)
+  })
+
+  it('turns on only with an explicit true, and off with false', () => {
+    expect(
+      parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'true' }).SEALED_BINDING_SWEEP_ENABLED
+    ).toBe(true)
+    expect(
+      parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'false' }).SEALED_BINDING_SWEEP_ENABLED
+    ).toBe(false)
+  })
+
+  it('refuses a value that is not a boolean, so nobody turns it on by mistake', () => {
+    expect(() => parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'maybe' })).toThrow(
+      /SEALED_BINDING_SWEEP_ENABLED/
+    )
+  })
+})
+
 describe('CONSENT_HASH_KEY, the key of the cookie banner hashes (Step 7.2-K2)', () => {
   const withoutKey: Record<string, string> = Object.fromEntries(
     Object.entries(validEnv).filter(([name]) => name !== 'CONSENT_HASH_KEY')

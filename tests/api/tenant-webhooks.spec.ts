@@ -7,7 +7,7 @@ import pg from 'pg'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -105,7 +105,10 @@ describe('The webhooks of a store', () => {
       const row = await owner.webhook.findUniqueOrThrow({ where: { id: made.id } })
       // Sealed: the bytes hold neither the secret nor anything that looks like it
       expect(Buffer.from(row.secret).includes(Buffer.from(made.secret))).toBe(false)
-      expect(app.get(CredentialCipher).open(row.secret)).toEqual({ secret: made.secret })
+      // Bound to its store and its row (Step 7.3-S18): it opens only with that data
+      const aad = sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeA.id, made.id)
+      expect(app.get(CredentialCipher).open(row.secret, aad)).toEqual({ secret: made.secret })
+      expect(() => app.get(CredentialCipher).open(row.secret)).toThrow()
       expect(row.events).toEqual([Events.ORDER_CREATED]) // Each event once
       expect(row.storeId).toBe(ctx.storeA.id)
       expect(row.createdBy).toBe(ctx.adminA.id)
@@ -488,7 +491,11 @@ describe('The webhooks of a store', () => {
       expect(body.secret).not.toBe(made.secret)
       const after = (await owner.webhook.findUniqueOrThrow({ where: { id: made.id } })).secret
       expect(Buffer.compare(Buffer.from(before), Buffer.from(after))).not.toBe(0)
-      expect(app.get(CredentialCipher).open(after)).toEqual({ secret: body.secret })
+      expect(
+        app
+          .get(CredentialCipher)
+          .open(after, sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeA.id, made.id))
+      ).toEqual({ secret: body.secret })
       const [entry] = await waitForAuditEntries(owner, {
         action: AuditAction.WEBHOOK_UPDATED,
         resourceId: made.id

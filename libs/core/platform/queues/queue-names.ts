@@ -96,6 +96,8 @@ export const JobNames = {
   RESEAL_CREDENTIALS: 'reseal-credentials',
   // The nightly making of the blind index of the sellers of the purchases from an excluded subject of one organization (Step 7.2)
   SELLER_INDEX_SWEEP: 'seller-index-sweep',
+  // The nightly sweep that seals again, bound to its row, every value of a bound sealed column that was sealed without the binding (Step 7.3-S18)
+  BIND_SEALED_VALUES: 'bind-sealed-values',
   // The weekly check of the hash chain of the journal of one organization (TDD_18 §11): read only, it opens or clears an incident
   VERIFY_LEDGER_CHAIN: 'verify-ledger-chain',
   // Builds, signs and submits the fiscal document of a sale through the provider of the issuer (TDD_18 §8.3)
@@ -185,6 +187,10 @@ export const warnFiscalDeadlinesJobId = (organizationId: string, hour: string): 
 // One re-seal of the credentials per organization and UTC day: asked twice, it is one job
 export const resealCredentialsJobId = (organizationId: string, day: string): string =>
   `${JobNames.RESEAL_CREDENTIALS}-${organizationId}-${day}`
+
+// One binding of the sealed values per organization and UTC day: asked twice, it is one job
+export const bindSealedValuesJobId = (organizationId: string, day: string): string =>
+  `${JobNames.BIND_SEALED_VALUES}-${organizationId}-${day}`
 
 // One sweep of the seller index per organization and UTC day: asked twice, it is one job
 export const sellerIndexSweepJobId = (organizationId: string, day: string): string =>
