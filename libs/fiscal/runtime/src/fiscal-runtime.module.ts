@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common'
 
+import type { LoginRefusalMemory } from '@platform/core/domain'
 import {
   CryptoPlatformModule,
+  FISCAL_LOGIN_REFUSALS,
   FISCAL_SIGNER_URL,
+  FiscalLoginRefusalPlatformModule,
   FiscalSignerPlatformModule,
   QueuesPlatformModule,
   RUNTIME_ENVIRONMENT,
@@ -28,6 +31,7 @@ import { officialFiscalProviders } from './official-providers'
 @Module({
   imports: [
     CryptoPlatformModule,
+    FiscalLoginRefusalPlatformModule,
     FiscalSignerPlatformModule,
     QueuesPlatformModule,
     RuntimeEnvironmentPlatformModule
@@ -35,9 +39,9 @@ import { officialFiscalProviders } from './official-providers'
   providers: [
     {
       provide: FISCAL_PROVIDERS,
-      inject: [RUNTIME_ENVIRONMENT, FISCAL_SIGNER_URL],
-      useFactory: (nodeEnv: string, signerUrl: string | null) =>
-        officialFiscalProviders(nodeEnv, { signerUrl })
+      inject: [RUNTIME_ENVIRONMENT, FISCAL_SIGNER_URL, FISCAL_LOGIN_REFUSALS],
+      useFactory: (nodeEnv: string, signerUrl: string | null, loginRefusals: LoginRefusalMemory) =>
+        officialFiscalProviders(nodeEnv, { signerUrl, loginRefusals })
     },
     FiscalProviderRegistry,
     FiscalAnnexService,
