@@ -5297,6 +5297,8 @@
           "attempts_exhausted": "The erasure failed in every attempt.",
           "export_failed": "The file could not be made.",
           "export_too_large": "The data of the person is too large for one file.",
+          "export_index_incomplete": "A seller is still waiting for the index, so the file would be incomplete. Try again once the index is complete.",
+          "export_evidence_pending": "A document of the seller has no clean file yet. Try again later.",
           "mail_failed": "The closing mail failed in every attempt.",
           "mail_lost": "The closing mail was accepted for delivery but its sending could not be confirmed.",
           "address_unreadable": "The address of the person could not be read.",
