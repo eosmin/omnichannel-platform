@@ -107,7 +107,8 @@ export function sale(over: Partial<FiscalBuildInput> = {}): FiscalBuildInput {
   }
 }
 
-// A purchase of goods from a person who issues no document: no tax, the seller is the receiver, the withholding is stated by the caller
+// A purchase of goods from a person who issues no document: no tax, the seller is the receiver, the withholding is stated by the caller. Its
+// `documentType` is what the purchase keeps, the code of the annex 5 of the F-07 (1 NIT, 2 DUI, 3 other); the DTE carries the CAT-022 one
 export const SELLER: FiscalReceiver = {
   name: 'Juan Pérez Ramos',
   taxId: '01234567-8',
@@ -117,7 +118,7 @@ export const SELLER: FiscalReceiver = {
   phone: null,
   taxpayerType: null,
   economicActivity: null,
-  documentType: '13'
+  documentType: '2'
 }
 export const purchase = (over: Partial<FiscalBuildInput> = {}): FiscalBuildInput =>
   sale({
