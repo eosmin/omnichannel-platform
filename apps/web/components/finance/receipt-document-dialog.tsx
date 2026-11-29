@@ -1,10 +1,15 @@
 'use client'
 
-import { useTranslations } from 'next-intl'
-import { type FormEvent, type ReactElement, useState } from 'react'
+import { TriangleAlert } from 'lucide-react'
+import { useFormatter, useTranslations } from 'next-intl'
+import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react'
 
 import type { PurchaseOrderView, PurchaseReceiptView } from '@platform/api-client'
-import { PURCHASE_ANNEX_EXCLUSIONS, type PurchaseAnnexExclusion } from '@platform/core/domain'
+import {
+  PURCHASE_ANNEX_EXCLUSIONS,
+  PURCHASE_RECTIFICATION_REASONS,
+  type PurchaseAnnexExclusion
+} from '@platform/core/domain'
 
 import {
   type DocumentDraft,
@@ -13,6 +18,11 @@ import {
   documentTouched,
   emptyDocumentDraft
 } from '../../lib/finance/purchase-form'
+import {
+  exportedMonthsOf,
+  monthOf,
+  rectificationReasonOf
+} from '../../lib/finance/purchase-rectification'
 import { usePurchaseErrorText } from '../../lib/finance/use-purchase-error-text'
 import { useCompleteReceiptDocument } from '../../lib/finance/use-purchases'
 import { useSubmitGuard } from '../../lib/submit-guard'
@@ -23,6 +33,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 import { SelectField } from './fields'
 import { PurchaseDocumentFields } from './purchase-document-fields'
+
+const REASON_FIELD = 'rectification-reason'
 
 // Completing the supplier's document of a receipt after the fact (D4b): the data the annex of purchases needs, or the mark that the annex
 // leaves the receipt out (only a receipt that credits no tax: it has no document to declare). The money of the receipt is never touched.
@@ -71,6 +83,21 @@ function CompleteForm({
   const [leaveOut, setLeaveOut] = useState<PurchaseAnnexExclusion | ''>('')
   const [problem, setProblem] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
+  // An exported annex held the document: the change is a rectification, with its reason. The reason lives in this state only (never in
+  // storage, the address, the log or a toast), and goes with the form when it closes
+  const [exported, setExported] = useState<readonly string[] | null>(null)
+  const [reason, setReason] = useState('')
+  const [reasonProblem, setReasonProblem] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const format = useFormatter()
+  const { reset } = complete
+  useEffect(() => reset, [reset])
+  // The focus goes to the reason when the rectification appears and each time it is missing on a submit
+  const focusReason = (): void =>
+    form.current?.querySelector<HTMLElement>(`[data-field="${REASON_FIELD}"]`)?.focus()
+  useEffect(() => {
+    if (exported !== null) focusReason()
+  }, [exported])
   // A receipt that credits the tax has a document to declare: only one that does not may be left out
   const mayLeaveOut = !receipt.taxCreditable
 
@@ -81,22 +108,40 @@ function CompleteForm({
       setProblem(true)
       return
     }
+    if (exported !== null && rectificationReasonOf(reason) === undefined) {
+      setReasonProblem(true)
+      focusReason()
+      return
+    }
+    const rectification = rectificationReasonOf(reason)
     if (!guard.enter()) return
     complete.mutate(
       {
         id: order.id,
         receiptId: receipt.id,
-        input:
-          leaveOut === ''
+        input: {
+          ...(leaveOut === ''
             ? { fiscalDocument: input as NonNullable<typeof input> }
-            : { annexExclusion: leaveOut }
+            : { annexExclusion: leaveOut }),
+          ...(exported !== null && rectification !== undefined
+            ? { rectification: { reason: rectification } }
+            : {})
+        }
       },
       {
         onSuccess: () => {
           toast.success(t('done'))
           onDone()
         },
-        onError: error => setRefusal(errorText(error)),
+        onError: error => {
+          const months = exportedMonthsOf(error)
+          if (months !== null) {
+            setExported(months)
+            setRefusal(null)
+          } else {
+            setRefusal(errorText(error))
+          }
+        },
         onSettled: guard.leave
       }
     )
@@ -104,6 +149,7 @@ function CompleteForm({
 
   return (
     <form
+      ref={form}
       onSubmit={submit}
       noValidate
       className="flex flex-col gap-3"
@@ -146,6 +192,49 @@ function CompleteForm({
           {t('problems.empty')}
         </p>
       ) : null}
+      {exported === null ? null : (
+        <div className="flex flex-col gap-3 rounded-md border p-3">
+          <p role="alert" className="flex gap-2 text-sm">
+            <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>
+              {t('rectify.notice', {
+                months: format.list(
+                  exported.map(month => {
+                    const { year, month: number } = monthOf(month)
+                    return format.dateTime(new Date(Date.UTC(year, number - 1, 1)), {
+                      year: 'numeric',
+                      month: 'long',
+                      timeZone: 'UTC'
+                    })
+                  }),
+                  { type: 'conjunction' }
+                )
+              })}
+            </span>
+          </p>
+          <p className="text-muted-foreground text-sm">{t('rectify.who')}</p>
+          <p className="text-muted-foreground text-sm">{t('rectify.effect')}</p>
+          <SelectField
+            label={t('rectify.reason.label')}
+            value={reason}
+            fieldName={REASON_FIELD}
+            disabled={complete.isPending}
+            problem={reasonProblem ? t('rectify.reason.required') : null}
+            onChange={value => {
+              setReason(value)
+              setReasonProblem(false)
+              setRefusal(null)
+            }}
+          >
+            <option value="">{t('rectify.reason.none')}</option>
+            {PURCHASE_RECTIFICATION_REASONS.map(known => (
+              <option key={known} value={known}>
+                {t(`rectify.reasons.${known}`)}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+      )}
       {refusal === null ? null : (
         <p role="alert" className="text-destructive text-sm">
           {refusal}
@@ -156,7 +245,7 @@ function CompleteForm({
           {t('cancel')}
         </Button>
         <Button type="submit" disabled={complete.isPending}>
-          {t('save')}
+          {exported === null ? t('save') : t('rectify.save')}
         </Button>
       </div>
     </form>

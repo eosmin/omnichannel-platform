@@ -7732,6 +7732,22 @@
         "save": "Guardar",
         "cancel": "Cancelar",
         "done": "Documento guardado.",
+        "rectify": {
+          "notice": "Este documento ya estaba en el anexo exportado de {months}. Cambiarlo requiere una rectificación.",
+          "who": "Solo puede rectificar quien administra los documentos fiscales de todas las tiendas.",
+          "effect": "Esos meses se exportan de nuevo, y el siguiente export de cada uno dirá que el documento cambió desde que se exportó.",
+          "save": "Rectificar y guardar",
+          "reason": {
+            "label": "Motivo de la rectificación",
+            "none": "Elige un motivo",
+            "required": "Elige el motivo de la rectificación."
+          },
+          "reasons": {
+            "data_entry_error": "Error de captura",
+            "supplier_correction": "El proveedor corrigió el documento",
+            "accountant_instruction": "Indicación del contador"
+          }
+        },
         "state": {
           "complete": "Documento completo para el anexo",
           "missing": "Faltan datos del documento para el anexo",
