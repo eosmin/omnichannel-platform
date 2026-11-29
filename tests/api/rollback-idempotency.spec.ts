@@ -298,6 +298,68 @@ describe('Rollbacks that are safe to run twice', () => {
     })
   })
 
+  // The rollback of the voids of the records REFUSES to run while a void exists (it is the evidence that a record that may have been declared no longer
+  // stands); with none it drops the append-only table and its function, and runs a second time on the result. A temporary table of the same name covers
+  // the shared one for the transaction, which is rolled back.
+  describe('20270227100000_excluded_subject_purchase_voids.rollback.sql', () => {
+    const sql = body('20270227100000_excluded_subject_purchase_voids.rollback.sql')
+    const cover = async (): Promise<void> => {
+      await client.query('SET LOCAL search_path = pg_temp, public')
+      await client.query(
+        'CREATE TEMP TABLE excluded_subject_purchase_voids (LIKE public.excluded_subject_purchase_voids INCLUDING ALL)'
+      )
+    }
+    const covered = async (): Promise<boolean> =>
+      (
+        await client.query<{ found: string | null }>(
+          `SELECT to_regclass('pg_temp.excluded_subject_purchase_voids') AS found`
+        )
+      ).rows[0]?.found != null
+    const functions = async (): Promise<number> =>
+      (
+        await client.query(
+          `SELECT 1 FROM pg_proc WHERE proname = 'forbid_excluded_subject_purchase_void_change'`
+        )
+      ).rowCount ?? -1
+
+    it('refuses while a void exists and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        await client.query(
+          `INSERT INTO excluded_subject_purchase_voids (id, organization_id, purchase_id, reason, voided_by)
+           VALUES ('rb-v1', 'o', 'p1', 'correction', 'u')`
+        )
+        await client.query('SAVEPOINT before_rollback')
+        await expect(client.query(sql)).rejects.toThrow(/a void of a record .* exists/u)
+        await client.query('ROLLBACK TO SAVEPOINT before_rollback')
+        expect(await covered()).toBe(true)
+        expect(await functions()).toBe(1)
+        expect(
+          (await client.query(`SELECT 1 FROM excluded_subject_purchase_voids WHERE id = 'rb-v1'`))
+            .rowCount
+        ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('drops the table and its function when no void exists, and runs a second time on the result', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        await client.query('DROP TABLE public.excluded_subject_purchase_voids')
+        await client.query(sql)
+        expect(await covered()).toBe(false)
+        expect(await functions()).toBe(0)
+        await client.query('SET LOCAL search_path = pg_temp')
+        await client.query(sql)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
   // The rollback of the hand delivery changes data: the rows recorded by hand go back to not sent, the second run finds none and does not fail
   // on the columns the first one dropped. Rows are written with the foreign keys off for the transaction (the owner), and never committed.
   it('20270208100000_fiscal_delivery_by_hand.rollback.sql puts the hand deliveries back, and runs a second time on the result', async () => {
@@ -542,6 +604,8 @@ describe('Rollbacks that are safe to run twice', () => {
         `ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_purchase_fkey`
       )
       // The items of the annex 5 constancia (20270226100000) point at the table too: its rollback goes first as well (with no constancia here, as above)
+      // The voids of the records (20270227100000) point at the table too: its rollback goes first as well (with none here)
+      await client.query('DROP TABLE IF EXISTS excluded_subject_purchase_voids')
       await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
       await client.query(sql)
       expect(await found('excluded_subject_purchases')).toBe(false)

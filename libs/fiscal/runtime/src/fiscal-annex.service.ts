@@ -6,6 +6,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
+  FiscalAnnexDigestMarks,
   FiscalAnnexInvoiceStates,
   type FiscalAnnexInvoiceState,
   FiscalAnnexLimits,
@@ -220,7 +221,10 @@ export class FiscalAnnexService {
             operationType: true,
             expenseClass: true,
             sector: true,
-            costType: true
+            costType: true,
+            // A voided record (D20b-3) stays in the table and in the digests, and leaves the file: the one that was exported before goes out
+            // as `removed_since_export` of the next export
+            void: { select: { id: true } }
           }
         }),
       async page => {
@@ -231,6 +235,7 @@ export class FiscalAnnexService {
         )
         for (const row of page) {
           const invoice = invoices.get(row.id) ?? NO_INVOICE
+          const voided = row.void !== null
           const source = [
             row.id,
             row.purchasedOn.toISOString().slice(0, 10),
@@ -243,17 +248,21 @@ export class FiscalAnnexService {
             row.expenseClass,
             row.sector,
             row.costType,
-            invoice.digest
+            invoice.digest,
+            // Only a voided record carries the mark: what was digested before the void existed is unchanged for every other record
+            ...(voided ? [FiscalAnnexDigestMarks.VOIDED] : [])
           ].join('|')
           sources.push(source)
           purchaseDigests.push({
             purchaseId: row.id,
             sha256: createHash('sha256').update(source).digest('hex'),
-            included: true,
+            included: !voided,
             invoiceState: invoice.invoice.state,
             invoiceDocumentId: invoice.documentId,
             invoiceStamp: invoice.stamp
           })
+          // A voided record is not declared: its seller is not even opened (a key that no longer opens it must not refuse the month)
+          if (voided) continue
           const seller = this.openedSeller(row.id, row.sellerEncrypted)
           if (seller === null) {
             unreadable.push(row.id)

@@ -375,7 +375,9 @@ export const ApiRoutes = {
     create: '/excluded-subject-purchases',
     byId: (id: string) => `/excluded-subject-purchases/${id}`,
     // POST makes the invoice of an excluded subject from the record (D20c), in the store of X-Store-Id; the answer is the fiscal document
-    invoice: (id: string) => `/excluded-subject-purchases/${id}/invoice`
+    invoice: (id: string) => `/excluded-subject-purchases/${id}/invoice`,
+    // POST voids the record (D20b-3): final, with a reason of a closed list; a record an exported annex held also needs a rectification
+    void: (id: string) => `/excluded-subject-purchases/${id}/void`
   },
   purchaseOrders: {
     list: '/purchase-orders',

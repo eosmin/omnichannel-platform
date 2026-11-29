@@ -2,6 +2,9 @@ import {
   createExcludedSubjectPurchaseSchema,
   ExcludedSubjectLimits,
   ExcludedSubjectLineKinds,
+  ExcludedSubjectVoidReasons,
+  EXCLUDED_SUBJECT_VOID_REASONS,
+  voidExcludedSubjectPurchaseSchema,
   withheldIncomeTaxOf
 } from './excluded-subject-purchases'
 
@@ -104,5 +107,36 @@ describe('createExcludedSubjectPurchaseSchema', () => {
     expect(createExcludedSubjectPurchaseSchema.safeParse({ ...valid, lines: [] }).success).toBe(
       false
     )
+  })
+})
+
+describe('voidExcludedSubjectPurchaseSchema (D20b-3)', () => {
+  it('takes a reason of the closed list: the ones of a rectification and `correction`', () => {
+    expect([...EXCLUDED_SUBJECT_VOID_REASONS].sort()).toEqual(
+      ['accountant_instruction', 'correction', 'data_entry_error', 'supplier_correction'].sort()
+    )
+    for (const reason of EXCLUDED_SUBJECT_VOID_REASONS) {
+      expect(voidExcludedSubjectPurchaseSchema.safeParse({ reason }).success).toBe(true)
+    }
+  })
+
+  it('takes a rectification only with a reason of the rectifications, and nothing it does not name', () => {
+    const reason = ExcludedSubjectVoidReasons.CORRECTION
+    expect(
+      voidExcludedSubjectPurchaseSchema.safeParse({
+        reason,
+        rectification: { reason: 'data_entry_error' }
+      }).success
+    ).toBe(true)
+    for (const body of [
+      {},
+      { reason: 'free text' },
+      { reason, note: 'x' },
+      { reason, rectification: { reason: 'correction' } },
+      { reason, rectification: { reason: 'data_entry_error', note: 'x' } },
+      { reason, rectification: {} }
+    ]) {
+      expect(voidExcludedSubjectPurchaseSchema.safeParse(body).success).toBe(false)
+    }
   })
 })

@@ -16,6 +16,7 @@ import {
 import {
   FinanceCurrency,
   FinancePostingKey,
+  FiscalAnnexLocks,
   FiscalConflictReasons,
   FiscalConsultState,
   FiscalContingencyAttachResult,
@@ -308,6 +309,13 @@ export interface FiscalVoidInput {
   readonly responsible?: FiscalVoidParty
   readonly requester?: FiscalVoidParty
   readonly replacementDocumentId?: string
+  // The invoice of an excluded subject (kind `purchase`) that an exported annex held is invalidated only with this: the reason of a closed list
+  // and the check of who may rectify (the fiscal permission of every store: a rule of the api, so the route hands it in). It is read under the
+  // lock of the constancia, in the unit that takes the claim of the invalidation. The other kinds never ask for it
+  readonly rectification?: {
+    readonly reason: string
+    readonly assertRectifier: (tx: PrismaTransaction) => Promise<void>
+  }
 }
 
 // The check of the reach of the person (HC-128) that the caller hands to the routes of a person. The service runs it INSIDE the unit that
@@ -542,6 +550,23 @@ export class FiscalDocumentsService {
             'the provider makes no invoice of an excluded subject',
             HttpStatusCodes.CONFLICT,
             { reason: FiscalConflictReasons.PURCHASE_DOCUMENT_UNSUPPORTED }
+          )
+        }
+        // Voiding the record and issuing its invoice take turns (D20b-3): the table of the records cannot be locked by row (no UPDATE for the
+        // application role), so both take this named lock. Whoever comes second sees the other's work: no invoice for a voided record, and no
+        // voided record with a live invoice
+        await tx.$queryRaw`
+          SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${FiscalAnnexLocks.excludedSubjectPurchase(organizationId, purchaseId)}, 0))) AS lock`
+        const voided = await tx.excludedSubjectPurchaseVoid.findFirst({
+          where: { organizationId, purchaseId },
+          select: { id: true }
+        })
+        if (voided !== null) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+            'the record was voided: no invoice is made from it',
+            HttpStatusCodes.CONFLICT,
+            { reason: FiscalConflictReasons.PURCHASE_RECORD_VOIDED }
           )
         }
         const purchase = await tx.excludedSubjectPurchase.findFirst({
@@ -3014,7 +3039,15 @@ export class FiscalDocumentsService {
     // reach the authority at once. The claim is taken under the row lock before the provider is asked; a request with the same key (a double
     // click, an answer that was lost) is the same invalidation and goes on, any other waits for the lease or for the answer of this one.
     const voidKey = contextOf(1).idempotencyKey
-    const event = await this.claimVoid(organizationId, id, voidKey, guard)
+    const claim = await this.claimVoid(
+      organizationId,
+      id,
+      voidKey,
+      guard,
+      doc.kind === (FiscalDocumentKind.PURCHASE as string) ? (input.rectification ?? null) : null,
+      doc.kind === (FiscalDocumentKind.PURCHASE as string)
+    )
+    const event = claim.event
     let recovered = false
     let outcome: VoidResult | null = null
     outcome = await this.consultedVoid(provider, id, stored, contextOf(1, event))
@@ -3118,7 +3151,11 @@ export class FiscalDocumentsService {
         ...(input.replacementDocumentId === undefined
           ? {}
           : { replacementDocumentId: input.replacementDocumentId }),
-        partiesDeclared: input.responsible !== undefined && input.requester !== undefined
+        partiesDeclared: input.responsible !== undefined && input.requester !== undefined,
+        // The invoice of a record that an exported annex held: the reason of the rectification and the months that are exported again
+        ...(claim.months.length === 0 || input.rectification === undefined
+          ? {}
+          : { rectificationReason: input.rectification.reason, months: claim.months })
       },
       ipAddress: actor.ipAddress,
       userAgent: actor.userAgent
@@ -3890,15 +3927,25 @@ export class FiscalDocumentsService {
     organizationId: string,
     id: string,
     key: string,
-    guard: FiscalReachGuard
-  ): Promise<VoidEvent> {
+    guard: FiscalReachGuard,
+    rectification: FiscalVoidInput['rectification'] | null,
+    isPurchase: boolean
+  ): Promise<{ event: VoidEvent; months: string[] }> {
     return this.inTx(organizationId, async tx => {
       // The reach is checked again in the unit that takes the claim, beside the write
       await guard()
+      // The invoice of a record that an exported annex held (D20b-3): under the lock the export holds from its read to its constancia, so an
+      // export is never written between this check and the claim. Taken BEFORE the row lock (an export takes the constancia and never a row)
+      if (isPurchase) await this.lockConstancy(tx, organizationId)
       const locked = await this.lock(tx, organizationId, id)
       if (locked.status !== (FiscalDocumentStatus.ACCEPTED as string)) {
         throw this.invalid(locked.status as FiscalDocumentStatus)
       }
+      // The status is judged first: a document that cannot be invalidated is not asked for a rectification
+      const months =
+        isPurchase && locked.purchaseId !== null
+          ? await this.assertInvoiceRectified(tx, organizationId, locked.purchaseId, rectification)
+          : []
       if ((await this.notesAtAuthority(tx, organizationId, id)) > 0) {
         throw new PlatformException(
           ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
@@ -3942,15 +3989,52 @@ export class FiscalDocumentsService {
         kept !== null &&
         kept.state !== FiscalRejectionDeadlineState.EXPIRED
       ) {
-        return { code: locked.voidEventCode, at: locked.voidEventAt }
+        return { event: { code: locked.voidEventCode, at: locked.voidEventAt }, months }
       }
       const made: VoidEvent = { code: randomUUID().toUpperCase(), at: now }
       await tx.fiscalDocument.update({
         where: { id, organizationId },
         data: { voidEventCode: made.code, voidEventAt: made.at }
       })
-      return made
+      return { event: made, months }
     })
+  }
+
+  // The lock the export holds from its read to its constancia: taken before the row lock of the document (an export never takes a row)
+  private async lockConstancy(tx: PrismaTransaction, organizationId: string): Promise<void> {
+    await tx.$queryRaw`
+      SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${FiscalAnnexLocks.constancy(organizationId)}, 0))) AS lock`
+  }
+
+  // The invoice of an excluded subject whose RECORD an exported annex held (with or without this invoice in it: the record was declared) is
+  // invalidated with a rectification: the months are named in the refusal, which changes nothing (no claim, no state). The check of who may
+  // rectify runs only when an export held the record. Returns the months, for the audit row.
+  private async assertInvoiceRectified(
+    tx: PrismaTransaction,
+    organizationId: string,
+    purchaseId: string,
+    rectification: FiscalVoidInput['rectification'] | null
+  ): Promise<string[]> {
+    const held = await tx.fiscalAnnexExportPurchaseItem.findMany({
+      where: { organizationId, purchaseId, included: true },
+      select: { export: { select: { year: true, month: true } } }
+    })
+    const months = [
+      ...new Set(
+        held.map(item => `${item.export.year}-${String(item.export.month).padStart(2, '0')}`)
+      )
+    ].sort()
+    if (months.length === 0) return months
+    if (rectification === null || rectification === undefined) {
+      throw new PlatformException(
+        ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+        'the invoice of a record that an exported annex held is not invalidated without a rectification',
+        HttpStatusCodes.CONFLICT,
+        { reason: FiscalConflictReasons.PURCHASE_INVOICE_EXPORTED, months }
+      )
+    }
+    await rectification.assertRectifier(tx)
+    return months
   }
 
   // Frees the claim of this request, only if it is still the one that holds it. `refusedAt`: the moment the AUTHORITY refused the invalidation,

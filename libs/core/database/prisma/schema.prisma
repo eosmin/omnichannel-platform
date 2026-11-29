@@ -61,6 +61,7 @@ model Organization {
   purchaseReceipts               PurchaseReceipt[]
   purchaseReceiptDocuments       PurchaseReceiptDocument[]
   excludedSubjectPurchases       ExcludedSubjectPurchase[]
+  excludedSubjectPurchaseVoids   ExcludedSubjectPurchaseVoid[]
   excludedSubjectPurchaseLines   ExcludedSubjectPurchaseLine[]
   supplierPayments               SupplierPayment[]
   supplierPaymentReturns         SupplierPaymentReturn[]
@@ -2994,12 +2995,30 @@ model ExcludedSubjectPurchase {
   lines        ExcludedSubjectPurchaseLine[]
   documents    FiscalDocument[]
   exportItems  FiscalAnnexExportPurchaseItem[]
+  void         ExcludedSubjectPurchaseVoid?
 
-  // The partial unique index on the code of generation and the index of the month are raw SQL of the migration
+  // The index of the month is raw SQL of the migration; the code of generation is on one record that is not voided: a BEFORE INSERT trigger (20270227100000)
+  // plus the named lock on the code that the capture takes, which makes its check safe under concurrency (never remove that lock)
   @@unique([organizationId, id])
   @@unique([organizationId, clientKey])
   @@index([organizationId, sellerDocumentHash], map: "excluded_subject_purchases_org_seller_hash_idx")
   @@map("excluded_subject_purchases")
+}
+
+// The void of a record (D20b-3): final, one per record, append-only. The record stays (it may have been declared); the annex 5 and the list read it as voided.
+model ExcludedSubjectPurchaseVoid {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  purchaseId     String   @map("purchase_id")
+  reason         String // a closed list (ExcludedSubjectVoidReasons), checked by the database too
+  voidedBy       String   @map("voided_by")
+  voidedAt       DateTime @default(now()) @map("voided_at")
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  purchase     ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, purchaseId])
+  @@map("excluded_subject_purchase_voids")
 }
 
 // What one concept of the purchase paid for: goods or a service (the income tax is withheld on services only).

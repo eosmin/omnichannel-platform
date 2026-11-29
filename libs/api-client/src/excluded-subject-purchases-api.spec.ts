@@ -1,7 +1,8 @@
 import { createApiClient } from './api-client'
 import {
   createExcludedSubjectPurchase,
-  fetchExcludedSubjectPurchasePage
+  fetchExcludedSubjectPurchasePage,
+  voidExcludedSubjectPurchase
 } from './excluded-subject-purchases-api'
 
 const KEY = ['test', 'attempt', 'one'].join('-')
@@ -36,6 +37,7 @@ const purchase = {
   sector: '3',
   costType: '4',
   createdAt: '2026-11-20T10:00:00.000Z',
+  void: null,
   lines: [{ lineNo: 1, description: 'work', kind: 'service', amountCents: 10000 }]
 }
 
@@ -69,6 +71,25 @@ describe('purchases from an excluded subject: api client', () => {
     expect(made.incomeTaxWithheldCents).toBe(1000)
     const [, init] = fetchImpl.mock.calls[0] ?? ['', {}]
     expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual(body)
+  })
+
+  it('voids a record by its id, in the store of the request, with the closed reason and the rectification when one is needed', async () => {
+    const voided = {
+      ...purchase,
+      void: { reason: 'correction', voidedAt: '2026-11-21T10:00:00.000Z' }
+    }
+    const { client, fetchImpl } = setup(json(200, voided))
+    const body = {
+      reason: 'correction' as const,
+      rectification: { reason: 'data_entry_error' as const }
+    }
+    const done = await voidExcludedSubjectPurchase(client, 's1', 'p/1', body)
+    expect(done.void?.reason).toBe('correction')
+    const [url, init] = fetchImpl.mock.calls[0] ?? ['', {}]
+    expect(url).toContain('/excluded-subject-purchases/p%2F1/void')
+    expect(init.method).toBe('POST')
+    expect(new Headers(init.headers).get('x-store-id')).toBe('s1')
     expect(JSON.parse(init.body as string)).toEqual(body)
   })
 })

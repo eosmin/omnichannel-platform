@@ -12,13 +12,17 @@ export function movedSince(
 }
 
 // The records of the annex 5 of the last export of the month against the ones of this one (D20b-3)
+// A voided record is in the digests but not in the file (`included` false): the one that an export held and is voided now went out, the one that
+// was never in the file is not counted at all
 export function movedSincePurchases(
-  before: readonly { purchaseId: string; sourceSha256: string }[],
-  now: readonly { purchaseId: string; sha256: string }[]
+  before: readonly { purchaseId: string; sourceSha256: string; included: boolean }[],
+  now: readonly { purchaseId: string; sha256: string; included: boolean }[]
 ): Record<string, number> {
   return movedById(
-    before.map(item => ({ id: item.purchaseId, sha256: item.sourceSha256 })),
-    now.map(item => ({ id: item.purchaseId, sha256: item.sha256 }))
+    before
+      .filter(item => item.included)
+      .map(item => ({ id: item.purchaseId, sha256: item.sourceSha256 })),
+    now.filter(item => item.included).map(item => ({ id: item.purchaseId, sha256: item.sha256 }))
   )
 }
 

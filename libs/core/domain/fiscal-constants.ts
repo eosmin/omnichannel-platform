@@ -131,8 +131,16 @@ export const FiscalAnnexNotices = {
 //
 // ORDER OF THE LOCKS (no deadlock): an export takes `exportMonth` first and `constancy` after, inside it. The change of a document (the PUT of a
 // receipt) takes `constancy` ONLY and never `exportMonth`: with that order no two units can wait for each other.
+// The mark that a voided record adds to what its digest was made from (D20b-3): only a voided record carries it, so what was digested before the void
+// existed is unchanged for every other record
+export const FiscalAnnexDigestMarks = { VOIDED: 'voided' } as const
+
 export const FiscalAnnexLocks = {
   constancy: (organizationId: string): string => `${organizationId}:fiscal_annex_constancy`,
+  // One record of a purchase from an excluded subject at a time between voiding it and issuing its invoice (D20b-3): the table of the records
+  // cannot be locked by row (the application role holds no UPDATE on it), so both take this one. Taken AFTER `constancy` when both are needed
+  excludedSubjectPurchase: (organizationId: string, purchaseId: string): string =>
+    `${organizationId}:excluded_subject_purchase:${purchaseId}`,
   // One export of an annex at a time per organization and month, in every replica (the lock of the database, not a set in a process).
   // The key has no annex id on purpose: one annex of a month at a time. It is taken with `pg_try_advisory_xact_lock`: who does not get it is
   // answered with a conflict, never made to wait
@@ -685,6 +693,10 @@ export const FiscalConflictReasons = {
   PURCHASE_ALREADY_DOCUMENTED: 'purchase_already_documented',
   // The record already has a live invoice; no more is said (the document belongs to a store the person may not reach)
   PURCHASE_ALREADY_INVOICED: 'purchase_already_invoiced',
+  // The record was voided (D20b-3): no invoice is made from it
+  PURCHASE_RECORD_VOIDED: 'purchase_record_voided',
+  // The invoice of a record that an exported annex held is not invalidated without a rectification (`details.months`)
+  PURCHASE_INVOICE_EXPORTED: 'purchase_invoice_exported',
   // The provider of the issuer makes no invoice of an excluded subject
   PURCHASE_DOCUMENT_UNSUPPORTED: 'purchase_document_unsupported',
   // The seller of the record cannot be read (the key that sealed it does not open it): nothing is made from it

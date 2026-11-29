@@ -294,6 +294,8 @@ export const AuditAction = {
   PURCHASE_RECEIPT_DOCUMENT_RECTIFIED: 'purchase_receipt.document_rectified',
   PURCHASE_ORDER_CLOSED: 'purchase_order.closed',
   EXCLUDED_SUBJECT_PURCHASE_RECORDED: 'excluded_subject_purchase.recorded',
+  // A record voided: its reason, and the exported months that held it when it was rectified (ids and codes, never the seller)
+  EXCLUDED_SUBJECT_PURCHASE_VOIDED: 'excluded_subject_purchase.voided',
   PURCHASE_ORDER_CANCELLED: 'purchase_order.cancelled',
   SUPPLIER_PAID: 'supplier.paid',
   SUPPLIER_PAYMENT_VOIDED: 'supplier.payment_voided',
