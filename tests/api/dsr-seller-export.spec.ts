@@ -79,6 +79,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
   const objects = new Map<string, Buffer>()
   const deleted: string[] = []
   let puts = 0
+  let failDelete = false
   // The bucket is a fake held in memory: the worker and the api (the link of the reviewer) read the same one
   const storage = {
     put: (key: string, body: Buffer) => {
@@ -102,6 +103,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
       return Promise.resolve(object === undefined ? null : { contentLength: object.length })
     },
     delete: (key: string) => {
+      if (failDelete) return Promise.reject(new Error('the bucket refused'))
       deleted.push(key)
       objects.delete(key)
       return Promise.resolve()
@@ -153,6 +155,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
     objects.clear()
     deleted.length = 0
     puts = 0
+    failDelete = false
     logger.error.mockClear()
     emailsOf(app).clear()
   })
@@ -541,6 +544,72 @@ describe('The export of the data of a seller of purchases from an excluded subje
       // Once cleared the next night does not look again
       expect((await rowOf(id)).exportAttempts).toBe(0)
       expect(await sweep()).toMatchObject({ purged: 0 })
+    })
+
+    it('keeps the count and audits nothing when a delete of a dead try fails, and finishes the next night', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      const id = await approvedRequest(number)
+      const orphan = StorageKeys.dsrSellerExport(id, 1)
+      objects.set(orphan, Buffer.from('the zip of a dead try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { exportAttempts: 1, status: DsrStatus.REJECTED, sellerDocumentHash: null }
+      })
+      // A live request with tries and its object in the same sweep: the object stays whatever happens to the rejected one
+      const liveNumber = freshNumber()
+      await purchaseOf(ctx.orgA.id, liveNumber)
+      const live = await approvedRequest(liveNumber)
+      const liveKey = StorageKeys.dsrSellerExport(live, 1)
+      objects.set(liveKey, Buffer.from('the zip of a try in flight'))
+      await owner.dataSubjectRequest.update({
+        where: { id: live },
+        data: { exportAttempts: 1, exportAttemptedAt: new Date() }
+      })
+      failDelete = true
+      expect(await sweep()).toMatchObject({ purged: 0 })
+      expect(objects.has(orphan)).toBe(true)
+      expect((await rowOf(id)).exportAttempts).toBe(1)
+      expect(
+        await owner.auditLog.count({
+          where: { action: AuditAction.DSR_EXPORT_PURGED, resourceId: id }
+        })
+      ).toBe(0)
+      // The bucket is back: the same request is looked at again and finished
+      failDelete = false
+      expect(await sweep()).toMatchObject({ purged: 1 })
+      expect(objects.has(orphan)).toBe(false)
+      expect(objects.has(liveKey)).toBe(true)
+      expect((await rowOf(id)).exportAttempts).toBe(0)
+    })
+
+    it('leaves alone a live request with tries, one of another organization, and one of another kind', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      // Live: approved, a try recorded inside its lease, its object is the try in flight's
+      const live = await approvedRequest(number)
+      const liveKey = StorageKeys.dsrSellerExport(live, 1)
+      objects.set(liveKey, Buffer.from('the zip of a try in flight'))
+      await owner.dataSubjectRequest.update({
+        where: { id: live },
+        data: { exportAttempts: 1, exportAttemptedAt: new Date() }
+      })
+      // Another organization, rejected with tries: not in the organizations of this sweep
+      const foreign = await approvedRequest(freshNumber(), ctx.orgB.id)
+      const foreignKey = StorageKeys.dsrSellerExport(foreign, 1)
+      objects.set(foreignKey, Buffer.from('the zip of another organization'))
+      await owner.dataSubjectRequest.update({
+        where: { id: foreign },
+        data: { exportAttempts: 1, status: DsrStatus.REJECTED, sellerDocumentHash: null }
+      })
+      expect(await runner.run(Number.POSITIVE_INFINITY, new Date(), [ctx.orgA.id])).toMatchObject({
+        purged: 0,
+        exported: 0
+      })
+      expect(objects.has(liveKey)).toBe(true)
+      expect(objects.has(foreignKey)).toBe(true)
+      expect((await rowOf(live)).exportAttempts).toBe(1)
+      expect((await rowOf(foreign)).exportAttempts).toBe(1)
     })
 
     it('returns a request that spent every try without ending, with no approvals, and deletes the object a dead try may have left', async () => {

@@ -460,7 +460,7 @@ export class DsrSellerExportRunner {
             resultKey: null,
             exportAttempts: { gt: 0 }
           },
-          orderBy: [{ completedAt: 'asc' }, { id: 'asc' }],
+          orderBy: [{ requestedAt: 'asc' }, { id: 'asc' }],
           take: ComplianceConfig.DSR_EXPORT_BATCH,
           select: { id: true }
         })
@@ -468,7 +468,11 @@ export class DsrSellerExportRunner {
     )
     let purged = 0
     for (const row of rows) {
-      await this.deleteEveryTry(organizationId, row.id)
+      // How many objects of its tries the bucket holds now (a request that tried and left nothing is only looked at)
+      const present = await this.objectsOfTries(row.id)
+      // Forget the request ONLY when every object is gone: a delete that failed (the bucket down, a refused key) leaves the count, so the next
+      // night looks again, and nothing is audited as purged
+      if (!(await this.deleteEveryTry(organizationId, row.id))) continue
       const cleared = await this.jobContext.inOrganization(organizationId, () =>
         this.prisma.transaction(async tx => {
           const done = await tx.dataSubjectRequest.updateMany({
@@ -488,34 +492,52 @@ export class DsrSellerExportRunner {
               organizationId,
               resourceType: DsrResourceTypes.REQUEST,
               resourceId: row.id,
-              metadata: { type: TYPE, orphan: true }
+              // `checked`: the request was looked at; `objects` is how many objects were found and deleted (never a key, never data)
+              metadata: { type: TYPE, orphan: 'checked', objects: present }
             })
           }
           return done.count === 1
         })
       )
-      if (cleared) purged += 1
+      if (cleared && present > 0) purged += 1
     }
     return purged
   }
 
-  // The object of every try a request can have made (1..MAX). The `.catch` of `deleteObject` stays: a delete that threw here would mark FAILED an
-  // export that already ended well (the success path calls this after the commit). It costs MAX-1 deletes of keys that are not there (a request,
-  // not a hot path): the ones of tries that died with no catch (a process killed after the put) are no row's
+  // How many objects of the tries of a request the bucket holds (a head that fails counts as none: the delete that follows decides)
+  private async objectsOfTries(requestId: string): Promise<number> {
+    let found = 0
+    for (let attempt = 1; attempt <= ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS; attempt += 1) {
+      const head = await this.storage
+        .head(StorageKeys.dsrSellerExport(requestId, attempt))
+        .catch(() => null)
+      if (head !== null) found += 1
+    }
+    return found
+  }
+
+  // Deletes the object of every try a request can have made (1..MAX), except one. A key that is not there is not an error, and it costs MAX-1
+  // deletes of keys that are not there (a request, not a hot path).
+  // Contract: the `.catch` of `deleteObject` stays, so this never throws; a delete that threw would mark FAILED an export that already ended well
+  // (the success path calls this after the commit). The answer says whether every delete went through: the ones of tries that died with no catch (a process killed after the put) are no row's
   // `resultKey`, and they hold the seller's data (sealed with a password nobody kept, but data still). A key that is not there is not an error.
   private async deleteEveryTry(
     organizationId: string,
     requestId: string,
     except?: number
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let all = true
     for (let attempt = 1; attempt <= ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS; attempt += 1) {
       if (attempt === except) continue
-      await this.deleteObject(
+      const gone = await this.deleteObject(
         organizationId,
         requestId,
         StorageKeys.dsrSellerExport(requestId, attempt)
       )
+      all = all && gone
     }
+    // Whether EVERY delete went through: a caller that is about to forget the request (clear a count, a key) must not do it while an object stays
+    return all
   }
 
   // Deleting a key that is not there is not an error; one that cannot be deleted is logged and the next run looks again
@@ -523,13 +545,17 @@ export class DsrSellerExportRunner {
     organizationId: string,
     requestId: string,
     key: string
-  ): Promise<void> {
-    await this.storage.delete(key).catch((error: unknown) => {
-      this.logger.error(
-        { organizationId, requestId, errorName: errorName(error) },
-        'the file of a seller data export could not be deleted'
-      )
-    })
+  ): Promise<boolean> {
+    return this.storage.delete(key).then(
+      () => true,
+      (error: unknown) => {
+        this.logger.error(
+          { organizationId, requestId, errorName: errorName(error) },
+          'the file of a seller data export could not be deleted'
+        )
+        return false
+      }
+    )
   }
 
   // The file of an export whose link date passed is deleted and the key cleared, whatever the state of the request (a closed one keeps the date too).
@@ -560,7 +586,10 @@ export class DsrSellerExportRunner {
       try {
         await this.storage.delete(row.resultKey)
         // And the objects of the other tries: a try that died after its put, followed by one that ended well, left an object no row names
-        await this.deleteEveryTry(organizationId, row.id)
+        // A delete of another try that fails keeps the key: the next run looks again (the catch below logs it, by the kind of error only)
+        if (!(await this.deleteEveryTry(organizationId, row.id))) {
+          throw new Error('the object of another try could not be deleted')
+        }
         const done = await this.jobContext.inOrganization(organizationId, () =>
           this.prisma.transaction(async tx => {
             const cleared = await tx.dataSubjectRequest.updateMany({
