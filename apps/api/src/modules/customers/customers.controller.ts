@@ -25,7 +25,11 @@ import {
 } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import { CustomerErasureService, type ErasureView } from '@platform/core/customer-erasure'
-import { CHANNEL_ANONYMITY, type ChannelAnonymitySource } from '@platform/core/domain'
+import {
+  CHANNEL_ANONYMITY,
+  type ChannelAnonymitySource,
+  type CursorPage
+} from '@platform/core/domain'
 import { HttpStatusCodes } from '@platform/core/errors'
 import { NoStore, RateLimit, UserRateLimit, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
@@ -83,6 +87,8 @@ import {
   linkIdentitySchema,
   type ListCustomersQuery,
   listCustomersQuerySchema,
+  type ListNotesQuery,
+  listNotesQuerySchema,
   type ListMediaQuery,
   listMediaQuerySchema,
   type ListCustomerOrdersQuery,
@@ -408,9 +414,10 @@ export class CustomersController {
   @Get(ApiRoutes.customers.notes(':id'))
   listNotes(
     @CurrentStore() store: { id: string },
-    @Param('id', id()) customerId: string
-  ): Promise<NoteView[]> {
-    return this.notes.list(store.id, customerId)
+    @Param('id', id()) customerId: string,
+    @Query(new ZodValidationPipe(listNotesQuerySchema)) query: ListNotesQuery
+  ): Promise<CursorPage<NoteView>> {
+    return this.notes.list(store.id, customerId, query)
   }
 
   @RequirePermissions(Permissions.CUSTOMERS_EDIT)

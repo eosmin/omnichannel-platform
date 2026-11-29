@@ -6,7 +6,7 @@ import supertest from 'supertest'
 import { API_PREFIX, PluginApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import type { OwnerClient } from '@platform/core/database-testing'
-import { PLUGIN_ACTOR_PREFIX } from '@platform/core/domain'
+import { PaginationHeaders, PaginationLimits, PLUGIN_ACTOR_PREFIX } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { PluginScopes } from '@platform/plugins/sdk'
 
@@ -26,6 +26,7 @@ import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 const OK = 200
 const CREATED = 201
 const NO_CONTENT = 204
+const BAD_REQUEST = 400
 const FORBIDDEN = 403
 const NOT_FOUND = 404
 
@@ -472,6 +473,43 @@ describe('Customers through the plugin API', () => {
       ])
       expect(JSON.stringify(notes.body)).not.toContain(ctx.agentA.id)
       expect(JSON.stringify(notes.body)).not.toContain('authorId')
+    })
+
+    it('keeps the notes an array, caps it and says where the rest starts in a header', async () => {
+      const mine = await mkA()
+      const total = PaginationLimits.MAX + 2
+      const base = Date.parse('2026-01-01T00:00:00.000Z')
+      await owner.customerNote.createMany({
+        data: Array.from({ length: total }, (_, index) => ({
+          customerId: mine.id,
+          authorId: ctx.agentA.id,
+          content: `note ${index}`,
+          createdAt: new Date(base + index * 1000)
+        }))
+      })
+      const route = PluginApiRoutes.customers.notes(mine.id)
+
+      const first = await asA('get', route).expect(OK)
+      const cursor = first.headers[PaginationHeaders.NEXT_CURSOR]
+      const rest = await asA('get', `${route}?cursor=${cursor}`).expect(OK)
+
+      expect(Array.isArray(first.body)).toBe(true)
+      expect(first.body).toHaveLength(PaginationLimits.MAX)
+      expect(typeof cursor).toBe('string')
+      expect((rest.body as { content: string }[]).map(note => note.content)).toEqual([
+        'note 1',
+        'note 0'
+      ])
+      expect(rest.headers[PaginationHeaders.NEXT_CURSOR]).toBeUndefined()
+    })
+
+    it('refuses a limit out of range and a cursor of another api when reading notes', async () => {
+      const mine = await mkA()
+      const route = PluginApiRoutes.customers.notes(mine.id)
+
+      for (const query of ['limit=0', `limit=${PaginationLimits.MAX + 1}`, 'cursor=nope']) {
+        await asA('get', `${route}?${query}`).expect(BAD_REQUEST)
+      }
     })
 
     it('lists the orders and the conversations of a customer, and only its own', async () => {

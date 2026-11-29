@@ -930,9 +930,9 @@ describe('The customers of a store', () => {
 
       expect(created.status).toBe(CREATED)
       expect((created.body as { authorId: string }).authorId).toBe(ctx.adminA.id)
-      expect((listed.body as { content: string }[]).map(note => note.content)).toEqual([
-        'Cliente VIP'
-      ])
+      const page = listed.body as { data: { content: string }[]; hasMore: boolean }
+      expect(page.data.map(note => note.content)).toEqual(['Cliente VIP'])
+      expect(page.hasMore).toBe(false)
       const id = (created.body as { id: string }).id
       expect((await asAdmin().delete(ApiRoutes.customers.noteById(customer.id, id))).status).toBe(
         NO_CONTENT
@@ -940,6 +940,43 @@ describe('The customers of a store', () => {
       expect((await asAdmin().delete(ApiRoutes.customers.noteById(customer.id, id))).status).toBe(
         NOT_FOUND
       )
+    })
+
+    it('pages the notes of a customer by cursor, newest first, without a repeat or a gap', async () => {
+      const customer = await create({ name: 'Muchas notas' })
+      const base = Date.parse('2026-01-01T00:00:00.000Z')
+      await owner.customerNote.createMany({
+        data: [0, 1, 2, 3, 4].map(index => ({
+          customerId: customer.id,
+          authorId: ctx.adminA.id,
+          content: `nota ${index}`,
+          createdAt: new Date(base + index * 1000)
+        }))
+      })
+      type Page = { data: { content: string }[]; nextCursor: string | null; hasMore: boolean }
+      const route = ApiRoutes.customers.notes(customer.id)
+
+      const first = (await asAdmin().get(`${route}?limit=2`)).body as Page
+      const second = (await asAdmin().get(`${route}?limit=2&cursor=${first.nextCursor}`))
+        .body as Page
+      const last = (await asAdmin().get(`${route}?limit=2&cursor=${second.nextCursor}`))
+        .body as Page
+
+      expect(first.data.map(note => note.content)).toEqual(['nota 4', 'nota 3'])
+      expect(first.hasMore).toBe(true)
+      expect(second.data.map(note => note.content)).toEqual(['nota 2', 'nota 1'])
+      expect(last.data.map(note => note.content)).toEqual(['nota 0'])
+      expect(last.hasMore).toBe(false)
+      expect(last.nextCursor).toBeNull()
+    })
+
+    it('refuses a limit out of range and a cursor that is not of this api when listing notes', async () => {
+      const customer = await create({ name: 'Limites de notas' })
+      const route = ApiRoutes.customers.notes(customer.id)
+
+      for (const query of ['limit=0', 'limit=101', 'cursor=nope', 'unknown=1']) {
+        expect((await asAdmin().get(`${route}?${query}`)).status).toBe(BAD_REQUEST)
+      }
     })
 
     it('lets a note be deleted by its author or by who may delete customers, and records it', async () => {

@@ -74,6 +74,18 @@ export const listCustomerOrdersQuerySchema = z.strictObject({
   status: z.enum(OrderStatus).optional()
 })
 
+// The notes of a customer: a page, newest first
+export const listNotesQuerySchema = z.strictObject({
+  cursor: cursorSchema.optional(),
+  limit: queryIntSchema(1, PaginationLimits.MAX).default(PaginationLimits.DEFAULT)
+})
+
+// The same for a plugin, whose list was an array of everything before: with no limit it gets as much as one page can hold
+export const pluginListNotesQuerySchema = z.strictObject({
+  cursor: cursorSchema.optional(),
+  limit: queryIntSchema(1, PaginationLimits.MAX).default(PaginationLimits.MAX)
+})
+
 export const mergePreviewQuerySchema = z.strictObject({ absorbedId: lowercasedUuidSchema })
 
 export const createCustomerSchema = z
@@ -173,6 +185,8 @@ export const setCautionSchema = z.strictObject({
 
 export type ListTimelineQuery = z.output<typeof listTimelineQuerySchema>
 export type ListCustomerOrdersQuery = z.output<typeof listCustomerOrdersQuerySchema>
+export type ListNotesQuery = z.output<typeof listNotesQuerySchema>
+export type PluginListNotesQuery = z.output<typeof pluginListNotesQuerySchema>
 export type MergePreviewQuery = z.output<typeof mergePreviewQuerySchema>
 export type ListMediaQuery = z.output<typeof listMediaQuerySchema>
 export type ListCustomersQuery = z.output<typeof listCustomersQuerySchema>
