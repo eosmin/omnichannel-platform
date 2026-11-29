@@ -8041,7 +8041,8 @@
               "supplier_correction": "The seller corrected the document",
               "accountant_instruction": "Accountant's instruction"
             },
-            "submit": "Rectify and void"
+            "submit": "Rectify and void",
+            "forbidden": "You cannot rectify this purchase: ask whoever manages the fiscal documents of every store."
           },
           "submit": "Void the purchase",
           "cancel": "Cancel",
@@ -8061,7 +8062,8 @@
           "refreshFailed": "The list could not be refreshed. Try again in a moment.",
           "voided": "Voided: {reason} ({date})",
           "voidAction": "Void",
-          "loadMore": "Load more"
+          "loadMore": "Load more",
+          "voidActionLabel": "Void, purchase of {day}, {seller} ({id})"
         }
       }
     },
@@ -8655,7 +8657,8 @@
             "data_entry_error": "Data entry error",
             "supplier_correction": "The seller corrected the document",
             "accountant_instruction": "Accountant's instruction"
-          }
+          },
+          "forbidden": "You cannot rectify this document: ask whoever manages the fiscal documents of every store."
         },
         "refusals": {
           "void_deadline_passed": "The time to invalidate this document is over.",

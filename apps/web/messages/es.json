@@ -8041,7 +8041,8 @@
               "supplier_correction": "El vendedor corrigió el documento",
               "accountant_instruction": "Indicación del contador"
             },
-            "submit": "Rectificar y anular"
+            "submit": "Rectificar y anular",
+            "forbidden": "No puedes rectificar esta compra: pide a quien administra los documentos fiscales de todas las tiendas."
           },
           "submit": "Anular la compra",
           "cancel": "Cancelar",
@@ -8061,7 +8062,8 @@
           "refreshFailed": "No se pudo actualizar la lista. Inténtalo de nuevo en un momento.",
           "voided": "Anulado: {reason} ({date})",
           "voidAction": "Anular",
-          "loadMore": "Cargar más"
+          "loadMore": "Cargar más",
+          "voidActionLabel": "Anular, compra del {day}, {seller} ({id})"
         }
       }
     },
@@ -8655,7 +8657,8 @@
             "data_entry_error": "Error de captura",
             "supplier_correction": "El vendedor corrigió el documento",
             "accountant_instruction": "Indicación del contador"
-          }
+          },
+          "forbidden": "No puedes rectificar este documento: pide a quien administra los documentos fiscales de todas las tiendas."
         },
         "refusals": {
           "void_deadline_passed": "Ya pasó el plazo para invalidar este documento.",
