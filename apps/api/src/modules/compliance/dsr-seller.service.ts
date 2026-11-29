@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { Inject, Injectable } from '@nestjs/common'
+import { PinoLogger } from 'nestjs-pino'
 import { z } from 'zod'
 
 import { AuditAction } from '@platform/core/audit'
@@ -29,6 +30,7 @@ import {
 } from '@platform/core/domain'
 import {
   ErrorCodes,
+  errorName,
   HttpStatusCodes,
   PlatformException,
   resourceConflict,
@@ -163,8 +165,11 @@ export class DsrSellerService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly cipher: CredentialCipher,
-    @Inject(SELLER_INDEX_KEY) private readonly indexKey: SellerIndexKey
-  ) {}
+    @Inject(SELLER_INDEX_KEY) private readonly indexKey: SellerIndexKey,
+    private readonly logger: PinoLogger
+  ) {
+    this.logger.setContext(DsrSellerService.name)
+  }
 
   // Opens the request. The index must be complete (a partial one would find a person in part and say nothing about the rest); then the seller is
   // found by the hash. "Nothing found" is an answer only for a caller that holds the permissions of the route, and it is audited with no data.
@@ -269,26 +274,35 @@ export class DsrSellerService {
     if (outcome === null) {
       // The request ends in a 404, which rolls back the transaction of the request and with it an entry written inside it: this one is written
       // in a transaction of its own, so the attempt stays on record (no data of the seller, no id: there is no request)
-      await this.prisma.detachedTenantTransaction(
-        {
-          storeIds: [actor.storeId],
-          organizationIds: [organizationId],
-          userId: actor.userId
-        },
-        () => {
-          this.audit.log({
-            action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
-            actor: { userId: actor.userId },
-            organizationId,
-            storeId: actor.storeId,
-            resourceType: DsrSellerResourceTypes.REQUEST,
-            metadata: {},
-            ipAddress: actor.ipAddress,
-            userAgent: actor.userAgent
-          })
-          return Promise.resolve()
-        }
-      )
+      // If that transaction fails (the database), the answer stays the 404 the caller is owed: a 500 would tell a caller that nothing was found
+      // from one that the platform broke, and the log names the kind of error only (no seller, no request)
+      try {
+        await this.prisma.detachedTenantTransaction(
+          {
+            storeIds: [actor.storeId],
+            organizationIds: [organizationId],
+            userId: actor.userId
+          },
+          () => {
+            this.audit.log({
+              action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
+              actor: { userId: actor.userId },
+              organizationId,
+              storeId: actor.storeId,
+              resourceType: DsrSellerResourceTypes.REQUEST,
+              metadata: {},
+              ipAddress: actor.ipAddress,
+              userAgent: actor.userAgent
+            })
+            return Promise.resolve()
+          }
+        )
+      } catch (error) {
+        this.logger.error(
+          { organizationId, errorName: errorName(error) },
+          'the audit of an empty seller lookup could not be written'
+        )
+      }
       throw new PlatformException(
         ErrorCodes.DSR_SELLER_NOT_FOUND,
         'no purchase of that seller',

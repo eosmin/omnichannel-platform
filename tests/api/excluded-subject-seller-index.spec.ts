@@ -208,7 +208,8 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       expect(marks[0]?.alertedOn).not.toBeNull()
       expect(JSON.stringify(marks)).not.toMatch(/121212121|s[0-9a-f]{8}:/)
       expect(alerts()).toBe(1)
-      // The job is retried the same day: the claim is in the database, so there is no second alert, and no second mark
+      // The job is retried the same day: the claim is in the database, so there is no second alert, and no second mark. "The same day" is the
+      // UTC day of the database (`now() AT TIME ZONE 'UTC'`): a run that crosses 00:00 UTC would tell once more, so the case holds only while it does not
       await expect(sweeper(key).reconcile(ctx.orgB.id)).rejects.toThrow(/not indexed/)
       expect(alerts()).toBe(1)
       expect(

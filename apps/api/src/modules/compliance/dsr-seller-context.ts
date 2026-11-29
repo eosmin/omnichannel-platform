@@ -11,7 +11,14 @@ export function inOrganizationTransaction<T>(
   userId: string | undefined,
   fn: (tx: PrismaTransaction) => Promise<T>
 ): Promise<T> {
-  if (prisma.hasTenantContext()) return prisma.transaction(fn)
+  if (prisma.hasTenantContext()) {
+    // Joining a context is only safe if it is the one of the organization the guard put in the request: a context of another organization (or
+    // none) would make the policies answer for the wrong tenant, so it fails closed here instead of reading or writing there
+    if (prisma.currentTenantContext()?.organizationIds.includes(organizationId) !== true) {
+      throw new Error('the context of the request does not carry the organization of the guard')
+    }
+    return prisma.transaction(fn)
+  }
   return prisma.tenantTransaction(
     {
       storeIds: [],

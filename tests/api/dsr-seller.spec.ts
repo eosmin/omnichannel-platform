@@ -12,6 +12,7 @@ import {
   sellerDocumentHash
 } from '@platform/core/compliance'
 import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
+import { PrismaService } from '@platform/core/database'
 import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
 import {
   DAY_MS,
@@ -260,6 +261,21 @@ describe('The data requests of the seller of a purchase from an excluded subject
         // The same answer, whatever the seller: only the id of the request differs
         const bare = (body: unknown): unknown => ({ ...(body as object), correlationId: undefined })
         expect(bare(exists.body)).toEqual(bare(unknown.body))
+      }
+    })
+
+    it('keeps the 404 when the transaction of the audit of an empty lookup fails, and logs no more than the kind of error', async () => {
+      const prisma = app.get(PrismaService, { strict: false })
+      const spy = jest
+        .spyOn(prisma, 'detachedTenantTransaction')
+        .mockRejectedValueOnce(new Error('connection lost: 888000997'))
+      try {
+        const response = await open(ctx.adminA, bodyOf('888000997'))
+        expect(response.status).toBe(NOT_FOUND)
+        expect(codeOf(response.body)).toBe(ErrorCodes.DSR_SELLER_NOT_FOUND)
+        expect(JSON.stringify(response.body)).not.toContain('connection lost')
+      } finally {
+        spy.mockRestore()
       }
     })
 
@@ -642,6 +658,153 @@ describe('The data requests of the seller of a purchase from an excluded subject
         await client.query('ROLLBACK').catch(() => undefined)
         await client.end()
       }
+    })
+  })
+
+  // The guard of the marks (trigger `trg_seller_index_marks_guard` and `trg_seller_index_marks_no_truncate`) binds even the owner of the table: a
+  // mark is never deleted, its purchase and its day of flag never change, and a decision is never taken back or changed, except to be taken again
+  // under ANOTHER key by a later decision. Written as the owner, so only the trigger and the CHECK can refuse.
+  describe('the marks of the seller index cannot be rewritten, not even by the owner', () => {
+    const KEY_ONE = 's00000001'
+    const KEY_TWO = 's00000002'
+    const KEY_THREE = 's00000003'
+    const IMMUTABLE = /SELLER_INDEX_MARK_IMMUTABLE/
+
+    async function undecidedMark(): Promise<string> {
+      const purchaseId = await purchaseOf(ctx.orgA.id, { hash: null })
+      await flag(ctx.orgA.id, purchaseId)
+      return purchaseId
+    }
+    const decide = (purchaseId: string, keyId: string, settledAt: string, by = ctx.adminA.id) =>
+      owner.$executeRaw`
+        UPDATE excluded_subject_seller_index_marks
+           SET settled_by = ${by}, settled_at = ${settledAt}::timestamp, settle_reason = 'key_lost', settled_key_id = ${keyId}
+         WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+    const markOf = async (purchaseId: string) =>
+      (
+        await owner.$queryRaw<
+          {
+            settled_by: string | null
+            settled_at: Date | null
+            settle_reason: string | null
+            settled_key_id: string | null
+          }[]
+        >`SELECT settled_by, settled_at, settle_reason, settled_key_id FROM excluded_subject_seller_index_marks
+           WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      )[0]
+
+    it('refuses to delete or truncate a mark', async () => {
+      const purchaseId = await undecidedMark()
+      await expect(
+        owner.$executeRaw`DELETE FROM excluded_subject_seller_index_marks WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      ).rejects.toThrow(IMMUTABLE)
+      await expect(
+        owner.$executeRawUnsafe('TRUNCATE TABLE excluded_subject_seller_index_marks')
+      ).rejects.toThrow(IMMUTABLE)
+      expect(await markOf(purchaseId)).toBeDefined()
+    })
+
+    it('refuses to change the purchase or the day of the flag of a mark', async () => {
+      const purchaseId = await undecidedMark()
+      const other = await purchaseOf(ctx.orgA.id, { hash: null })
+      await expect(
+        owner.$executeRaw`UPDATE excluded_subject_seller_index_marks SET flagged_at = flagged_at + interval '1 day' WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      ).rejects.toThrow(IMMUTABLE)
+      await expect(
+        owner.$executeRaw`UPDATE excluded_subject_seller_index_marks SET purchase_id = ${other} WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      ).rejects.toThrow(IMMUTABLE)
+    })
+
+    it('refuses to take a decision back or to change its person or reason under the same key', async () => {
+      const purchaseId = await undecidedMark()
+      expect(await decide(purchaseId, KEY_ONE, '2026-11-29 05:00:00')).toBe(1)
+      const decided = await markOf(purchaseId)
+      await expect(
+        owner.$executeRaw`UPDATE excluded_subject_seller_index_marks
+           SET settled_at = NULL, settled_by = NULL, settle_reason = NULL, settled_key_id = NULL
+         WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      ).rejects.toThrow(IMMUTABLE)
+      await expect(
+        decide(purchaseId, KEY_ONE, '2026-11-29 05:00:00', ctx.adminB.id)
+      ).rejects.toThrow(IMMUTABLE)
+      await expect(
+        owner.$executeRaw`UPDATE excluded_subject_seller_index_marks SET settle_reason = 'other_reason'
+         WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      ).rejects.toThrow(IMMUTABLE)
+      await expect(decide(purchaseId, KEY_ONE, '2026-11-30 05:00:00')).rejects.toThrow(IMMUTABLE)
+      expect(await markOf(purchaseId)).toEqual(decided)
+    })
+
+    it('takes a new decision under ANOTHER key, never an older one, and never one that changes the same key', async () => {
+      const purchaseId = await undecidedMark()
+      await decide(purchaseId, KEY_ONE, '2026-11-29 05:00:00')
+      // Another key and a later day: a rotation made the decision stale, a person decides again
+      expect(await decide(purchaseId, KEY_TWO, '2026-11-30 05:00:00', ctx.adminB.id)).toBe(1)
+      expect(await markOf(purchaseId)).toMatchObject({
+        settled_by: ctx.adminB.id,
+        settled_key_id: KEY_TWO
+      })
+      // Another key with an EARLIER day than the decision it replaces: refused
+      await expect(decide(purchaseId, KEY_THREE, '2026-11-29 06:00:00')).rejects.toThrow(IMMUTABLE)
+      // Another key and the same instant is a decision taken in the same moment: allowed (never earlier)
+      expect(await decide(purchaseId, KEY_THREE, '2026-11-30 05:00:00')).toBe(1)
+    })
+
+    it('keeps the check that a decision is whole: a person with the day, the reason and a key of the right shape', async () => {
+      const purchaseId = await undecidedMark()
+      await expect(
+        owner.$executeRaw`UPDATE excluded_subject_seller_index_marks SET settled_at = now() AT TIME ZONE 'UTC'
+         WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
+      ).rejects.toThrow(/chk_seller_index_marks_settled/)
+      for (const badKey of ['s0000001', 'S00000001', 's0000000g', 'key']) {
+        await expect(decide(purchaseId, badKey, '2026-11-29 05:00:00')).rejects.toThrow(
+          /chk_seller_index_marks_settled/
+        )
+      }
+      expect(await markOf(purchaseId)).toMatchObject({ settled_at: null, settled_by: null })
+    })
+
+    it('answers 42501 to the settle function without the person of the context, and 23514 to a key or reason of a bad shape', async () => {
+      const purchaseId = await undecidedMark()
+      const client = new pg.Client({ connectionString: connectionUrls().app })
+      await client.connect()
+      const settle = async (
+        person: string | null,
+        keyId: string | null,
+        reason: string | null
+      ): Promise<void> => {
+        await client.query('BEGIN')
+        try {
+          await client.query("SELECT set_config('app.organization_ids', $1, true)", [ctx.orgA.id])
+          if (person !== null) {
+            await client.query("SELECT set_config('app.user_id', $1, true)", [person])
+          }
+          await client.query('SELECT fiscal_settle_unreadable_seller($1, $2, $3, $4)', [
+            ctx.orgA.id,
+            purchaseId,
+            keyId,
+            reason
+          ])
+        } finally {
+          await client.query('ROLLBACK').catch(() => undefined)
+        }
+      }
+      try {
+        await expect(settle(null, KEY_ONE, 'key_lost')).rejects.toMatchObject({ code: '42501' })
+        for (const [keyId, reason] of [
+          ['bad', 'key_lost'],
+          [null, 'key_lost'],
+          [KEY_ONE, 'Free text'],
+          [KEY_ONE, null]
+        ] as const) {
+          await expect(settle(ctx.adminA.id, keyId, reason)).rejects.toMatchObject({
+            code: '23514'
+          })
+        }
+      } finally {
+        await client.end()
+      }
+      expect((await markOf(purchaseId))?.settled_at).toBeNull()
     })
   })
 

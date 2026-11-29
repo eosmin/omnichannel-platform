@@ -27,7 +27,7 @@ export const SealedPurposes = {
   // The request that the public form of the data requests queues for the worker (it lives in the queue only: no row, no tenant, so the purpose alone)
   DSR_INTAKE_JOB: 'dsr_intake.job',
   // The proof of identity a reviewer wrote when opening the request for a seller's data (DataSubjectRequest.sellerIdentityProofSealed)
-  DSR_SELLER_PROOF: 'dsr-seller.proof'
+  DSR_SELLER_PROOF: 'dsr_seller.proof'
 } as const
 export type SealedPurpose = (typeof SealedPurposes)[keyof typeof SealedPurposes]
 
