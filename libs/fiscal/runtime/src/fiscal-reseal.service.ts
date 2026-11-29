@@ -5,7 +5,15 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher, DecryptionError, failureOf, SealedWith } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  customerFiscalDataAad,
+  DecryptionError,
+  failureOf,
+  fiscalIssuerCredentialsAad,
+  isBoundSealed,
+  SealedWith
+} from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import {
   FISCAL_RESEAL_MISMATCH,
@@ -56,7 +64,15 @@ interface SealedRow {
   // The bytes of the value (and the second one of a document), as read
   sealed: Uint8Array
   payload?: Uint8Array | null
+  // What binds the value to its row, where its column is bound (Step 7.3-S18). Absent while the column is not bound yet.
+  aad?: string
 }
+
+// The kinds whose column is bound to its row by the switch `SEALED_BINDING_ENABLED` (S18 PR 3 adds the others, one PR at a time)
+const BOUND_KINDS: ReadonlySet<SealedValueKind> = new Set([
+  SealedValueKind.CUSTOMER_DATA,
+  SealedValueKind.ISSUER_CREDENTIALS
+])
 
 const emptyReport = (enabled: boolean): FiscalResealReport => ({
   enabled,
@@ -92,13 +108,16 @@ export class FiscalResealService {
   }
 
   async run(organizationId: string, unit: FiscalResealUnit): Promise<FiscalResealReport> {
-    // Without a previous key there is nothing to seal again; the masks of the receivers are still calculated
-    const report = emptyReport(this.cipher.hasPreviousKey)
-    if (!this.cipher.hasPreviousKey) {
+    // Without a previous key there is nothing to seal again, except what the switch of the binding gives its data to: that is the sweep, which
+    // looks only at the bound columns and does not even open a value that is bound already. The masks of the receivers are calculated anyway.
+    const rotating = this.cipher.hasPreviousKey
+    const bindingOnly = !rotating
+    const report = emptyReport(rotating || this.cipher.bindingEnabled)
+    if (!report.enabled) {
       await this.maskMissing(organizationId, unit, report)
       return report
     }
-    const kinds = [
+    const allKinds = [
       SealedValueKind.ISSUER_CREDENTIALS,
       SealedValueKind.CUSTOMER_DATA,
       SealedValueKind.RESPONSIBLE,
@@ -106,6 +125,7 @@ export class FiscalResealService {
       SealedValueKind.VOID_EVENT,
       SealedValueKind.EXCLUDED_SELLER
     ] as const
+    const kinds = bindingOnly ? allKinds.filter(kind => BOUND_KINDS.has(kind)) : allKinds
     for (const kind of kinds) {
       let after: string | undefined
       // Values of this kind sealed again or failed in this run (the ones already current are skipped and do not count against the cap)
@@ -119,7 +139,7 @@ export class FiscalResealService {
           }
           report.scanned += 1
           try {
-            const outcome = await unit(() => this.reseal(kind, organizationId, row))
+            const outcome = await unit(() => this.reseal(kind, organizationId, row, bindingOnly))
             if (outcome === FiscalResealOutcome.CURRENT) {
               report.current += 1
               continue
@@ -289,11 +309,15 @@ export class FiscalResealService {
       case SealedValueKind.CUSTOMER_DATA: {
         const rows = await client.customerFiscalData.findMany({
           where: { store: { organizationId }, ...cursor },
-          select: { id: true, dataEncrypted: true },
+          select: { id: true, storeId: true, dataEncrypted: true },
           orderBy: { id: 'asc' },
           take
         })
-        return rows.map(r => ({ id: r.id, sealed: r.dataEncrypted }))
+        return rows.map(r => ({
+          id: r.id,
+          sealed: r.dataEncrypted,
+          aad: customerFiscalDataAad(r.storeId, r.id)
+        }))
       }
       case SealedValueKind.ISSUER_CREDENTIALS: {
         const rows = await client.fiscalIssuer.findMany({
@@ -305,7 +329,13 @@ export class FiscalResealService {
         return rows.flatMap(r =>
           r.credentialsEncrypted === null
             ? []
-            : [{ id: r.organizationId, sealed: r.credentialsEncrypted }]
+            : [
+                {
+                  id: r.organizationId,
+                  sealed: r.credentialsEncrypted,
+                  aad: fiscalIssuerCredentialsAad(r.organizationId)
+                }
+              ]
         )
       }
       case SealedValueKind.RESPONSIBLE: {
@@ -328,9 +358,20 @@ export class FiscalResealService {
   private async reseal(
     kind: SealedValueKind,
     organizationId: string,
-    row: SealedRow
+    row: SealedRow,
+    bindingOnly: boolean
   ): Promise<FiscalResealOutcome> {
-    const first = this.cipher.openRotating(row.sealed)
+    // What opens the value: its data, where its column has them (a value stored without them opens with them given)
+    const stored = row.aad
+    // What it is sealed with again: the same data while the switch of the binding is on or the value is bound already; a value stored without
+    // them stays so while the switch is off (a worker of the build before could not open a bound one)
+    const bindsNow = this.cipher.bindingEnabled
+    const aad = bindsNow || isBoundSealed(row.sealed) ? stored : undefined
+    // Current means: sealed with the current key AND, where its column is bound and the switch is on, with its data
+    const bound = stored === undefined || isBoundSealed(row.sealed) || !bindsNow
+    // The sweep of the binding does not even open a value that is bound already
+    if (bindingOnly && bound) return FiscalResealOutcome.CURRENT
+    const first = this.cipher.openRotating(row.sealed, stored)
     const second =
       kind === SealedValueKind.RECEIVER && row.payload != null
         ? this.cipher.openRotating(row.payload)
@@ -338,15 +379,16 @@ export class FiscalResealService {
     // Both values of a document must be read before anything is written: a document with one value that opens with neither key is left whole
     if (
       first.sealedWith === SealedWith.CURRENT &&
-      (second?.sealedWith ?? SealedWith.CURRENT) === SealedWith.CURRENT
+      (second?.sealedWith ?? SealedWith.CURRENT) === SealedWith.CURRENT &&
+      bound
     ) {
       return FiscalResealOutcome.CURRENT
     }
-    const next = new Uint8Array(this.cipher.seal(first.credentials))
+    const next = new Uint8Array(this.cipher.seal(first.credentials, aad))
     const nextPayload =
       second === null ? null : new Uint8Array(this.cipher.seal(second.credentials))
     // What was sealed again must open, with the current key alone, to the very same content (the same transaction, before the write)
-    if (!isDeepStrictEqual(this.cipher.open(next), first.credentials)) {
+    if (!isDeepStrictEqual(this.cipher.open(next, aad), first.credentials)) {
       throw new ResealMismatchError()
     }
     if (

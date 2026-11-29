@@ -5,7 +5,11 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  customerFiscalDataAad,
+  fiscalIssuerCredentialsAad
+} from '@platform/core/crypto'
 import {
   inSavepoint,
   isDatabaseGuardViolation,
@@ -1169,14 +1173,20 @@ export class FiscalDocumentsService {
   ): Promise<FiscalReceiver | null> {
     const row = await tx.customerFiscalData.findFirst({
       where: { storeId, customerId },
-      select: { dataEncrypted: true }
+      select: { id: true, dataEncrypted: true }
     })
     if (row === null) return null
     try {
       return receiverOf(
-        openSealed(this.cipher, this.logger, row.dataEncrypted, SealedValueKind.CUSTOMER_DATA, {
-          customerId
-        })
+        openSealed(
+          this.cipher,
+          this.logger,
+          row.dataEncrypted,
+          SealedValueKind.CUSTOMER_DATA,
+          { customerId },
+          false,
+          customerFiscalDataAad(storeId, row.id)
+        )
       )
     } catch {
       // `openSealed` logged the name of the error, the cause and the ids
@@ -1559,9 +1569,12 @@ export class FiscalDocumentsService {
     const credentials =
       issuer.credentialsEncrypted === null
         ? {}
-        : this.openCredentials(issuer.credentialsEncrypted, SealedValueKind.ISSUER_CREDENTIALS, {
-            organizationId
-          })
+        : this.openCredentials(
+            issuer.credentialsEncrypted,
+            SealedValueKind.ISSUER_CREDENTIALS,
+            { organizationId },
+            fiscalIssuerCredentialsAad(organizationId)
+          )
     if (credentials === null) {
       await this.reject(
         doc.id,
@@ -3173,9 +3186,8 @@ export class FiscalDocumentsService {
             : this.openCredentials(
                 issuer.credentialsEncrypted,
                 SealedValueKind.ISSUER_CREDENTIALS,
-                {
-                  organizationId
-                }
+                { organizationId },
+                fiscalIssuerCredentialsAad(organizationId)
               )
         if (credentials === null) {
           throw new PlatformException(
@@ -4363,10 +4375,11 @@ export class FiscalDocumentsService {
   private openCredentials(
     sealed: Uint8Array,
     what: SealedValueKind,
-    ref: SealedRef
+    ref: SealedRef,
+    aad?: string
   ): Record<string, unknown> | null {
     try {
-      return openSealed(this.cipher, this.logger, sealed, what, ref)
+      return openSealed(this.cipher, this.logger, sealed, what, ref, false, aad)
     } catch {
       return null
     }

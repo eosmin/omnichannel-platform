@@ -129,7 +129,9 @@ describe('the data of a data export: files and fiscal data', () => {
 
   it('gives the person their fiscal record opened, field by field, and nothing the provider or the authority holds', async () => {
     const { tx } = fakeTx({
-      customerFiscalData: [{ customerId: 'c1', dataEncrypted: SEALED, updatedAt: new Date(0) }],
+      customerFiscalData: [
+        { id: 'fd1', customerId: 'c1', dataEncrypted: SEALED, updatedAt: new Date(0) }
+      ],
       fiscalDocument: [
         {
           kind: 'sale',
@@ -194,7 +196,9 @@ describe('the data of a data export: files and fiscal data', () => {
 
   it('says that a sealed value could not be opened instead of leaving it out or failing the export', async () => {
     const { tx } = fakeTx({
-      customerFiscalData: [{ customerId: 'c1', dataEncrypted: SEALED, updatedAt: new Date(0) }]
+      customerFiscalData: [
+        { id: 'fd1', customerId: 'c1', dataEncrypted: SEALED, updatedAt: new Date(0) }
+      ]
     })
 
     const content = await collectDsrExport(

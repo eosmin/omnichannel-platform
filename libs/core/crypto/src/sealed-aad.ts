@@ -27,7 +27,11 @@ export const SealedPurposes = {
   // The request that the public form of the data requests queues for the worker (it lives in the queue only: no row, no tenant, so the purpose alone)
   DSR_INTAKE_JOB: 'dsr_intake.job',
   // The proof of identity a reviewer wrote when opening the request for a seller's data (DataSubjectRequest.sellerIdentityProofSealed)
-  DSR_SELLER_PROOF: 'dsr_seller.proof'
+  DSR_SELLER_PROOF: 'dsr_seller.proof',
+  // The tax data of a customer of a store (CustomerFiscalData.dataEncrypted)
+  CUSTOMER_FISCAL_DATA: 'customer_fiscal_data.data',
+  // The credentials of the issuer of an organization (FiscalIssuer.credentialsEncrypted); the row is the issuer, which is keyed by its organization
+  FISCAL_ISSUER_CREDENTIALS: 'fiscal_issuer.credentials'
 } as const
 export type SealedPurpose = (typeof SealedPurposes)[keyof typeof SealedPurposes]
 
@@ -62,3 +66,10 @@ export const pluginCommandSecretAad = (storeId: string, installationId: string):
 // The job of the intake of a data request has no row and no tenant yet: it is bound to its purpose alone (a sealed address of a column does not pass
 // for a job, nor the other way round)
 export const dsrIntakeJobAad = (): string => SealedPurposes.DSR_INTAKE_JOB
+
+// The fiscal values (Step 7.3-S18, PR 3). The tax data of a customer is scoped by its store (the table has no organization); the issuer is one
+// per organization and its primary key is that organization, so scope and row are the same id.
+export const customerFiscalDataAad = (storeId: string, rowId: string): string =>
+  sealedAad(SealedPurposes.CUSTOMER_FISCAL_DATA, storeId, rowId)
+export const fiscalIssuerCredentialsAad = (organizationId: string): string =>
+  sealedAad(SealedPurposes.FISCAL_ISSUER_CREDENTIALS, organizationId, organizationId)
