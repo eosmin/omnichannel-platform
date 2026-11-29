@@ -8,6 +8,7 @@ import { AuditService } from '@platform/core/audit-module'
 import { CredentialCipher } from '@platform/core/crypto'
 import {
   inSavepoint,
+  isDatabaseGuardViolation,
   isUniqueViolation,
   JobContext,
   PrismaService,
@@ -16,6 +17,7 @@ import {
 import {
   FinanceCurrency,
   FinancePostingKey,
+  ExcludedSubjectDatabaseGuards,
   FiscalAnnexLocks,
   FiscalConflictReasons,
   FiscalConsultState,
@@ -698,6 +700,15 @@ export class FiscalDocumentsService {
           'the purchase already has an invoice',
           HttpStatusCodes.CONFLICT,
           { reason: FiscalConflictReasons.PURCHASE_ALREADY_INVOICED }
+        )
+      }
+      // The database refuses an invoice for a voided record too (the trigger that backs the check above): the same answer, never a 500
+      if (isDatabaseGuardViolation(error, ExcludedSubjectDatabaseGuards.INVOICE_OF_VOIDED_RECORD)) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the record was voided: no invoice is made from it',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.PURCHASE_RECORD_VOIDED }
         )
       }
       if (!afterRace && isUniqueViolation(error)) {

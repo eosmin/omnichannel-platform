@@ -21,6 +21,9 @@ const DEFINER_FUNCTIONS: Readonly<Record<string, readonly string[] | typeof TRIG
   // the code of the electronic document a record of a purchase from an excluded subject holds (D20b-3): a trigger writes the table, nobody else
   hold_excluded_subject_document_code: TRIGGER,
   release_excluded_subject_document_code: TRIGGER,
+  // a void and an invoice of the same record never coexist (D20b-3): two triggers that read across the stores and write nothing
+  guard_excluded_subject_void_live_invoice: TRIGGER,
+  guard_excluded_subject_invoice_of_voided_record: TRIGGER,
   apply_journal_line_to_balance: TRIGGER,
   // the purge of the audit trail: the worker only
   purge_audit_logs: [WORKER],

@@ -23,6 +23,9 @@ export const C807_BASE_URLS: Record<C807Environment, string> = {
   [C807Environments.SANDBOX]: 'https://qaapp.c807.com'
 }
 
+// The host a tracking link of C807 may point to, with its subdomains (both environments answer under it; a spec keeps them there)
+export const C807_TRACKING_HOSTS: readonly string[] = ['c807.com']
+
 // The token lives 24 hours; it is kept a little less so that a call never leaves with one that expires on the way
 export const C807Token = { TTL_SECONDS: 23 * 60 * 60 } as const
 
