@@ -888,6 +888,8 @@ describe('Rollbacks that are safe to run twice', () => {
           `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
            VALUES ('o', 'rb-p', 'key_mismatch', 'someone', now(), 'key_lost', 's12345678')`
         )
+        // The history of the decisions (20270312100000) goes first in a real rollback (nothing is in it here)
+        await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_decisions')
         await client.query('SAVEPOINT refused')
         await expect(client.query(sql)).rejects.toThrow(/archive it/)
         await client.query('ROLLBACK TO SAVEPOINT refused')
@@ -962,6 +964,27 @@ describe('Rollbacks that are safe to run twice', () => {
       )
     const table = (): Promise<number> =>
       count(`SELECT (to_regclass('excluded_subject_seller_index_decisions') IS NOT NULL)::int AS n`)
+    // The guard reads the rows of every organization: a decision that another suite left makes the second case wrong. Say so
+    beforeAll(async () => {
+      const left = await count(
+        `SELECT count(*)::int AS n FROM excluded_subject_seller_index_decisions`
+      )
+      if (left !== 0) {
+        throw new Error(
+          `${left} decision(s) of the seller index of another suite are in the database: they must be cleaned up by that suite`
+        )
+      }
+    })
+
+    it('is refused by the rollback of 20270228100000 while the history exists (it goes first)', async () => {
+      const older = body('20270228100000_dsr_excluded_subject_seller_request.rollback.sql')
+      await client.query('BEGIN')
+      try {
+        await expect(client.query(older)).rejects.toThrow(/roll back 20270312100000 first/)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
 
     it('refuses, and changes nothing, while the history holds a decision', async () => {
       await client.query('BEGIN')

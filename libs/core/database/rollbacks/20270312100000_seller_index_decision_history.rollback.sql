@@ -11,6 +11,8 @@ DECLARE
 BEGIN
   -- Dynamic, so a second run (the table is gone) is not planned against a table that does not exist
   IF to_regclass('public.excluded_subject_seller_index_decisions') IS NOT NULL THEN
+    -- No decision is written between the check and the DROP below (the lock lasts until the rollback ends): a person who settles meanwhile waits
+    EXECUTE 'LOCK TABLE public.excluded_subject_seller_index_decisions IN ACCESS EXCLUSIVE MODE';
     EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.excluded_subject_seller_index_decisions)' INTO held;
     IF held THEN
       RAISE EXCEPTION 'a decision about an unreadable seller is in the history: archive it before rolling this migration back';

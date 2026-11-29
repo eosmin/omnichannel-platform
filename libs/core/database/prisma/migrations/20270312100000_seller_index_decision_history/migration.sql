@@ -23,7 +23,10 @@ CREATE INDEX "excluded_subject_seller_index_decisions_mark_idx"
 
 -- What the marks hold today: the current decision of each decided mark is the first row of its history
 INSERT INTO excluded_subject_seller_index_decisions (id, organization_id, purchase_id, key_id, reason, decided_by, decided_at)
-SELECT gen_random_uuid()::text, organization_id, purchase_id, settled_key_id, settle_reason, settled_by, settled_at
+SELECT gen_random_uuid()::text, organization_id, purchase_id, settled_key_id,
+       -- The function only writes a code of this form; a mark fixed by hand with another text must not stop the migration
+       CASE WHEN settle_reason ~ '^[a-z_]{1,64}$' THEN settle_reason ELSE 'legacy_reason' END,
+       settled_by, settled_at
   FROM excluded_subject_seller_index_marks WHERE settled_at IS NOT NULL;
 
 -- Append-only: the application roles never write it (the function does, as the owner), and nobody changes or removes a row, the owner of the table
