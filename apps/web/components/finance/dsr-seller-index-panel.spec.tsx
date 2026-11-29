@@ -9,6 +9,7 @@ import { ClientPermissions } from '@platform/core/auth'
 import { SellerIndexSettleReasons } from '@platform/core/domain'
 
 import { DsrSellerIndexPanel } from './dsr-seller-index-panel'
+import { settleReasonOf } from './dsr-seller-settle-dialog'
 
 const mockStatus = jest.fn<Promise<unknown>, unknown[]>()
 const mockSettle = jest.fn<Promise<unknown>, unknown[]>()
@@ -51,8 +52,11 @@ const serve = (pending: number, ...data: object[]): void => {
   mockStatus.mockResolvedValue({ pending, data, hasMore: false })
 }
 
-function renderPanel(): ReturnType<typeof render> {
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+// The status is read once per test, with no retry of the read (the app retries a 5xx, which a test must not wait for); the mutations keep the
+// defaults of the library, so what the hook sets itself is what the tests see
+function renderPanel(
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+): ReturnType<typeof render> {
   return render(
     <QueryClientProvider client={client}>
       <DsrSellerIndexPanel storeId="s1" />
@@ -67,7 +71,10 @@ beforeEach(() => {
 
 describe('the unreadable sellers of the index', () => {
   it('asks the api nothing and draws nothing without the permission of the fiscal documents AND the one of the reviewers', () => {
-    for (const missing of [ClientPermissions.FISCAL_MANAGE, ClientPermissions.CUSTOMERS_DSR_REVIEW]) {
+    for (const missing of [
+      ClientPermissions.FISCAL_MANAGE,
+      ClientPermissions.CUSTOMERS_DSR_REVIEW
+    ]) {
       mockCan.mockImplementation(permission => permission !== missing)
       const { container, unmount } = renderPanel()
       expect(container.textContent).toBe('')
@@ -84,7 +91,14 @@ describe('the unreadable sellers of the index', () => {
   })
 
   it('warns while rows are pending and lists the undecided ones by the short id only', async () => {
-    serve(3, mark('aaaaaaaa-1111'), mark('bbbbbbbb-2222', { settledAt: '2027-03-02T10:00:00.000Z', settleReason: SellerIndexSettleReasons.KEY_LOST }))
+    serve(
+      3,
+      mark('aaaaaaaa-1111'),
+      mark('bbbbbbbb-2222', {
+        settledAt: '2027-03-02T10:00:00.000Z',
+        settleReason: SellerIndexSettleReasons.KEY_LOST
+      })
+    )
     renderPanel()
     expect(await screen.findByText(/^pending/)).toBeTruthy()
     expect(screen.getAllByText('aaaaaaaa').length).toBeGreaterThan(0)
@@ -171,5 +185,141 @@ describe('the settle dialog', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
     finish(mark('aaaaaaaa-1111'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+})
+
+describe('what the panel does when something fails or is odd', () => {
+  const settleWith = async (reason: string): Promise<void> => {
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.settle/ }))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: reason } })
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+  }
+
+  it('says the status could not be read and offers to try again', async () => {
+    mockStatus.mockRejectedValueOnce(new Error('down')).mockResolvedValue({
+      pending: 1,
+      data: [mark('aaaaaaaa-1111')],
+      hasMore: false
+    })
+    renderPanel()
+    expect(await screen.findByText('load-failed')).toBeTruthy()
+  })
+
+  it('keeps the old rows and says they may be out of date when the read after a decision fails', async () => {
+    mockStatus
+      .mockResolvedValueOnce({ pending: 1, data: [mark('aaaaaaaa-1111')], hasMore: false })
+      .mockRejectedValue(new Error('down'))
+    mockSettle.mockResolvedValue(mark('aaaaaaaa-1111'))
+    renderPanel()
+    await settleWith(SellerIndexSettleReasons.KEY_LOST)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('refreshFailed')
+    expect(screen.getAllByText('aaaaaaaa').length).toBeGreaterThan(0)
+    mockStatus.mockResolvedValue({ pending: 0, data: [], hasMore: false })
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('says there are more unreadable sellers than the list shows', async () => {
+    mockStatus.mockResolvedValue({ pending: 1, data: [mark('aaaaaaaa-1111')], hasMore: true })
+    renderPanel()
+    expect(await screen.findByText('hasMore')).toBeTruthy()
+  })
+
+  it('words a decision with no reason without a dangling colon, and draws a code it does not know as it came', async () => {
+    serve(
+      0,
+      mark('aaaaaaaa-1111', { settledAt: '2027-03-02T10:00:00.000Z', settleReason: null }),
+      mark('bbbbbbbb-2222', { settledAt: '2027-03-02T10:00:00.000Z', settleReason: 'x_new_reason' })
+    )
+    renderPanel()
+    expect((await screen.findByText(/^decidedNoReason/)).textContent).not.toContain('reason')
+    expect(screen.getByText(/^decided:/).textContent).toContain('x_new_reason')
+    // Both were decided under the current key: nothing to decide again
+    expect(screen.queryByRole('button', { name: /^actions\.settle/ })).toBeNull()
+  })
+
+  it('knows only the reasons of the closed list', () => {
+    expect(settleReasonOf('free text')).toBeUndefined()
+    expect(settleReasonOf('')).toBeUndefined()
+    expect(settleReasonOf(SellerIndexSettleReasons.KEY_LOST)).toBe(
+      SellerIndexSettleReasons.KEY_LOST
+    )
+  })
+
+  it('puts the focus on the reason when the dialog opens and back on it when none was chosen', async () => {
+    serve(1, mark('aaaaaaaa-1111'))
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.settle/ }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')))
+    ;(document.activeElement as HTMLElement).blur()
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')))
+  })
+
+  it('moves the focus to the title of the section after a decision, when the button of the row is gone', async () => {
+    mockStatus
+      .mockResolvedValueOnce({ pending: 1, data: [mark('aaaaaaaa-1111')], hasMore: false })
+      .mockResolvedValue({
+        pending: 0,
+        data: [
+          mark('aaaaaaaa-1111', { settledAt: '2027-03-02T10:00:00.000Z', settleReason: 'key_lost' })
+        ],
+        hasMore: false
+      })
+    mockSettle.mockResolvedValue(mark('aaaaaaaa-1111'))
+    renderPanel()
+    await settleWith(SellerIndexSettleReasons.KEY_LOST)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'title' }))
+    )
+    expect(screen.queryByRole('button', { name: /^actions\.settle/ })).toBeNull()
+  })
+
+  it('returns the focus to the button when the dialog is cancelled', async () => {
+    serve(1, mark('aaaaaaaa-1111'))
+    renderPanel()
+    const opener = await screen.findByRole('button', { name: /^actions\.settle/ })
+    opener.focus()
+    fireEvent.click(opener)
+    fireEvent.click(await screen.findByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(opener))
+  })
+})
+
+describe('what the settle leaves behind (the library defaults, as the app sets them for mutations)', () => {
+  it('sends one call when the api fails, and keeps nothing of the call once the dialog is gone', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    serve(1, mark('aaaaaaaa-1111'))
+    mockSettle.mockRejectedValue(new Error('down'))
+    const view = renderPanel(client)
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.settle/ }))
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: SellerIndexSettleReasons.KEY_LOST }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    expect(await screen.findByText('generic-error')).toBeTruthy()
+    expect(mockSettle).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The id and the reason are not kept after the dialog: the cache collects the mutation at once
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0))
+    view.unmount()
+    expect(client.getMutationCache().getAll()).toHaveLength(0)
+  })
+
+  it('keeps nothing of a decision that went through', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    serve(1, mark('aaaaaaaa-1111'))
+    mockSettle.mockResolvedValue(mark('aaaaaaaa-1111'))
+    renderPanel(client)
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.settle/ }))
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: SellerIndexSettleReasons.KEY_LOST }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0))
   })
 })

@@ -118,7 +118,8 @@ export function useSettleDsrSellerIndexMark(
 > {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: variables => settleDsrSellerIndexMark(apiClient, storeId, variables.purchaseId, variables.body),
+    mutationFn: variables =>
+      settleDsrSellerIndexMark(apiClient, storeId, variables.purchaseId, variables.body),
     gcTime: 0,
     retry: false,
     onSettled: () =>

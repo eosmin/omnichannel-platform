@@ -2,7 +2,7 @@
 
 import { TriangleAlert } from 'lucide-react'
 import { useFormatter, useTranslations } from 'next-intl'
-import { type ReactElement, useState } from 'react'
+import { type ReactElement, useRef, useState } from 'react'
 
 import type { DsrSellerIndexMarkView } from '@platform/api-client'
 import { ClientPermissions } from '@platform/core/auth'
@@ -29,6 +29,7 @@ function Panel({ storeId }: { storeId: string }): ReactElement | null {
   const format = useFormatter()
   const status = useDsrSellerIndexStatus(storeId, true)
   const [settling, setSettling] = useState<DsrSellerIndexMarkView | null>(null)
+  const title = useRef<HTMLHeadingElement>(null)
 
   if (status.isError && status.data === undefined) {
     return <LoadFailed error={status.error} onRetry={() => void status.refetch()} />
@@ -50,7 +51,7 @@ function Panel({ storeId }: { storeId: string }): ReactElement | null {
 
   return (
     <section aria-labelledby="dsr-seller-index-title" className="flex flex-col gap-3">
-      <h2 id="dsr-seller-index-title" className="text-lg font-semibold">
+      <h2 id="dsr-seller-index-title" ref={title} tabIndex={-1} className="text-lg font-semibold">
         {t('title')}
       </h2>
       {pending > 0 ? (
@@ -135,6 +136,7 @@ function Panel({ storeId }: { storeId: string }): ReactElement | null {
           storeId={storeId}
           purchaseId={settling.purchaseId}
           label={settling.purchaseId.slice(0, 8)}
+          onSettledFocus={() => title.current?.focus()}
           onOpenChange={open => {
             if (!open) setSettling(null)
           }}

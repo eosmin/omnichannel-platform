@@ -29,17 +29,21 @@ export function DsrSellerSettleDialog({
   storeId,
   purchaseId,
   label,
+  onSettledFocus,
   onOpenChange
 }: {
   storeId: string
   purchaseId: string
   // The short id of the purchase as the list shows it: the dialog says nothing else about it
   label: string
+  // Where the focus goes when the dialog closes after a decision: the row that held the button no longer offers it, so the opener is gone
+  onSettledFocus: () => void
   onOpenChange: (open: boolean) => void
 }): ReactElement {
   const t = useTranslations('finance.dsrSeller.index.settle')
   // The decision goes on while the request is in flight: Esc, the overlay and the X are ignored until it ends, so its answer is always seen
   const [busy, setBusy] = useState(false)
+  const settled = useRef(false)
   return (
     <Dialog
       open
@@ -47,7 +51,14 @@ export function DsrSellerSettleDialog({
         if (!busy) onOpenChange(open)
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={event => {
+          if (!settled.current) return
+          event.preventDefault()
+          onSettledFocus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description', { id: label })}</DialogDescription>
@@ -56,6 +67,9 @@ export function DsrSellerSettleDialog({
           storeId={storeId}
           purchaseId={purchaseId}
           onBusyChange={setBusy}
+          onSettled={() => {
+            settled.current = true
+          }}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -67,11 +81,13 @@ function SettleForm({
   storeId,
   purchaseId,
   onBusyChange,
+  onSettled,
   onDone
 }: {
   storeId: string
   purchaseId: string
   onBusyChange: (busy: boolean) => void
+  onSettled: () => void
   onDone: () => void
 }): ReactElement {
   const t = useTranslations('finance.dsrSeller.index.settle')
@@ -107,6 +123,7 @@ function SettleForm({
       {
         onSuccess: () => {
           toast.success(t('done'))
+          onSettled()
           onDone()
         },
         // A conflict is somebody who decided first (the status is read again): it has its own words
