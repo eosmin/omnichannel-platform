@@ -1051,11 +1051,11 @@ describe('Rollbacks that are safe to run twice', () => {
     // of the marks gone the block ends and nothing times out
     it('waits for a holder of the marks before it takes the history (the order of the settle)', async () => {
       const start = sql.indexOf('DO $guard$')
+      expect(start).toBeGreaterThan(-1)
       const guard = sql.slice(
         start,
         sql.indexOf('$guard$;', start + 'DO $guard$'.length) + '$guard$;'.length
       )
-      expect(start).toBeGreaterThan(-1)
       const holder = new pg.Client({ connectionString: connectionUrls().owner })
       await holder.connect()
       try {
