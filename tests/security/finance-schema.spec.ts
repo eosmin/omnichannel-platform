@@ -828,6 +828,60 @@ describe('The tables of the ledger', () => {
     })
   })
 
+  describe('the opening balance', () => {
+    let org: { id: string }
+    let other: { id: string }
+    let f: FinanceFixture
+    let g: FinanceFixture
+    const opening = (fixture: FinanceFixture) =>
+      simpleEntry(fixture, 700, { type: JournalEntryType.OPENING_BALANCE })
+
+    beforeAll(async () => {
+      org = await owner.organization.create({
+        data: { name: `${prefix}-open`, slug: `${prefix}-open` }
+      })
+      other = await owner.organization.create({
+        data: { name: `${prefix}-open2`, slug: `${prefix}-open2` }
+      })
+      f = await createFinanceFixture(owner, org.id)
+      g = await createFinanceFixture(owner, other.id)
+    })
+
+    it('is refused a second time while the first one stands, and each organization has its own', async () => {
+      const first = await postTestEntry(owner, opening(f))
+      await refused(postTestEntry(owner, opening(f)), 'FINANCE_OPENING_BALANCE_EXISTS')
+      await expect(postTestEntry(owner, opening(g))).resolves.toMatchObject({
+        type: JournalEntryType.OPENING_BALANCE
+      })
+      // Any other kind of entry is not touched by the rule
+      await expect(postTestEntry(owner, simpleEntry(f, 5))).resolves.toBeDefined()
+      expect(first.type).toBe(JournalEntryType.OPENING_BALANCE)
+    })
+
+    it('can be entered again once the one that stands was reversed', async () => {
+      // Its own opening, so the case does not depend on the order of the cases
+      const standing =
+        (await owner.journalEntry.findFirst({
+          where: { organizationId: org.id, type: JournalEntryType.OPENING_BALANCE }
+        })) ?? (await postTestEntry(owner, opening(f)))
+      await postTestEntry(owner, {
+        organizationId: org.id,
+        periodId: f.periodId,
+        type: JournalEntryType.REVERSAL,
+        reversesEntryId: standing.id,
+        lines: [
+          { accountId: f.accounts.expense, creditCents: 700 },
+          { accountId: f.accounts.cash, debitCents: 700 }
+        ]
+      })
+      await expect(postTestEntry(owner, opening(f))).resolves.toMatchObject({
+        type: JournalEntryType.OPENING_BALANCE
+      })
+      // ... and that one is the one that stands now
+      await refused(postTestEntry(owner, opening(f)), 'FINANCE_OPENING_BALANCE_EXISTS')
+    })
+  })
+
   describe('the number and the chain', () => {
     it('refuse a number that skips, repeats or goes back', async () => {
       const head = await headOf(orgA.id)

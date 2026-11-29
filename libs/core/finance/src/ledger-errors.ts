@@ -24,6 +24,7 @@ type Refusal =
   | typeof ErrorCodes.FINANCE_PERIOD_NOT_FUTURE
   | typeof ErrorCodes.FINANCE_PERIOD_HAS_ACTIVITY
   | typeof ErrorCodes.FINANCE_REOPEN_NOT_LATEST
+  | typeof ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS
 
 const MESSAGES: Record<Refusal, string> = {
   [ErrorCodes.FINANCE_PERIOD_CLOSED]: 'the period of the entry is closed',
@@ -49,7 +50,9 @@ const MESSAGES: Record<Refusal, string> = {
   [ErrorCodes.FINANCE_PERIOD_NOT_FUTURE]: 'only a period that has not started can be deleted',
   [ErrorCodes.FINANCE_PERIOD_HAS_ACTIVITY]:
     'the period has entries, balances or books and cannot be deleted',
-  [ErrorCodes.FINANCE_REOPEN_NOT_LATEST]: 'only the latest closed period can be reopened'
+  [ErrorCodes.FINANCE_REOPEN_NOT_LATEST]: 'only the latest closed period can be reopened',
+  [ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS]:
+    'the organization holds an opening balance that was not reversed: reverse it before entering another'
 }
 
 export const financeRefusal = (
@@ -79,7 +82,8 @@ const TRIGGER_REFUSALS: readonly Refusal[] = [
   ErrorCodes.FINANCE_ACCOUNT_NOT_POSTABLE,
   ErrorCodes.FINANCE_ACCOUNT_INACTIVE,
   ErrorCodes.FINANCE_ENTRY_RECONCILED,
-  ErrorCodes.FINANCE_SETUP_REQUIRED
+  ErrorCodes.FINANCE_SETUP_REQUIRED,
+  ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS
 ]
 const TRIGGER_PREFIX = /\b(FINANCE_[A-Z_]+):/g
 

@@ -373,7 +373,7 @@ Other additions (each in its constants file):
 | `Events` | `FINANCE_ENTRY_POSTED`, `FINANCE_ENTRY_REVERSED`, `FINANCE_PERIOD_CLOSED`, `FINANCE_PERIOD_REOPENED`, `FINANCE_POSTING_FAILED`, `PURCHASE_ORDER_RECEIVED`, `FISCAL_DOCUMENT_ACCEPTED`, `FISCAL_DOCUMENT_REJECTED` |
 | `NotificationTypes` | `FINANCE_POSTING_FAILED` (to members holding `FINANCE_MANAGE_ACCOUNTS`; severity warning; in-app and push), `FISCAL_DOCUMENT_REJECTED` (to members holding `FISCAL_MANAGE`; severity warning) |
 | `AuditActions` | `FINANCE_SETTINGS_CHANGED`, `FINANCE_ACCOUNT_CREATED`, `FINANCE_ACCOUNT_UPDATED`, `FINANCE_ACCOUNT_DEACTIVATED`, `FINANCE_ROLE_MAPPED`, `FINANCE_TAX_RATE_CHANGED`, `FINANCE_ENTRY_POSTED_MANUAL`, `FINANCE_ENTRY_REVERSED`, `FINANCE_TRANSACTION_VOIDED`, `FINANCE_PERIOD_CLOSED`, `FINANCE_PERIOD_REOPENED`, `FINANCE_EXPORTED`, `SUPPLIER_CREATED`, `SUPPLIER_UPDATED`, `PURCHASE_ORDER_CREATED`, `PURCHASE_ORDER_RECEIVED`, `PURCHASE_ORDER_CANCELLED`, `SUPPLIER_PAID`, `FISCAL_ISSUER_CHANGED`, `FISCAL_DOCUMENT_VOIDED` |
-| `ErrorCodes` | `FINANCE_PERIOD_CLOSED`, `FINANCE_ENTRY_UNBALANCED`, `FINANCE_ACCOUNT_NOT_POSTABLE`, `FINANCE_ACCOUNT_INACTIVE`, `FINANCE_ACCOUNT_TYPE_LOCKED`, `FINANCE_ACCOUNT_HAS_ENTRIES`, `FINANCE_ROLE_NOT_MAPPED`, `FINANCE_BEFORE_START_DATE`, `FINANCE_ENTRY_ALREADY_REVERSED`, `FINANCE_REOPEN_NOT_LATEST`, `FINANCE_CLOSE_PENDING_POSTINGS`, `FINANCE_CLOSE_PREVIOUS_OPEN`, `FINANCE_CURRENCY_UNSUPPORTED`, `FINANCE_SETUP_REQUIRED`, `PURCHASE_ORDER_INVALID_STATUS_TRANSITION`, `PURCHASE_RECEIPT_EXCEEDS_ORDER`, `SUPPLIER_HAS_HISTORY`, `FISCAL_PROVIDER_NOT_CONFIGURED`, `FISCAL_DOCUMENT_IMMUTABLE`, `FISCAL_PROVIDER_REJECTED` |
+| `ErrorCodes` | `FINANCE_PERIOD_CLOSED`, `FINANCE_ENTRY_UNBALANCED`, `FINANCE_ACCOUNT_NOT_POSTABLE`, `FINANCE_ACCOUNT_INACTIVE`, `FINANCE_ACCOUNT_TYPE_LOCKED`, `FINANCE_ACCOUNT_HAS_ENTRIES`, `FINANCE_ROLE_NOT_MAPPED`, `FINANCE_BEFORE_START_DATE`, `FINANCE_ENTRY_ALREADY_REVERSED`, `FINANCE_REOPEN_NOT_LATEST`, `FINANCE_OPENING_BALANCE_EXISTS`, `FINANCE_CLOSE_PENDING_POSTINGS`, `FINANCE_CLOSE_PREVIOUS_OPEN`, `FINANCE_CURRENCY_UNSUPPORTED`, `FINANCE_SETUP_REQUIRED`, `PURCHASE_ORDER_INVALID_STATUS_TRANSITION`, `PURCHASE_RECEIPT_EXCEEDS_ORDER`, `SUPPLIER_HAS_HISTORY`, `FISCAL_PROVIDER_NOT_CONFIGURED`, `FISCAL_DOCUMENT_IMMUTABLE`, `FISCAL_PROVIDER_REJECTED` |
 | `JobNames` / `Schedules` | `POST_FINANCE_EVENT` (queue `default`; the listener's work), `RECONCILE_FINANCE` on `heavy-processing` (`'30 4 * * *'`: recompute balances, sweep sources with no entry, §11), `VERIFY_LEDGER_CHAIN` (`'0 5 * * 0'`), `SUBMIT_FISCAL_DOCUMENT` (retries with backoff, §8), `GENERATE_EXPORT` gets the kinds `FINANCE_JOURNAL`, `FINANCE_LEDGER`, `FINANCE_TRIAL_BALANCE`, `FINANCE_VAT` (no new job, as the media ZIP) |
 | `MetricNames` | `FINANCE_UNPOSTED_SOURCES: 'platform_finance_unposted_sources'` (gauge), `FINANCE_POSTING_FAILURES: 'platform_finance_posting_failures_total'`, `FINANCE_BALANCE_MISMATCHES: 'platform_finance_balance_mismatches_total'`, `FINANCE_CHAIN_BREAKS: 'platform_finance_chain_breaks_total'` |
 | `ApiRoutes` | the `finance`, `suppliers`, `purchase-orders`, `fiscal` groups in §12 |
@@ -574,8 +574,9 @@ whose cents differ by the carrier's own rounding is an existing open question of
 `accountingStartDate` is set at setup (default: the first day of the month of the setup). Events before it are
 not backfilled: the accountant enters **opening balances** as a manual entry of type `OPENING_BALANCE` dated the day
 before, and the platform stock value and the open carrier receivables are shown beside it so the accountant can use
-them. *Rejected:* replaying history (the cost and the tax of old orders were never recorded, so the entries would
-be invented).
+them. The book holds **one** opening balance at a time (the database refuses a second with `FINANCE_OPENING_BALANCE_EXISTS`
+while the first is not reversed), so it is entered whole, not in batches; a wrong one is reversed and entered again. *Rejected:*
+replaying history (the cost and the tax of old orders were never recorded, so the entries would be invented).
 
 ---
 
