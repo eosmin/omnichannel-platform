@@ -7,10 +7,11 @@ CREATE FUNCTION check_single_opening_balance() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public, pg_temp AS $$
 BEGIN
-  -- No lock of its own, and none is needed: two writers of an organization do not get here together. The service holds the row of
-  -- finance_settings for update; a writer that does not waits, in check_journal_entry_insert (which runs before this one), for the share
-  -- lock on that row, which the first entry holds as long as it is open because its trigger moved the head; when the first commits, the
-  -- second finds the head moved and is refused for its number, and never reaches this check with the first one still invisible.
+  -- No lock of its own, and two openings never commit. The service holds the row of finance_settings for update. A writer that does not
+  -- waits, in check_journal_entry_insert (which runs before this one), for the share lock on that row once the first entry has moved
+  -- the head, and when the first commits its number is no longer the next one and it is refused. Inside the statement of the first
+  -- entry (between its BEFORE and its AFTER trigger) the second can get here with the first one still invisible; there the unique
+  -- index of the number or a deadlock on the head stops it, so one of them aborts and the other commits.
   IF EXISTS (
     SELECT 1 FROM journal_entries o
     WHERE o.organization_id = NEW.organization_id
