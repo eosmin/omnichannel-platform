@@ -1298,7 +1298,7 @@
       },
       "delivery_not_sent": {
         "title": "Fiscal documents were not delivered to the customers",
-        "body": "The files of one or more fiscal documents (the DTE file and its graphic representation) could not be sent to the customer by any means. Open the fiscal documents of the store, find the ones marked as not delivered and give the files to each customer by hand: the law asks for them to be given with the document. This notice is not repeated until you read it."
+        "body": "The files of one or more fiscal documents (the DTE file and its graphic representation) could not be sent to the customer by any means. Open the fiscal documents of the store, find the ones marked as not delivered and give the files to each customer by hand: the law asks for them to be given with the document. Notices of this kind are grouped by store."
       },
       "void_retransmit_deadline": {
         "title": "The window to resend an invalidation is closing",

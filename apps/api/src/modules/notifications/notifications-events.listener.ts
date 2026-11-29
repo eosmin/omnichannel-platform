@@ -763,9 +763,11 @@ export class NotificationsEventsListener {
   }
 
   // The files of an accepted document could not be given to its receiver (the rule on delivering the files of a document): the people who manage the
-  // fiscal documents of that store are told once for the STORE until they read it (not once for each document: the first nightly check after a
-  // deploy finds every old invalidation without delivery at once, and one notice and one email for each would bury the person). They give the files
-  // by hand from the fiscal screens, which list each document. The text names no document, no receiver and no reason.
+  // fiscal documents of that store are told with ONE notice for the STORE, not one for each document: the first nightly check after a deploy finds
+  // every old invalidation without delivery at once, and one notice and one email for each would bury the person. The notice is written again
+  // when the person read it or when an hour (`NotificationLimits.DEDUP_WINDOW_MS`) has passed unread: while documents stay undelivered a
+  // reminder each night is wanted (the term is 120 days). They give the files by hand from the fiscal screens, which list each document. The
+  // text names no document, no receiver and no reason and promises no silence.
   @OnEvent(Events.FISCAL_DELIVERY_NOT_SENT)
   @InEventOrganization()
   async onFiscalDeliveryNotSent(payload: FiscalDeliveryNotSentPayload): Promise<void> {
