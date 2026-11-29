@@ -70,6 +70,9 @@ const REQUIRED_METHODS = [
   'statusCatalog'
 ] as const
 
+// A lowercase host name of two or more labels: no scheme, port, path, wildcard or credentials
+const TRACKING_HOST_PATTERN = /^(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/
+
 const CARRIER_IDS: ReadonlySet<string> = new Set(Object.values(CarrierId))
 
 // The carrier plugins of this process, keyed by the id of the carrier
@@ -189,6 +192,18 @@ export class CarrierRegistry {
           `Carrier ${printable(id)} trusts a shared secret but does not declare ${CarrierCapability.FETCH_STATUS}`
         )
       }
+    }
+    // The tracking link goes to customers: what a plugin declares as a host is held to a plain host name
+    if (
+      plugin.trackingHosts !== undefined &&
+      !(
+        Array.isArray(plugin.trackingHosts) &&
+        plugin.trackingHosts.every(
+          (host: unknown) => typeof host === 'string' && TRACKING_HOST_PATTERN.test(host)
+        )
+      )
+    ) {
+      throw contractViolation(`Carrier ${printable(id)} declares invalid trackingHosts`)
     }
     if (
       plugin.maxBatchSize !== undefined &&

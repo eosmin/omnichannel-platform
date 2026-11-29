@@ -57,6 +57,10 @@ export interface CarrierPlugin {
   // The commission and the rates per service the owner can agree with the carrier (checked by the registry when present). A carrier
   // that takes neither leaves it out and its remittances are held to the cost the carrier reports, if any
   readonly feeSettings?: CarrierFeeSettings
+  // The hosts the tracking link of a guide may point to (the host itself and its subdomains, lowercase, no scheme, port or path;
+  // checked by the registry when present). The link is sent to the customer, so one outside this list is dropped and the guide is
+  // kept without it. A carrier that declares none never has a link stored
+  readonly trackingHosts?: readonly string[]
 
   serviceCatalog(): readonly CarrierServiceDescriptor[]
   statusCatalog(): readonly CarrierStatusDescriptor[]

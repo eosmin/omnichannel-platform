@@ -41,6 +41,7 @@ import {
 import { C807Client, type C807Scope } from './c807-client'
 import {
   C807_DEFAULT_SERVICE_CODE,
+  C807_TRACKING_HOSTS,
   C807RateServices,
   C807ConnectFieldKeys,
   C807_STATUS_CATALOG,
@@ -218,6 +219,8 @@ export class C807Plugin implements CarrierPlugin {
     CarrierCapability.REQUIRES_LOCATION_IDS
   ] as const
   readonly connectFields = C807_CONNECT_FIELDS
+  // The tracking link C807 answers points to its own site (the production and the sandbox hosts are subdomains of it)
+  readonly trackingHosts = C807_TRACKING_HOSTS
   // C807 keeps a commission out of the cash it collects, and charges the guide by type of service (owner, 2026-11-14)
   readonly feeSettings = {
     commission: true,
