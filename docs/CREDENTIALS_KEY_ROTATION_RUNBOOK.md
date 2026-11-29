@@ -234,9 +234,13 @@ open to nothing, with an error to every store; the check says it at start instea
   `DEL <queue prefix>:platform:credentials-key-check:before` in the Redis of the platform. While it is there, the old key alone is accepted at start
   as a rotation rolled back; once it is deleted, the old key alone is a wrong key and the readiness says so.
 - **When you did mean to change the key and nothing is sealed with the old one** (a new environment, a database that was emptied): delete the memory
-  (`DEL platform:credentials-key-check` in the Redis of the platform) and restart; the new key is remembered.
+  (`DEL <queue prefix>:platform:credentials-key-check` and, if it is there, `DEL <queue prefix>:platform:credentials-key-check:before`, in the Redis of the
+  platform) and restart; the new key is remembered.
 - **What it does not see:** a Redis that was emptied makes the platform take the key it has as the right one, and the very first start has nothing to
   compare with. It is a brake against a changed key, not a proof that the key opens what is stored. A Redis that cannot be read says nothing of the key
   (a warning in the log; the readiness of Redis is its own); the readiness tries the check again, at most every ten seconds, until it can read it.
   The Redis of the platform must not evict keys that have no expiry (a `noeviction` or `volatile-*` policy): an evicted memory makes the next start take
   its key as the right one.
+- **Pin `QUEUE_PREFIX` in every deployed environment.** The memory lives under the prefix of the environment, which, when `QUEUE_PREFIX` is not set, is derived
+  from the name of the database: renaming the database changes the prefix, the memory is read as empty and the next start takes its key as the right one
+  (a first start), and the keys of the old prefix stay behind. With `QUEUE_PREFIX` set, the memory survives a rename.
