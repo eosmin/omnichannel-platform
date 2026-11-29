@@ -193,7 +193,8 @@ is: the build with the switch off writes exactly what the old build wrote.
    is empty and `failed` is `{}` in every organization.
    A request of the public form of the data requests that reaches a worker replica of the old build after the switch is on is dropped (the job
    does not open); the worker says `a data request job does not open and was dropped` in its log, with nothing of the request. That is one more reason
-   to check that no old worker replica is left before turning the switch on.
+   to check that no old worker replica is left before turning the switch on: the order is the new worker in every replica first, and only then the
+   switch (the job of a request is bound by the api that receives it and opened by a worker).
    While the sweep runs (05:15 UTC), an update of the token of a connection made at that very moment can answer "the connection changed while the
    token was being checked" (the sweep sealed the row again): repeat the update.
 5. Leave it ON. Turning it off again only stops the binding of NEW writes and the sweep: it is NOT a way back to an older build, the values

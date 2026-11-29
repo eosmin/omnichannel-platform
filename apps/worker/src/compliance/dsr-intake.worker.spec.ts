@@ -16,6 +16,8 @@ import { DsrIntakeWorker } from './dsr-intake.worker'
 const argOf = <T>(mock: jest.Mock, call: number, arg: number): T =>
   (mock.mock.calls as unknown[][])[call]?.[arg] as T
 
+const warn = jest.fn()
+
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
@@ -71,7 +73,7 @@ function build(options: {
     cipher,
     LINKS,
     { ...CONFIG, enabled: options.enabled ?? true },
-    { setContext: jest.fn(), info: jest.fn(), warn: jest.fn() } as unknown as PinoLogger
+    { setContext: jest.fn(), info: jest.fn(), warn } as unknown as PinoLogger
   )
   return { worker, tx, create, createToken, log, add, updateMany }
 }
@@ -125,10 +127,13 @@ describe('DsrIntakeWorker', () => {
     expect(log).not.toHaveBeenCalled()
   })
 
-  it('drops a payload that does not open', async () => {
+  it('drops a payload that does not open, and says so once in the log with nothing of the payload', async () => {
+    warn.mockClear()
     const { worker, create } = build({})
     await expect(worker.handle('garbage')).resolves.toBe('dropped')
     expect(create).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('garbage')
   })
 
   it('closes a request whose mail could not be queued, clears the address and its hash, and fails so the job is retried', async () => {

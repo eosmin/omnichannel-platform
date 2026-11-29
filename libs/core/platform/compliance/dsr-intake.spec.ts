@@ -138,6 +138,23 @@ describe('the intake and the notify address with a previous key', () => {
       expect(openDsrIntake(on.toString('base64'), KEY, undefined)).toEqual(opened)
     })
 
+    it('opens with the previous key a job of format 2 sealed with it during a rotation (the data are given with the previous key too)', () => {
+      const OLD_KEY = 'b'.repeat(64)
+      const job = sealDsrIntake(intake, OLD_KEY, true)
+      expect(Buffer.from(job, 'base64')[0]).toBe(2)
+      expect(openDsrIntake(job, KEY, OLD_KEY)).not.toBeNull()
+      // without the previous key it does not open
+      expect(openDsrIntake(job, KEY, undefined)).toBeNull()
+    })
+
+    it('does not open a job sealed with the wrong data, with the current key nor with the previous one', () => {
+      const OLD_KEY = 'b'.repeat(64)
+      for (const key of [KEY, OLD_KEY]) {
+        const wrong = encrypt(JSON.stringify(intake), parseEncryptionKey(key), 'dsr_intake.other')
+        expect(openDsrIntake(wrong.toString('base64'), KEY, OLD_KEY)).toBeNull()
+      }
+    })
+
     it('does not open as a job what was sealed for another purpose (a sealed address of a column)', () => {
       const other = encrypt(
         JSON.stringify(intake),

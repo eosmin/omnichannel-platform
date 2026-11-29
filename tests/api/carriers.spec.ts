@@ -3,7 +3,11 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
-import { carrierWebhookSecretAad, CredentialCipher } from '@platform/core/crypto'
+import {
+  carrierCredentialsAad,
+  carrierWebhookSecretAad,
+  CredentialCipher
+} from '@platform/core/crypto'
 import { PrismaService, type PrismaTransaction } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -1157,9 +1161,42 @@ describe('Settings → Carriers: the connections of a store', () => {
         .send({ credentials: { apiKey: `${FAKE_CARRIER_API_KEY}-2` } })
       expect(updated.status).toBe(OK)
       expect(await bytesOf(body.id)).toEqual({ credentials: 2, webhookSecret: 2 })
+      const cipher = app.get(CredentialCipher, { strict: false })
+      // What the update wrote opens with the data of THIS row (store and id, in that order), and not with the data of another row
+      const afterUpdate = await owner.carrierConnection.findUniqueOrThrow({
+        where: { id: body.id }
+      })
+      expect(
+        cipher.open(
+          afterUpdate.credentials ?? new Uint8Array(),
+          carrierCredentialsAad(afterUpdate.storeId, afterUpdate.id)
+        )
+      ).toEqual({ apiKey: `${FAKE_CARRIER_API_KEY}-2` })
+      expect(() =>
+        cipher.open(
+          afterUpdate.credentials ?? new Uint8Array(),
+          carrierCredentialsAad(afterUpdate.id, afterUpdate.storeId)
+        )
+      ).toThrow()
       const rotated = await asAdmin().post(ApiRoutes.carriers.webhookSecret(body.id))
       expect(rotated.status).toBe(OK)
       expect(await bytesOf(body.id)).toEqual({ credentials: 2, webhookSecret: 2 })
+      // The new secret opens with the data of this row, and it is the one that was handed out
+      const afterRotation = await owner.carrierConnection.findUniqueOrThrow({
+        where: { id: body.id }
+      })
+      expect(
+        cipher.open(
+          afterRotation.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(afterRotation.storeId, afterRotation.id)
+        )
+      ).toEqual({ secret: (rotated.body as { webhookSecret: string }).webhookSecret })
+      expect(() =>
+        cipher.open(
+          afterRotation.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(afterRotation.id, afterRotation.storeId)
+        )
+      ).toThrow()
     })
 
     it('does not open the credentials or the secret copied to the row of another connection', async () => {
