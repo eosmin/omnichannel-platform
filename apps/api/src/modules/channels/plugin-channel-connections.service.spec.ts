@@ -1,4 +1,4 @@
-import { channelCredentialsAad } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { ChannelConnectionStatus, RemoteChannelApiLimits } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { ChannelDisconnectedReasons, Events } from '@platform/core/events'
@@ -66,12 +66,53 @@ function build(): {
   const seal = jest.fn((..._args: unknown[]) => Buffer.from('sealed-empty'))
   const service = new PluginChannelConnectionsService(
     { transaction: (work: (tx: Tx) => unknown) => work(tx) } as never,
-    { seal } as never,
+    { sealBindable: seal } as never,
     { log } as never,
     { publish } as never
   )
   return { service, tx, publish, log, seal }
 }
+
+// The columns bound by the switch (SEALED_BINDING_ENABLED, Step 7.3-S18): the real cipher, to see the bytes that are written
+describe('PluginChannelConnectionsService.put, the switch of the binding', () => {
+  const KEY = Buffer.alloc(32, 9)
+  const buildWith = (bindStored: boolean) => {
+    const base = build()
+    const service = new PluginChannelConnectionsService(
+      { transaction: (work: (tx: Tx) => unknown) => work(base.tx) } as never,
+      new CredentialCipher(KEY, undefined, { bindStored }),
+      { log: base.log } as never,
+      { publish: base.publish } as never
+    )
+    return { service, tx: base.tx }
+  }
+  const writtenCredentials = (tx: Tx): Uint8Array => {
+    const call = tx.channelConnection.create.mock.calls[0] as [
+      { data: { id: string; credentials: Uint8Array } }
+    ]
+    return call[0].data.credentials
+  }
+
+  it('writes the empty credentials bound to the row when the switch is on', async () => {
+    const { service, tx } = buildWith(true)
+    await service.put(caller, 'acct-1', body, actor)
+    const credentials = writtenCredentials(tx)
+    const id = (tx.channelConnection.create.mock.calls[0] as [{ data: { id: string } }])[0].data.id
+    expect(credentials[0]).toBe(2)
+    expect(new CredentialCipher(KEY).open(credentials, channelCredentialsAad(STORE, id))).toEqual(
+      {}
+    )
+    expect(() => new CredentialCipher(KEY).open(credentials)).toThrow()
+  })
+
+  it('writes them as before (no data, format 1) when the switch is off, so a replica of the build before can open them', async () => {
+    const { service, tx } = buildWith(false)
+    await service.put(caller, 'acct-1', body, actor)
+    const credentials = writtenCredentials(tx)
+    expect(credentials[0]).toBe(1)
+    expect(new CredentialCipher(KEY).open(credentials)).toEqual({})
+  })
+})
 
 describe('PluginChannelConnectionsService.put', () => {
   it('creates the connection of the installation, with empty credentials, and says it is new', async () => {

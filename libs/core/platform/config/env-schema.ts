@@ -262,10 +262,12 @@ export const envSchema = z
     // The public intake of data subject requests (POST /compliance/dsr and /verify) is off until the deadline alert of Step 7.2-H2
     // exists: a request that expires unnoticed is a legal risk (owner decision of the coordinator)
     DSR_PUBLIC_INTAKE_ENABLED: z.stringbool().default(false),
-    // The nightly sweep that binds the sealed values ALREADY STORED to their rows (Step 7.3-S18) is off until the owner turns it on, once every
-    // replica of the worker is the build that opens a bound value: a worker of the build before cannot open one, and it fails the delivery of a
-    // webhook for good. Only the worker reads it. The api binds new and re-created secrets (a webhook created, a secret rotated) whatever this says, so the worker goes out first even with this off. Turning it off again is not a way back to an older build.
-    SEALED_BINDING_SWEEP_ENABLED: z.stringbool().default(false),
+    // Binds the sealed values to their rows (Step 7.3-S18): with it ON the columns that are bound by this switch are WRITTEN with their associated
+    // data (the api and the worker) and the nightly sweep binds what is stored already (the worker). With it OFF, the default, nothing is written
+    // bound and the sweep queues nothing, so the build can be rolled out in any order. A replica of a build before the binding cannot open a
+    // bound value: turn it on only when no replica of the api or of the worker is left from before, and know that after values were bound there is
+    // no way back to an older build (docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md). Before 2026-11-29 it was called SEALED_BINDING_SWEEP_ENABLED
+    SEALED_BINDING_ENABLED: z.stringbool().default(false),
     // The daily cleanup deletes the answers to the cookie banner older than `PlatformCleanup.COOKIE_CONSENT_RETENTION_DAYS` only with this on.
     // It is off until the owner decides the window: the sweep destroys evidence of consent for good (Step 7.2-K2)
     COOKIE_CONSENT_RETENTION_ENABLED: z.stringbool().default(false),

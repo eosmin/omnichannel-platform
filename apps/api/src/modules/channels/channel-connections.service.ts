@@ -530,7 +530,10 @@ export class ChannelConnectionsService {
       // Sealed here and not in the transaction: what cannot be written as JSON, or is too large, is
       // refused as what it is, a plugin that answered badly. Bound to the row that will hold it: the id of a row to be made is chosen here, and
       // the one of a row that exists is only known inside the transaction (it is sealed again there, from the same credentials)
-      sealed = this.cipher.seal(result.credentials, channelCredentialsAad(storeId, newRowId))
+      sealed = this.cipher.sealBindable(
+        result.credentials,
+        channelCredentialsAad(storeId, newRowId)
+      )
     } catch (error) {
       throw this.providerRefusal(error, pluginId, storeId)
     }
@@ -610,7 +613,10 @@ export class ChannelConnectionsService {
           credentials:
             existing === null
               ? sealed
-              : this.cipher.seal(result.credentials, channelCredentialsAad(storeId, existing.id)),
+              : this.cipher.sealBindable(
+                  result.credentials,
+                  channelCredentialsAad(storeId, existing.id)
+                ),
           // Last, so that a plugin cannot say how it was connected through the login
           metadata: authMethod === undefined ? result.metadata : { ...result.metadata, authMethod },
           lastError: null,
@@ -808,7 +814,7 @@ export class ChannelConnectionsService {
           ChannelHealthLimits.PROVIDER_TIMEOUT_MS
         )
       )
-      sealed = this.cipher.seal(result.credentials, channelCredentialsAad(storeId, row.id))
+      sealed = this.cipher.sealBindable(result.credentials, channelCredentialsAad(storeId, row.id))
     } catch (error) {
       throw this.providerRefusal(error, row.pluginId, storeId, 'token update refused')
     }
@@ -1133,7 +1139,7 @@ export class ChannelConnectionsService {
         where: { id: connectionId, storeId, status: { not: ChannelConnectionStatus.DISCONNECTED } },
         data: {
           status: ChannelConnectionStatus.DISCONNECTED,
-          credentials: this.cipher.seal({}, channelCredentialsAad(storeId, connectionId)),
+          credentials: this.cipher.sealBindable({}, channelCredentialsAad(storeId, connectionId)),
           lastError: null
         }
       })

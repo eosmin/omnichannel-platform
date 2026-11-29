@@ -95,6 +95,18 @@ describe('ChannelContextFactory', () => {
       )
     })
 
+    it('gives a copy of the credentials in hand as a stored read would: through JSON', () => {
+      const held = { token: 'held', at: new Date(0), gone: undefined }
+      const context = factory.contextOf({
+        storeId: 'store-1',
+        connectionId: 'acct-1',
+        credentials: held,
+        metadata: {}
+      })
+      expect(context.credentials).toEqual({ token: 'held', at: '1970-01-01T00:00:00.000Z' })
+      expect(context.credentials).not.toBe(held)
+    })
+
     it('gives the context of credentials that are in hand, without opening anything', () => {
       const context = factory.contextOf({
         storeId: 'store-1',

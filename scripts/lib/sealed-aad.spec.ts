@@ -27,6 +27,13 @@ describe('the ratchet of the seals without associated data', () => {
     expect(countOf('// cipher.seal(x)\n/* cipher.seal(y) */\nconst a = 1')).toBe(0)
   })
 
+  it('counts a call that passes the literal undefined as the data, and one through an element access', () => {
+    expect(countOf('cipher.seal(x, undefined)')).toBe(1)
+    expect(countOf("cipher['seal'](x)")).toBe(1)
+    expect(countOf('cipher?.sealText(x, undefined)')).toBe(1)
+    expect(countOf('cipher.seal(x, aad)')).toBe(0)
+  })
+
   it('does not count a call that merely contains the word', () => {
     expect(countOf('ledger.unseal(x)\nsealed(x)\nthis.sealCommandSecret(x)')).toBe(0)
   })

@@ -212,7 +212,10 @@ export class ChannelOAuthService {
       ...(record.connectionId === undefined ? {} : { connectionId: record.connectionId }),
       // Bound to the store and to the id of the session: the sealed token of another session does not open here
       sealed: this.cipher
-        .seal({ userToken }, sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, storeId, sessionId))
+        .sealBindable(
+          { userToken },
+          sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, storeId, sessionId)
+        )
         .toString('base64')
     })
     return this.back(storeId, { session: sessionId })

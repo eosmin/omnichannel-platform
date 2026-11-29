@@ -165,23 +165,33 @@ except the backup.
 
 A sealed value can carry, in its authentication tag, the table column, the tenant and the row it belongs to (the "associated data"). A value
 copied to another row, another store or another column then does not open. The binding is done in steps, one column at a time; this section is
-the procedure for the ones that exist. Today: the secret of the webhooks of a store (`Webhook.secret`).
+the procedure for the ones that exist. Today: the secret of the webhooks of a store, the credentials of the connections of the channels and the
+token of the session of the login with a provider (the next PRs of the step add the carriers, the plugins and the fiscal values).
 
-**What you must know first.** A worker of a build older than the one that introduces a column's binding cannot open a bound value of that column:
-it reads it as an unreadable secret and the delivery is lost without a retry (and a webhook that fails often turns itself off). **There is no way
-back**: after the first bound secret, going back to an older build leaves those secrets unreadable; the way out is forward.
+**One switch.** `SEALED_BINDING_ENABLED` (env of the api AND of the worker; `false` by default everywhere; it was called
+`SEALED_BINDING_SWEEP_ENABLED` in the first PR of the step, which nobody had deployed: a deployment that has the old name in its secrets must replace it, the old one is ignored and reads as off). While it is OFF nothing is written bound: the columns
+are written as they always were, and the nightly sweep queues nothing. Turned ON, the api and the worker write those columns bound to their rows,
+and the worker's sweep (05:15 UTC) binds what is stored already.
 
-1. **Deploy the worker first, even with the switch off.** The new api binds every secret it creates or rotates, from the moment it runs and whatever the switch says, so "worker first" is obligatory before the api, not only before the switch. Roll out the new worker image on its own and wait until no replica of the previous build is running (the list of
-   replicas of the worker shows only the new image). Only then roll out the api. A gradual deploy that keeps old worker replicas loses webhook
-   events; do not cross 05:15 UTC with old replicas up.
-2. **Check there is no old worker.** Confirm in the platform that every worker replica reports the new build. If one is still old, stop here.
-3. **Turn the sweep on.** Set `SEALED_BINDING_SWEEP_ENABLED=true` in the env of the worker only (the api ignores it, it needs no copy there) and restart the worker. The sweep runs every
-   night at 05:15 UTC and binds what is stored already; it reads a bound value without opening it, and writes only what changed (compare-and-swap).
+**What to know first.** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
+worker would read the secret of a webhook as unreadable and lose the delivery without a retry (a webhook that fails often turns itself off), and
+would fail the sends and the health checks of a channel (messages lost, the connection can be marked in error); an old api replica would not open a
+session of the login. **There is no way back to an older build once values were bound**; the way out is forward. Before turning the switch on there
+is: the build with the switch off writes exactly what the old build wrote.
+
+1. **Roll out the new build in EVERY replica, with the switch OFF.** In any order, api and worker: with the switch off nothing is bound, so
+   an old and a new replica running together are both safe.
+2. **Check that no replica of the old build is left**, in the api and in the worker (every replica reports the new build). If one is left, stop here.
+3. **Turn the switch ON** in the env of the api and of the worker and restart them. From now on new and changed values are written bound, and the
+   sweep binds what is stored, every night at 05:15 UTC.
 4. **Read the report.** The sweep writes one line per organization and run: `the sealed values were bound to their rows` (all done) or
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
    the data, by column; `truncated` means the run stopped at its cap and the next night goes on). Repeat the next nights until `pendingBinding`
    is empty and `failed` is `{}` in every organization.
-5. **Turn it off again** (`SEALED_BINDING_SWEEP_ENABLED=false`) when nothing is pending. It is safe to leave on: a bound value is not even opened. Turning it off stops the sweep only: it is NOT a way back to an older build, the secrets already bound stay bound.
+   While the sweep runs (05:15 UTC), an update of the token of a connection made at that very moment can answer "the connection changed while the
+   token was being checked" (the sweep sealed the row again): repeat the update.
+5. Leave it ON. Turning it off again only stops the binding of NEW writes and the sweep: it is NOT a way back to an older build, the values
+   already bound stay bound.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
 

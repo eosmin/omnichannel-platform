@@ -122,7 +122,7 @@ export class PluginChannelConnectionsService {
         where: { id: row.id, storeId: caller.storeId, status: NOT_DISCONNECTED },
         data: {
           status: ChannelConnectionStatus.DISCONNECTED,
-          credentials: this.cipher.seal({}, channelCredentialsAad(caller.storeId, row.id)),
+          credentials: this.cipher.sealBindable({}, channelCredentialsAad(caller.storeId, row.id)),
           lastError: null
         }
       })
@@ -213,7 +213,10 @@ export class PluginChannelConnectionsService {
           ...(reactivating
             ? {
                 status: ChannelConnectionStatus.ACTIVE,
-                credentials: this.cipher.seal({}, channelCredentialsAad(storeId, existing.id)),
+                credentials: this.cipher.sealBindable(
+                  {},
+                  channelCredentialsAad(storeId, existing.id)
+                ),
                 lastError: null,
                 lastHealthyAt: new Date(),
                 installationId
@@ -241,7 +244,7 @@ export class PluginChannelConnectionsService {
           connectionId,
           displayName: body.displayName,
           status: ChannelConnectionStatus.ACTIVE,
-          credentials: this.cipher.seal({}, channelCredentialsAad(storeId, id)),
+          credentials: this.cipher.sealBindable({}, channelCredentialsAad(storeId, id)),
           ...(body.metadata === undefined ? {} : { metadata: body.metadata }),
           lastHealthyAt: new Date(),
           installationId

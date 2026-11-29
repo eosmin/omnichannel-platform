@@ -18,6 +18,9 @@ config({ path: resolve(__dirname, '../..'), pattern: '.env.example', silent: tru
 process.env['NODE_ENV'] = 'test'
 process.env['DATABASE_URL'] = connectionUrls().app
 delete process.env['DATABASE_REPLICA_URL']
+// The suites exercise the bound path: the switch of the binding (Step 7.3-S18) is ON for them, whatever the example says (the deployments have it
+// OFF until the owner turns it on). The suites of the off path build their own cipher (tests/api/sealed-binding-switch.spec.ts)
+process.env['SEALED_BINDING_ENABLED'] = 'true'
 // One proxy in front, so that each request can come from an address of its own: the rate limit is
 // counted in a Redis that every run shares
 process.env['TRUST_PROXY_HOPS'] = '1'

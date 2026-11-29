@@ -74,7 +74,8 @@ export class ChannelContextFactory {
     return {
       storeId: held.storeId,
       connectionId: held.connectionId,
-      credentials: held.credentials,
+      // As a stored read gives them: through JSON, a copy the plugin cannot reach back into
+      credentials: JSON.parse(JSON.stringify(held.credentials)) as Record<string, unknown>,
       metadata: metadataSchema.catch({}).parse(held.metadata)
     }
   }
