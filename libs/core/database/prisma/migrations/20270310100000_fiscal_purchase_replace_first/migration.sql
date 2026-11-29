@@ -38,6 +38,15 @@ BEGIN
     ) THEN
       RAISE EXCEPTION 'a substitute replaces an accepted or voided invoice of the same purchase' USING ERRCODE = 'integrity_constraint_violation';
     END IF;
+    -- An invoice that replaces nothing is not made beside a live substitute of the same record (the two indexes would let it in once the
+    -- original is voided); the record is invoiced again only when no substitute is alive
+    IF TG_OP = 'INSERT' AND NEW.replaces_document_id IS NULL AND EXISTS (
+      SELECT 1 FROM fiscal_documents s
+      WHERE s.organization_id = NEW.organization_id AND s.kind = 'purchase' AND s.purchase_id = NEW.purchase_id
+        AND s.replaces_document_id IS NOT NULL AND s.status <> 'voided' AND s.id <> NEW.id
+    ) THEN
+      RAISE EXCEPTION 'an invoice that replaces nothing is not made while a substitute of the same purchase is alive' USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
     RETURN NEW;
   END IF;
   IF NOT EXISTS (

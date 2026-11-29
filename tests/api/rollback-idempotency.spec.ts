@@ -627,6 +627,13 @@ describe('Rollbacks that are safe to run twice', () => {
           `SELECT pg_get_constraintdef(oid) LIKE '%purchase%' AS allows FROM pg_constraint WHERE conname = 'chk_fiscal_documents_replaces_only_sale'`
         )
       ).rows[0]?.allows === true
+    const indexDef = async (name: string): Promise<string> =>
+      (
+        await client.query<{ def: string }>(
+          'SELECT indexdef AS def FROM pg_indexes WHERE indexname = $1',
+          [name]
+        )
+      ).rows[0]?.def ?? ''
     const triggerChecksSubstitute = async (): Promise<boolean> =>
       (
         await client.query<{ named: boolean }>(
@@ -637,6 +644,7 @@ describe('Rollbacks that are safe to run twice', () => {
     try {
       await client.query('SET LOCAL session_replication_role = replica')
       expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(true)
+      expect(await indexDef('uq_fiscal_documents_live_purchase')).toContain('replaces_document_id')
       expect(await allowsSubstitute()).toBe(true)
       expect(await triggerChecksSubstitute()).toBe(true)
       await client.query('SAVEPOINT with_substitute')
@@ -652,6 +660,10 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(sql)
       expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(false)
       expect(await hasIndex('uq_fiscal_documents_live_purchase')).toBe(true)
+      // The index of the live invoice of a record has the predicate it had before the migration: it counts the substitutes too
+      expect(await indexDef('uq_fiscal_documents_live_purchase')).not.toContain(
+        'replaces_document_id'
+      )
       expect(await allowsSubstitute()).toBe(false)
       expect(await triggerChecksSubstitute()).toBe(false)
       await client.query(sql)

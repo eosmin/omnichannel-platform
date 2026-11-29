@@ -912,7 +912,7 @@ export class FiscalDocumentsService {
         },
         select: { id: true }
       })
-      return { id: created.id }
+      return { id: created.id, storeId: old.storeId }
     }).catch((error: unknown) => {
       // Two requests for the same substitute meet a unique index: the loser is told the document was already replaced, never a fault
       if (!isUniqueViolation(error)) throw error
@@ -929,7 +929,8 @@ export class FiscalDocumentsService {
       action: AuditAction.FISCAL_DOCUMENT_REPLACED,
       actor: { userId: actor.userId },
       organizationId,
-      storeId: actor.storeId,
+      // The store of the substitute (the one of the original), not the one of the header: the trail of a store never names a document of another
+      storeId: made.storeId,
       resourceType: FiscalResourceTypes.DOCUMENT,
       resourceId: made.id,
       metadata: { replaces: id },

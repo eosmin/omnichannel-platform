@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
+import { RoleNames } from '@platform/core/auth'
 import { DatabaseNull } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -20,13 +21,14 @@ import { SIMULATOR_PROVIDER_ID, simulatorProvider } from '@platform/fiscal/simul
 
 import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
-import { seedTestContext, type TestContext } from '../helpers/context'
+import { createActor, seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 
 const OK = 200
 const CREATED = 201
 const CONFLICT = 409
+const NOT_FOUND = 404
 const ASKS_PROVIDER_ID = 'replace-first-purchase-test'
 const SECRET = 'not-a-real-signing-key-1234567890'
 const SELLER = { documentType: '2', documentNumber: '012345678', name: 'Maria Vendedora Perez' }
@@ -196,6 +198,62 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       )
     })
 
+    it('refuses while the event of an invalidation of the original was made, even with no claim held', async () => {
+      const original = await accepted()
+      await owner.fiscalDocument.update({
+        where: { id: original.documentId },
+        data: { voidEventCode: randomUUID().toUpperCase(), voidEventAt: new Date() }
+      })
+      const answer = await replaceOf(original.documentId)
+      expect(answer.status).toBe(CONFLICT)
+      expect(reasonOf(answer)).toBe(FiscalConflictReasons.VOID_IN_PROGRESS)
+    })
+
+    it('refuses when the issuer changed since the invoice was made, and makes nothing', async () => {
+      const original = await accepted()
+      await owner.fiscalIssuer.update({
+        where: { organizationId: ctx.orgA.id },
+        data: { legalName: 'Another legal name' }
+      })
+      try {
+        const answer = await replaceOf(original.documentId)
+        expect(answer.status).toBe(CONFLICT)
+        expect(
+          await owner.fiscalDocument.count({ where: { purchaseId: original.purchaseId } })
+        ).toBe(1)
+      } finally {
+        await owner.fiscalIssuer.update({
+          where: { organizationId: ctx.orgA.id },
+          data: { legalName: 'Replace Purchase Issuer' }
+        })
+      }
+    })
+
+    it('does not exist for who reaches only another store of the organization, and puts the audit row in the store of the invoice', async () => {
+      const original = await accepted()
+      const elsewhere = await createActor(owner, app, {
+        prefix,
+        name: `elsewhere${randomUUID().slice(0, 6)}`,
+        organizationId: ctx.orgA.id,
+        storeId: ctx.storeA2.id,
+        roleId: ctx.roleIds[RoleNames.ADMIN]
+      })
+      const refused = await api(app, elsewhere, ctx.storeA2).post(
+        ApiRoutes.fiscal.documents.replace(original.documentId)
+      )
+      expect(refused.status).toBe(NOT_FOUND)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId: original.purchaseId } })).toBe(
+        1
+      )
+      const made = await replaceOf(original.documentId)
+      const id = (made.body as { data: { id: string } }).data.id
+      const [entry] = await waitForAuditEntries(owner, {
+        action: AuditAction.FISCAL_DOCUMENT_REPLACED,
+        resourceId: id
+      })
+      expect(entry?.storeId).toBe(ctx.storeA.id)
+    })
+
     it('does not replace a substitute, whether or not its original was invalidated', async () => {
       const original = await accepted()
       const made = ((await replaceOf(original.documentId)).body as { data: { id: string } }).data.id
@@ -250,15 +308,30 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
             ...over
           }
         })
-      // Another original of the same record is refused; a substitute that names the first is allowed; a second substitute is refused
-      await expect(copy({})).rejects.toThrow()
-      await copy({ replacesDocumentId: mine.id })
-      await expect(copy({ replacesDocumentId: mine.id })).rejects.toThrow()
+      // The first substitute of the original is allowed (the copy is accepted, as a decided one); each of the other rows is refused by the index
+      // or the trigger that says it, by name
+      await expect(copy({})).rejects.toThrow(/uq_fiscal_documents_live_purchase\b(?!_)/)
+      const first = await copy({ replacesDocumentId: mine.id })
+      await expect(copy({ replacesDocumentId: mine.id })).rejects.toThrow(
+        /uq_fiscal_documents_replaces/
+      )
+      // A substitute of the substitute: only the index of the live substitutes says no
+      await expect(copy({ replacesDocumentId: first.id })).rejects.toThrow(
+        /uq_fiscal_documents_live_purchase_replacement/
+      )
       // A substitute of an invoice of ANOTHER record is refused by the trigger of scope
       const other = await accepted()
       await expect(
         copy({ replacesDocumentId: other.documentId, purchaseId: original.purchaseId })
       ).rejects.toThrow(/same purchase/)
+      // An invoice that replaces nothing is not made while a substitute is alive, even when the original is voided
+      await owner.fiscalDocument.update({
+        where: { id: mine.id },
+        data: { status: FiscalDocumentStatus.VOIDED, voidedAt: new Date(), voidReason: 'fixture' }
+      })
+      await expect(copy({ status: FiscalDocumentStatus.QUEUED })).rejects.toThrow(
+        /substitute of the same purchase is alive/
+      )
     })
   })
 
