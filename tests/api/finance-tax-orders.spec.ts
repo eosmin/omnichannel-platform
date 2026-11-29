@@ -19,11 +19,13 @@ import {
   VatSide
 } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
+import { CsvFormatId } from '@platform/core/exports'
 
 import { createPeriod, postTestEntry } from '../builders/finance'
 import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
+import { expectCsvFormat } from '../helpers/csv-format'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { type CreatedBody, type ErrorBody, ordersKit, type OrdersKit } from '../helpers/orders'
@@ -1112,6 +1114,7 @@ describe('The tax of an order and the VAT report (Step 4B.3b)', () => {
         expect(response.status).toBe(OK)
         expect(response.headers['content-type']).toContain('text/csv')
         expect(response.headers['content-disposition']).toContain('vat-2027-03-01-2027-03-31.csv')
+        expectCsvFormat(response, CsvFormatId.FINANCE_VAT_REPORT)
         const lines = response.text.replace('﻿', '').trim().split('\r\n')
         expect(lines[0]).toBe('month,side,kind,rate_bps,base_cents,tax_cents,documents')
         // The rows, the balance of each month, and one warning line for each thing the report counted apart

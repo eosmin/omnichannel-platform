@@ -4,7 +4,7 @@ import type { Response } from 'express'
 import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
-import { ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -17,6 +17,7 @@ import {
 } from '../tenancy'
 import type { ResolvedTenant } from '../tenancy'
 
+import { attachment } from './finance-csv-format'
 import { marginCsv } from './finance-margin.csv'
 import { FinanceMarginService, type MarginView } from './finance-margin.service'
 import { type FlowQuery, marginQuerySchema } from './finance-reports.schemas'
@@ -49,6 +50,7 @@ export class FinanceMarginController {
   @NoTenantTransaction(
     'reads the orders of every store of the organization: the service opens the context of the organization itself, because the one of the request holds the store of the header alone'
   )
+  @NoStore()
   @Get(ApiRoutes.finance.reports.marginCsv)
   async csv(
     @CurrentOrganization() organization: Organization,
@@ -59,13 +61,7 @@ export class FinanceMarginController {
     @Res({ passthrough: true }) res: Response
   ): Promise<string> {
     const rows = await this.margin.marginCsvRows(organization.id, query, actorOf(user, store, req))
-    res.setHeader('Content-Type', ExportContentTypes.CSV)
-    res.setHeader(
-      'Content-Disposition',
-      `attachment; filename="margin-${query.from}-${query.to}.${ExportFileExtensions.CSV}"`
-    )
-    // A financial file is not kept by a shared cache
-    res.setHeader('Cache-Control', 'no-store')
+    attachment(res, `margin-${query.from}-${query.to}`, CsvFormatId.FINANCE_MARGIN)
     return marginCsv(rows)
   }
 }
