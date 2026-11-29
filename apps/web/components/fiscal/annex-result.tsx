@@ -10,6 +10,7 @@ import { AppPaths } from '@platform/api-client'
 import {
   type AnnexFailure,
   AnnexFailureKinds,
+  type AnnexRefusalTarget,
   AnnexRefusalTargets
 } from '../../lib/fiscal/annex-error'
 import type { AnnexNotice } from '../../lib/fiscal/annex-notices'
@@ -50,10 +51,9 @@ export function AnnexSaved({
 }
 
 // Where each kind of refusal is fixed, and the words that say so; a refusal with no known target says nothing about it
-const NO_TARGET = 'none'
 const FIXES: Readonly<
   Record<
-    string,
+    AnnexRefusalTarget,
     {
       todo: 'refused.whatToDo' | 'refused.whatToDoExcludedSubject'
       link: 'refused.purchasesLink' | 'refused.excludedSubjectLink'
@@ -78,7 +78,7 @@ export function AnnexFailed({ failure }: { failure: AnnexFailure }): ReactElemen
   const generic = useErrorText()
   const box = 'flex flex-col gap-2 rounded-md border border-destructive/40 p-3 text-sm'
   if (failure.kind === AnnexFailureKinds.REFUSED) {
-    const fix = FIXES[failure.target ?? NO_TARGET] ?? null
+    const fix = failure.target === null ? null : FIXES[failure.target]
     const body =
       failure.code === null
         ? t('refused.generic')

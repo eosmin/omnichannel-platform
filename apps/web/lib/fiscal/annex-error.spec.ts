@@ -1,5 +1,9 @@
 import { ApiError } from '@platform/api-client'
-import { FiscalAnnexRefusals, FiscalConflictReasons } from '@platform/core/domain'
+import {
+  type FiscalAnnexRefusal,
+  FiscalAnnexRefusals,
+  FiscalConflictReasons
+} from '@platform/core/domain'
 
 import {
   AnnexFailureKinds,
@@ -84,6 +88,31 @@ describe('the refusals of a provider', () => {
     for (const code of Object.values(FiscalAnnexRefusals)) {
       const failure = refused(code)
       expect(failure.kind === AnnexFailureKinds.REFUSED && failure.code).toBe(code)
+    }
+  })
+
+  // Written out on purpose: a code that moves from one list to the other must change here too
+  const EXPECTED: Readonly<Record<FiscalAnnexRefusal, string>> = {
+    [FiscalAnnexRefusals.PURCHASE_DOCUMENT_MISSING]: AnnexRefusalTargets.RECEIPTS,
+    [FiscalAnnexRefusals.PURCHASE_LINES_INCONSISTENT]: AnnexRefusalTargets.RECEIPTS,
+    [FiscalAnnexRefusals.PURCHASE_DOCUMENT_INVALID]: AnnexRefusalTargets.RECEIPTS,
+    [FiscalAnnexRefusals.PURCHASE_SUPPLIER_INVALID]: AnnexRefusalTargets.RECEIPTS,
+    [FiscalAnnexRefusals.PURCHASE_AMOUNTS_INVALID]: AnnexRefusalTargets.RECEIPTS,
+    [FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_UNREADABLE]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+    [FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_INVALID]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+    [FiscalAnnexRefusals.EXCLUDED_SUBJECT_DOCUMENT_INVALID]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+    [FiscalAnnexRefusals.EXCLUDED_SUBJECT_AMOUNTS_INVALID]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+    [FiscalAnnexRefusals.EXCLUDED_SUBJECT_CLASSIFICATION_INVALID]:
+      AnnexRefusalTargets.EXCLUDED_SUBJECT
+  }
+
+  it('sends every refusal to the list that fixes it', () => {
+    for (const code of Object.values(FiscalAnnexRefusals)) {
+      const failure = refused(code)
+      expect([code, failure.kind === AnnexFailureKinds.REFUSED && failure.target]).toEqual([
+        code,
+        EXPECTED[code]
+      ])
     }
   })
 
