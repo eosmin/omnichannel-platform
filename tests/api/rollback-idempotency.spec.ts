@@ -964,14 +964,17 @@ describe('Rollbacks that are safe to run twice', () => {
       )
     const table = (): Promise<number> =>
       count(`SELECT (to_regclass('excluded_subject_seller_index_decisions') IS NOT NULL)::int AS n`)
-    // The guard reads the rows of every organization: a decision that another suite left makes the second case wrong. Say so
+    // The guards read the rows of every organization: a decision, a seller request or a decided mark that another suite left makes the cases wrong
+    // (the one of 20270228100000 reads the last two). Say so
     beforeAll(async () => {
       const left = await count(
-        `SELECT count(*)::int AS n FROM excluded_subject_seller_index_decisions`
+        `SELECT ((SELECT count(*) FROM excluded_subject_seller_index_decisions)
+               + (SELECT count(*) FROM data_subject_requests WHERE type = 'excluded_subject_seller')
+               + (SELECT count(*) FROM excluded_subject_seller_index_marks WHERE settled_at IS NOT NULL))::int AS n`
       )
       if (left !== 0) {
         throw new Error(
-          `${left} decision(s) of the seller index of another suite are in the database: they must be cleaned up by that suite`
+          `${left} decision(s), seller request(s) or decided mark(s) of another suite are in the database: they must be cleaned up by that suite`
         )
       }
     })
@@ -1001,6 +1004,65 @@ describe('Rollbacks that are safe to run twice', () => {
         expect(await writesHistory()).toBe(1)
       } finally {
         await client.query('ROLLBACK')
+      }
+    })
+
+    // The backfill of the migration, run as written in the file (the statement is cut out of it) over marks that were decided in the form the function
+    // writes and one fixed by hand with free text: the first is copied as it is, the second becomes `legacy_reason`, and nothing stops the migration
+    it('copies the decided marks to the history and gives a free-text reason the code `legacy_reason`', async () => {
+      const migration = readFileSync(
+        join(
+          __dirname,
+          '../../libs/core/database/prisma/migrations/20270312100000_seller_index_decision_history/migration.sql'
+        ),
+        'utf8'
+      )
+      const start = migration.indexOf('INSERT INTO excluded_subject_seller_index_decisions')
+      const backfill = migration.slice(
+        start,
+        migration.indexOf('settled_at IS NOT NULL;', start) + 'settled_at IS NOT NULL;'.length
+      )
+      expect(start).toBeGreaterThan(-1)
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
+           VALUES ('rb-bf', 'p-ok', 'key_mismatch', 'u1', now(), 'key_lost', 's12345678'),
+                  ('rb-bf', 'p-odd', 'key_mismatch', 'u2', now(), 'Key lost, by hand!', 's12345678'),
+                  ('rb-bf', 'p-open', 'key_mismatch', NULL, NULL, NULL, NULL)`
+        )
+        await client.query(backfill)
+        const rows = await client.query<{ purchase_id: string; reason: string }>(
+          `SELECT purchase_id, reason FROM excluded_subject_seller_index_decisions WHERE organization_id = 'rb-bf' ORDER BY purchase_id`
+        )
+        expect(rows.rows).toEqual([
+          { purchase_id: 'p-odd', reason: 'legacy_reason' },
+          { purchase_id: 'p-ok', reason: 'key_lost' }
+        ])
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    // A settle in flight holds the marks and waits for the history: the rollback takes the marks FIRST (it waits for the settle to end), never the
+    // history first (a deadlock). A connection that holds the marks makes the rollback wait, which only the lock of the marks does
+    it('waits for a holder of the marks before it takes the history (the order of the settle)', async () => {
+      const holder = new pg.Client({ connectionString: connectionUrls().owner })
+      await holder.connect()
+      try {
+        await holder.query('BEGIN')
+        await holder.query('LOCK TABLE excluded_subject_seller_index_marks IN ROW EXCLUSIVE MODE')
+        await client.query('BEGIN')
+        try {
+          await client.query("SET LOCAL lock_timeout = '300ms'")
+          await expect(client.query(sql)).rejects.toMatchObject({ code: '55P03' })
+        } finally {
+          await client.query('ROLLBACK')
+        }
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined)
+        await holder.end()
       }
     })
 

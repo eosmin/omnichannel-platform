@@ -11,6 +11,11 @@ DECLARE
 BEGIN
   -- Dynamic, so a second run (the table is gone) is not planned against a table that does not exist
   IF to_regclass('public.excluded_subject_seller_index_decisions') IS NOT NULL THEN
+    -- The same order as `fiscal_settle_unreadable_seller` (the marks, then the history): a settle in flight holds the marks and waits for the history,
+    -- so taking the history first would be a deadlock. The marks go first and the rollback waits for the settle to end
+    IF to_regclass('public.excluded_subject_seller_index_marks') IS NOT NULL THEN
+      EXECUTE 'LOCK TABLE public.excluded_subject_seller_index_marks IN SHARE ROW EXCLUSIVE MODE';
+    END IF;
     -- No decision is written between the check and the DROP below (the lock lasts until the rollback ends): a person who settles meanwhile waits
     EXECUTE 'LOCK TABLE public.excluded_subject_seller_index_decisions IN ACCESS EXCLUSIVE MODE';
     EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.excluded_subject_seller_index_decisions)' INTO held;

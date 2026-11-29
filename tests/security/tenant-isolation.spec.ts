@@ -2404,6 +2404,7 @@ const resources: IsolationResource[] = [
       await owner.$executeRaw`
         INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code)
         SELECT organization_id, id, 'key_mismatch' FROM excluded_subject_purchases WHERE id = ${made.id}`
+      // A fixture only: the mark stays undecided while the history holds a decision, a state the function never creates (it writes both at once)
       await owner.$executeRaw`
         INSERT INTO excluded_subject_seller_index_decisions (id, organization_id, purchase_id, key_id, reason, decided_by, decided_at)
         SELECT gen_random_uuid()::text, organization_id, id, 's00000001', 'key_lost', 'fixture-user', now() AT TIME ZONE 'UTC'
