@@ -45,9 +45,7 @@ export const STORE_CONTEXT_WRITES_ALLOWED: Readonly<Record<string, number>> = {}
 
 // References to AuditService.logRefused (denials only), per file. Same rule: it can only shrink. Its own declaration is not a use.
 export const LOG_REFUSED_CALLERS: Readonly<Record<string, number>> = {
-  'apps/api/src/modules/plugins/plugin-denial-audit.ts': 1,
-  // A lookup of a seller's data that finds nobody ends in a 404 (the same refusal the request rolls back): the attempt stays on record, with no data
-  'apps/api/src/modules/compliance/dsr-seller.service.ts': 1
+  'apps/api/src/modules/plugins/plugin-denial-audit.ts': 1
 }
 
 // Files of apps/api and libs that call `.add(` / `.addBulk(` on a queue OUTSIDE afterCommitStep, with how many, and why that is safe

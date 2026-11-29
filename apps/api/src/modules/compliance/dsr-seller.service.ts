@@ -267,9 +267,7 @@ export class DsrSellerService {
       throw error
     })
     if (outcome === null) {
-      // A refusal that must stay on record: the request fails with a 404, which rolls back the transaction of the request and with it any entry
-      // written through `log`; `logRefused` writes on a transaction of its own (no data of the seller, no id)
-      this.audit.logRefused({
+      this.audit.log({
         action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
         actor: { userId: actor.userId },
         organizationId,
