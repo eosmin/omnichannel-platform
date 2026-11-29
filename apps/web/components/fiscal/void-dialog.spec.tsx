@@ -112,6 +112,20 @@ describe('the dialog that voids a fiscal document, for the invoice of an exporte
     })
   })
 
+  it('says the 403 of the rectification in its own words', async () => {
+    mockVoid
+      .mockRejectedValueOnce(exportedRefusal())
+      .mockRejectedValueOnce(new ApiError(403, 'permission_denied', 'no'))
+    renderDialog()
+    fillReason()
+    submit()
+    fireEvent.change(await screen.findByLabelText('rectify.reason.label'), {
+      target: { value: PurchaseRectificationReasons.DATA_ENTRY_ERROR }
+    })
+    submit()
+    expect((await screen.findByText('rectify.forbidden')).getAttribute('role')).toBe('alert')
+  })
+
   it('does not turn any other refusal into a rectification, and does not retry a 403', async () => {
     mockVoid.mockRejectedValueOnce(new ApiError(403, 'permission_denied', 'no'))
     renderDialog()

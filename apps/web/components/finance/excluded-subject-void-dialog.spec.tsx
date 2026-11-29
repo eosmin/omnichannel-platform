@@ -175,6 +175,22 @@ describe('the dialog that voids a purchase from an excluded subject', () => {
     expect(screen.queryByLabelText('void.rectify.reason.label')).toBeNull()
   })
 
+  it('says the 403 of the second send, the rectification, in its own words', async () => {
+    mockVoid
+      .mockRejectedValueOnce(exportedRefusal())
+      .mockRejectedValueOnce(new ApiError(403, 'permission_denied', 'no'))
+    renderDialog()
+    choose(ExcludedSubjectVoidReasons.CORRECTION)
+    submit()
+    fireEvent.change(await screen.findByLabelText('void.rectify.reason.label'), {
+      target: { value: PurchaseRectificationReasons.ACCOUNTANT_INSTRUCTION }
+    })
+    submit('void.rectify.submit')
+    const alert = await screen.findByText('void.rectify.forbidden')
+    expect(alert.getAttribute('role')).toBe('alert')
+    expect(screen.queryByText('void.forbidden')).toBeNull()
+  })
+
   it.each([ExcludedSubjectConflicts.RECORD_VOIDED, ExcludedSubjectConflicts.HAS_LIVE_INVOICE])(
     'says the conflict %s with its own text',
     async code => {

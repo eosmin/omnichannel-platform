@@ -35,23 +35,42 @@ export function ExcludedSubjectVoidDialog({
   purchaseId,
   day,
   open,
+  onVoidedFocus,
   onOpenChange
 }: {
   purchaseId: string
   // The day of the purchase as the list shows it: the dialog says nothing else about the record (never the seller)
   day: string
   open: boolean
+  // Where the focus goes when the dialog closes after the record was voided: the button of its row is gone, so the opener no longer exists
+  onVoidedFocus?: () => void
   onOpenChange: (open: boolean) => void
 }): ReactElement {
   const t = useTranslations('finance.purchases.excludedSubject.void')
+  const voided = useRef(false)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={event => {
+          if (!voided.current || onVoidedFocus === undefined) return
+          event.preventDefault()
+          onVoidedFocus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description', { day })}</DialogDescription>
         </DialogHeader>
-        {open ? <VoidForm purchaseId={purchaseId} onDone={() => onOpenChange(false)} /> : null}
+        {open ? (
+          <VoidForm
+            purchaseId={purchaseId}
+            onVoided={() => {
+              voided.current = true
+            }}
+            onDone={() => onOpenChange(false)}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )
@@ -59,9 +78,11 @@ export function ExcludedSubjectVoidDialog({
 
 function VoidForm({
   purchaseId,
+  onVoided,
   onDone
 }: {
   purchaseId: string
+  onVoided: () => void
   onDone: () => void
 }): ReactElement {
   const t = useTranslations('finance.purchases.excludedSubject')
@@ -119,6 +140,7 @@ function VoidForm({
       {
         onSuccess: () => {
           toast.success(t('void.done'))
+          onVoided()
           onDone()
         },
         onError: error => {
@@ -134,7 +156,8 @@ function VoidForm({
             known !== null
               ? t(known.key as 'conflicts.purchase_record_voided')
               : error instanceof ApiError && error.status === HttpStatusCodes.FORBIDDEN
-                ? t('void.forbidden')
+                ? // The second send, the rectification, asks for the fiscal permission in every store: its refusal says so
+                  t(exported === null ? 'void.forbidden' : 'void.rectify.forbidden')
                 : errorText(error)
           )
         },
