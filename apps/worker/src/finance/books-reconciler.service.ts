@@ -14,7 +14,8 @@ import {
   FiscalDocumentStatus,
   PartyType,
   ReconciliationMatchStatus,
-  RemittanceStatus
+  RemittanceStatus,
+  SaleRecognition
 } from '@platform/core/domain'
 import {
   type CarrierReceivableDifference,
@@ -27,6 +28,8 @@ export interface BooksReconcileReport {
   carrierReceivable: { connectionId: string; differenceCents: number }[]
   counts: Record<Exclude<BooksFindingKind, BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE>, number>
 }
+
+const NOT_COMPARABLE = Symbol('not comparable')
 
 interface CarrierRow {
   connection_id: string
@@ -79,13 +82,15 @@ export class BooksReconciler {
     }
 
     const differences = await attempt(BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE, () =>
-      this.carrierReceivable(organizationId)
+      this.carrierReceivableIfComparable(organizationId)
     )
-    const carrierReceivable = (differences ?? []).map(row => ({
+    const carrierReceivable = (
+      differences === null || differences === NOT_COMPARABLE ? [] : differences
+    ).map(row => ({
       connectionId: row.connectionId,
       differenceCents: Number(row.differenceCents)
     }))
-    if (differences !== null) {
+    if (differences !== null && differences !== NOT_COMPARABLE) {
       set(BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE, differences.length)
       for (const row of differences) {
         this.logger.warn(
@@ -145,8 +150,31 @@ export class BooksReconciler {
     return { carrierReceivable, counts }
   }
 
+  // The books recognize the sale of a cash-on-delivery order when it is SHIPPED or when it is DELIVERED (`recognizeSaleOn`, default delivered).
+  // The guides that say what is open are the delivered ones (`pending_remittance`, `discrepancy`), so when the sale is recognized at shipping
+  // every guide in transit has its receivable and no open guide to match: the comparison would be a permanent difference. It is not made
+  // for such an organization, and the gauge of the kind is left alone (it says nothing instead of a number that means nothing).
+  private async carrierReceivableIfComparable(
+    organizationId: string
+  ): Promise<CarrierReceivableDifference[] | typeof NOT_COMPARABLE> {
+    const settings = await this.prisma.client.financeSettings.findUnique({
+      where: { organizationId },
+      select: { recognizeSaleOn: true }
+    })
+    // No books set up: there is no receivable to compare either
+    if (settings === null) return []
+    if (settings.recognizeSaleOn === String(SaleRecognition.SHIPPED)) {
+      this.logger.info(
+        { organizationId },
+        'the receivable of the carriers is not compared: the sale is recognized when it ships'
+      )
+      return NOT_COMPARABLE
+    }
+    return this.carrierReceivable(organizationId)
+  }
+
   // What the books say each carrier owes (debits less credits of the receivable account, by the carrier named on the line) against what its open
-  // guides say: a delivered guide the carrier has not remitted (or remitted short) is expected less what the CONFIRMED remittances cleared of it (a voided one gave the receivable back, as the posting of a later remittance reads it). A
+  // guides say: a delivered guide the carrier has not remitted (or remitted short) is what it had to collect (`cod_amount_cents`, the gross the entries of E3, E5 and E7 work on; `cod_expected_cents` is net of the fee and would not match what a remittance that deducted it cleared) less what the CONFIRMED remittances cleared of it (a voided one gave the receivable back, as the posting of a later remittance reads it). A
   // guide whose sale entry is still in the queue makes a difference that a later check no longer sees; one that stays is for a person.
   // [ACCOUNTANT] (4B.8b-2c): the rule for what each kind of difference means (a return settled against the carrier, a legacy line with no
   // settlement row) is the accountant's; this check only names the carriers.
@@ -162,7 +190,7 @@ export class BooksReconciler {
       GROUP BY ln.party_id`
     const open = await this.prisma.client.$queryRaw<CarrierRow[]>`
       SELECT sh.connection_id AS connection_id,
-        (SUM(sh.cod_expected_cents) - COALESCE(SUM(cl.cleared), 0))::bigint AS cents
+        (SUM(sh.cod_amount_cents) - COALESCE(SUM(cl.cleared), 0))::bigint AS cents
       FROM shipments sh
       JOIN stores st ON st.id = sh.store_id
       LEFT JOIN (
@@ -174,7 +202,7 @@ export class BooksReconciler {
         GROUP BY cs.shipment_id
       ) cl ON cl.shipment_id = sh.id
       WHERE st.organization_id = ${organizationId}
-        AND sh.cod_expected_cents IS NOT NULL
+        AND sh.cod_amount_cents IS NOT NULL
         AND sh.cod_status IN (${CodStatus.PENDING_REMITTANCE}, ${CodStatus.DISCREPANCY})
       GROUP BY sh.connection_id`
     return carrierReceivableDifferences(

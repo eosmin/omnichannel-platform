@@ -13,7 +13,8 @@ import {
   FiscalDocumentStatus,
   PartyType,
   ReconciliationMatchStatus,
-  RemittanceStatus
+  RemittanceStatus,
+  SaleRecognition
 } from '@platform/core/domain'
 
 import { BooksReconciler } from '../../apps/worker/src/finance/books-reconciler.service'
@@ -75,6 +76,14 @@ describe('The read-only checks of the books', () => {
         accountId: books.accounts.liability
       }
     })
+    // An account of ANOTHER role that also names a carrier on its lines (the differences of the cash on delivery, the payable of a guide)
+    await owner.accountRoleMapping.create({
+      data: {
+        organizationId,
+        role: AccountRole.COD_DIFFERENCES,
+        accountId: books.accounts.expense
+      }
+    })
   })
   afterAll(async () => {
     await cleanUp(owner, prefix)
@@ -119,6 +128,85 @@ describe('The read-only checks of the books', () => {
     const report = await reconciler().reconcile(organizationId)
     expect(report.carrierReceivable).toEqual([{ connectionId: differing.id, differenceCents: 300 }])
     expect(lastOf(BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE)).toBe(1)
+  })
+
+  it('reads the net of the receivable account and nothing from a line of another account that names the same carrier', async () => {
+    const connection = await createCarrierConnection(owner, { storeId, prefix: 'NET1' })
+    await createShipment(owner, {
+      storeId,
+      connectionId: connection.id,
+      codAmountCents: 3000,
+      codStatus: CodStatus.PENDING_REMITTANCE,
+      codExpectedCents: 3000
+    })
+    // The sale debits 50.00 and a remittance (E5) credits 20.00: the books owe 30.00, the guide too. Reading only the debits says 50.00
+    await receivable(connection.id, 5000)
+    await postTestEntry(owner, {
+      organizationId,
+      periodId: books.periodId,
+      idempotencyKey: `books-reconciler:${randomUUID()}`,
+      lines: [
+        {
+          accountId: books.accounts.liability,
+          creditCents: 2000,
+          partyType: PartyType.CARRIER_CONNECTION,
+          partyId: connection.id
+        },
+        { accountId: books.accounts.cash, debitCents: 2000 }
+      ]
+    })
+    // A line of an account of ANOTHER role that names the same carrier is not the receivable
+    await postTestEntry(owner, {
+      organizationId,
+      periodId: books.periodId,
+      idempotencyKey: `books-reconciler:${randomUUID()}`,
+      lines: [
+        {
+          accountId: books.accounts.expense,
+          debitCents: 700,
+          partyType: PartyType.CARRIER_CONNECTION,
+          partyId: connection.id
+        },
+        { accountId: books.accounts.cash, creditCents: 700 }
+      ]
+    })
+    const report = await reconciler().reconcile(organizationId)
+    expect(report.carrierReceivable.map(row => row.connectionId)).not.toContain(connection.id)
+  })
+
+  it('does not compare the carriers of an organization that recognizes the sale when it ships', async () => {
+    const connection = await createCarrierConnection(owner, { storeId, prefix: 'SHP1' })
+    // In transit: the books already owe nothing of it to the guides' side, and the receivable exists since the sale shipped
+    await createShipment(owner, {
+      storeId,
+      connectionId: connection.id,
+      codAmountCents: 1200,
+      codStatus: CodStatus.NOT_DELIVERED
+    })
+    await receivable(connection.id, 1200)
+    const before = gauge.length
+    await owner.financeSettings.update({
+      where: { organizationId },
+      data: { recognizeSaleOn: SaleRecognition.SHIPPED }
+    })
+    try {
+      const report = await reconciler().reconcile(organizationId)
+      expect(report.carrierReceivable).toEqual([])
+      // It says nothing about the kind instead of a number that means nothing
+      expect(
+        gauge
+          .slice(before)
+          .some(row => row.labels.kind === BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE)
+      ).toBe(false)
+    } finally {
+      await owner.financeSettings.update({
+        where: { organizationId },
+        data: { recognizeSaleOn: SaleRecognition.DELIVERED }
+      })
+    }
+    // Back to delivered, the guide in transit is not open and the books hold its receivable: that is a difference again
+    const again = await reconciler().reconcile(organizationId)
+    expect(again.carrierReceivable.map(row => row.connectionId)).toContain(connection.id)
   })
 
   // The posting of a remittance reads only the CONFIRMED ones before it: a voided one gave the receivable back, so what it cleared is not
@@ -270,6 +358,46 @@ describe('The read-only checks of the books', () => {
         journalLineId: cashLine?.id ?? '',
         status: ReconciliationMatchStatus.CONFIRMED,
         decidedBy: 'books-reconciler-suite'
+      }
+    })
+    // The second line (10.00 out) has its own movement in the books: a decision binds equal amounts
+    const secondEntry = await postTestEntry(owner, {
+      organizationId,
+      periodId: books.periodId,
+      idempotencyKey: `books-reconciler:${randomUUID()}`,
+      lines: [
+        { accountId: books.accounts.expense, debitCents: 1000 },
+        { accountId: books.accounts.cash, creditCents: 1000 }
+      ]
+    })
+    const secondCashLine = secondEntry.lines.find(line => line.accountId === books.accounts.cash)
+    // A match a person rejected, or one that was undone, does not take its line out of the count: only a confirmed one does. A decision is
+    // born confirmed or rejected; undoing is the one change it takes
+    await owner.reconciliationMatch.create({
+      data: {
+        organizationId,
+        statementLineId: lines[1]?.id ?? '',
+        journalLineId: secondCashLine?.id ?? '',
+        status: ReconciliationMatchStatus.REJECTED,
+        decidedBy: 'books-reconciler-suite'
+      }
+    })
+    const taken = await owner.reconciliationMatch.create({
+      data: {
+        organizationId,
+        statementLineId: lines[1]?.id ?? '',
+        journalLineId: secondCashLine?.id ?? '',
+        status: ReconciliationMatchStatus.CONFIRMED,
+        decidedBy: 'books-reconciler-suite'
+      },
+      select: { id: true }
+    })
+    await owner.reconciliationMatch.update({
+      where: { id: taken.id },
+      data: {
+        status: ReconciliationMatchStatus.UNDONE,
+        undoneBy: 'books-reconciler-suite',
+        undoneAt: new Date()
       }
     })
     const second = await reconciler().reconcile(organizationId)
