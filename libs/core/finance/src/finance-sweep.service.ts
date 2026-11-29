@@ -4,6 +4,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   AccountRole,
+  CodStatus,
   FinanceEventKind,
   FinancePostingFailureReason,
   FinancePostingKey,
@@ -15,6 +16,7 @@ import {
   OrderStatus,
   RemittanceStatus,
   SaleRecognition,
+  ShipmentKind,
   ShipmentStatus,
   TRANSFER_WRITE_OFF_POSTING_START,
   TransferShortageAction,
@@ -482,9 +484,7 @@ export class FinanceSweepService {
     // (debt of the plan: a payment date on the order, then the sweep heals E1 too).
 
     // E4: a guide delivered (an outbound guide or the guide of a return) with something to charge. A guide with nothing to charge posts
-    // nothing, so it is not a candidate. E7 (a write-off) is NOT swept: the action leaves no date of its own, and dating a late one by the
-    // last change of the guide could post a write-off that the opening balance already holds (a guide written off before the books and
-    // touched since); a write-off that never reached the queue is listed by the listener and a person presses "post again".
+    // nothing, so it is not a candidate.
     await this.collect(
       {
         ...common,
@@ -666,10 +666,64 @@ export class FinanceSweepService {
       },
       out
     )
-    // E14 (the refund of a return) is NOT swept either: the return keeps no date of its completion (`updatedAt` moves with any later
-    // write), and a refund recorded before E14 existed may already be booked by hand, so sweeping would post it twice. A refund that never
-    // reached the queue is on the list of failures (the listener marks it) and a person presses "post again".
-    // E8 of an order that came back as a whole with no return row is NOT swept, for the reason E7 is not: its day is the day of the job.
+    // E14: the refund of a return, by the day it was recorded (`refunded_at`). A refund from before that column has no day and is never
+    // swept: it may be booked by hand already, and dating it by `updatedAt` (which moves with any later write) could post it twice.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.orderReturn.findMany({
+            where: { ...storeOf, refundAmountCents: { gt: 0 }, refundedAt: { gte: since } },
+            select: { id: true, refundedAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: row => [
+          make(
+            FinanceSourceType.RETURN,
+            row.id,
+            FinanceEventKind.RETURN_REFUND,
+            FinancePostingKey.RETURN_REFUND(row.id),
+            row.refundedAt ?? since,
+            row.refundedAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
+    // E7: the difference of a guide written off, by the day it was written off (`written_off_at`); a write-off from before the column has
+    // no day and is never swept, for the reason E14 is not.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.shipment.findMany({
+            where: {
+              ...storeOf,
+              kind: ShipmentKind.OUTBOUND,
+              codStatus: CodStatus.WRITTEN_OFF,
+              writtenOffAt: { gte: since }
+            },
+            select: { id: true, writtenOffAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: shipment => [
+          make(
+            FinanceSourceType.SHIPMENT,
+            shipment.id,
+            FinanceEventKind.COD_WRITE_OFF,
+            FinancePostingKey.SHIPMENT_WRITE_OFF(shipment.id),
+            shipment.writtenOffAt ?? since,
+            shipment.writtenOffAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
+    // E8 of an order that came back as a whole with no return row is NOT swept: its day is the day of the job.
 
     // E9: an adjustment or a count variance
     await this.collect(

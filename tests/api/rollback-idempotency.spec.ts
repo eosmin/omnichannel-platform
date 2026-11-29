@@ -39,7 +39,9 @@ const IDEMPOTENT = [
     'fiscal_contingency_batches',
     'abandon_reason'
   ],
-  ['20270223100000_fiscal_purchase_document.rollback.sql', 'fiscal_documents', 'purchase_id']
+  ['20270223100000_fiscal_purchase_document.rollback.sql', 'fiscal_documents', 'purchase_id'],
+  ['20270316100000_finance_sweep_refund_writeoff.rollback.sql', 'order_returns', 'refunded_at'],
+  ['20270316100000_finance_sweep_refund_writeoff.rollback.sql', 'shipments', 'written_off_at']
 ] as const
 
 // The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away

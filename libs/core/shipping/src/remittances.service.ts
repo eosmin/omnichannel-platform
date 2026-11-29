@@ -558,7 +558,8 @@ export class RemittancesService {
           codStatus: CodStatus.DISCREPANCY,
           codRemittanceId: shipment.codRemittanceId
         },
-        data: { codStatus: CodStatus.WRITTEN_OFF }
+        // The day of the write-off is kept with it, for the sweep of the books (E7)
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: new Date() }
       })
       if (done.count === 0) {
         throw refusal(

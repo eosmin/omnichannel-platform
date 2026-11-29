@@ -419,12 +419,20 @@ describe('The returns of an order', () => {
         .send({ refundAmountCents: detail.totalCents + 1 })
       expect(above.status).toBe(CONFLICT)
       expect(errorOf(above).code).toBe(ErrorCodes.RETURN_REFUND_EXCEEDS_PAID)
+      expect(
+        (await owner.orderReturn.findUniqueOrThrow({ where: { id: ret.id } })).refundedAt
+      ).toBeNull()
 
       const done = await admin()
         .post(ApiRoutes.returns.complete(ret.id))
         .send({ refundAmountCents: detail.totalCents })
       expect(done.status).toBe(OK)
       expect((done.body as ReturnBody).refundAmountCents).toBe(detail.totalCents)
+      // The day the refund was recorded is kept with it, for the sweep of the books (E14); the refused one above left none
+      const refundedAt = (await owner.orderReturn.findUniqueOrThrow({ where: { id: ret.id } }))
+        .refundedAt
+      expect(refundedAt).toBeInstanceOf(Date)
+      expect(Math.abs(Date.now() - (refundedAt as Date).getTime())).toBeLessThan(60_000)
       expect(
         ((await admin().get(ApiRoutes.orders.byId(order.id))).body as OrderBody).paymentStatus
       ).toBe('REFUNDED')

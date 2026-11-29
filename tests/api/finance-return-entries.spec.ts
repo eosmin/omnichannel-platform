@@ -199,6 +199,12 @@ describe('The entries of a difference written off and of a return (Step 4B.6b-2)
       expect(
         (await owner.shipment.findUniqueOrThrow({ where: { id: guide.shipmentId } })).codStatus
       ).toBe(CodStatus.WRITTEN_OFF)
+      // The day of the write-off is kept with it, for the sweep of the books (E7)
+      const writtenOffAt = (
+        await owner.shipment.findUniqueOrThrow({ where: { id: guide.shipmentId } })
+      ).writtenOffAt
+      expect(writtenOffAt).toBeInstanceOf(Date)
+      expect(Math.abs(Date.now() - (writtenOffAt as Date).getTime())).toBeLessThan(60_000)
       const audited = await waitForAuditEntries(owner, {
         action: AuditAction.REMITTANCE_DIFFERENCE_WRITTEN_OFF,
         storeId: ctx.storeA.id,
