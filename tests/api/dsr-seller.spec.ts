@@ -698,9 +698,19 @@ describe('The data requests of the seller of a purchase from an excluded subject
       await expect(
         owner.$executeRaw`DELETE FROM excluded_subject_seller_index_marks WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
       ).rejects.toThrow(IMMUTABLE)
-      await expect(
-        owner.$executeRawUnsafe('TRUNCATE TABLE excluded_subject_seller_index_marks')
-      ).rejects.toThrow(IMMUTABLE)
+      // On a connection of its own and inside a transaction that is always rolled back: if the trigger were missing, the TRUNCATE would empty the
+      // marks of the shared database before the case failed, and now it empties nothing
+      const client = new pg.Client({ connectionString: connectionUrls().owner })
+      await client.connect()
+      try {
+        await client.query('BEGIN')
+        await expect(
+          client.query('TRUNCATE TABLE excluded_subject_seller_index_marks')
+        ).rejects.toThrow(IMMUTABLE)
+      } finally {
+        await client.query('ROLLBACK').catch(() => undefined)
+        await client.end()
+      }
       expect(await markOf(purchaseId)).toBeDefined()
     })
 
@@ -756,6 +766,18 @@ describe('The data requests of the seller of a purchase from an excluded subject
         owner.$executeRaw`UPDATE excluded_subject_seller_index_marks SET settled_at = now() AT TIME ZONE 'UTC'
          WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
       ).rejects.toThrow(/chk_seller_index_marks_settled/)
+      // A decision with every part but one: the person, or the reason, is missing
+      for (const missing of ['settled_by', 'settle_reason']) {
+        await expect(
+          owner.$executeRawUnsafe(
+            `UPDATE excluded_subject_seller_index_marks
+                SET settled_at = now() AT TIME ZONE 'UTC', settled_key_id = '${KEY_ONE}',
+                    settled_by = ${missing === 'settled_by' ? 'NULL' : `'${ctx.adminA.id}'`},
+                    settle_reason = ${missing === 'settle_reason' ? 'NULL' : `'key_lost'`}
+              WHERE organization_id = '${ctx.orgA.id}' AND purchase_id = '${purchaseId}'`
+          )
+        ).rejects.toThrow(/chk_seller_index_marks_settled/)
+      }
       for (const badKey of ['s0000001', 'S00000001', 's0000000g', 'key']) {
         await expect(decide(purchaseId, badKey, '2026-11-29 05:00:00')).rejects.toThrow(
           /chk_seller_index_marks_settled/

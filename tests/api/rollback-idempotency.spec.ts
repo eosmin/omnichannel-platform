@@ -722,12 +722,6 @@ describe('Rollbacks that are safe to run twice', () => {
   // columns and the checks go, a customer's request stays, and the second run finds it done
   describe('20270228100000_dsr_excluded_subject_seller_request.rollback.sql', () => {
     const sql = body('20270228100000_dsr_excluded_subject_seller_request.rollback.sql')
-    // The guard of the rollback reads the real rows: what another suite left (requests of sellers, decided marks) must not decide these cases. Inside
-    // the transaction that is thrown away, with the triggers off, the table is emptied of them first, so only what the case writes is seen.
-    const emptySellerRows = async (): Promise<void> => {
-      await client.query(`DELETE FROM data_subject_requests WHERE type = 'excluded_subject_seller'`)
-      await client.query(`DELETE FROM excluded_subject_seller_index_marks`)
-    }
     const count = async (query: string): Promise<number> =>
       (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
     const columns = (): Promise<number> =>
@@ -738,6 +732,20 @@ describe('Rollbacks that are safe to run twice', () => {
       count(
         `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('fiscal_flag_unreadable_seller', 'fiscal_settle_unreadable_seller', 'fiscal_claim_seller_index_alert', 'guard_seller_index_mark')`
       )
+    // The guard of the rollback reads the real rows of the table, and this suite deletes nothing it does not own (the cleanup of the suites is by
+    // id, owner or prefix): so a row of a seller request or a decided mark that another suite left makes these cases wrong. Say so, instead of
+    // failing later with a message about the migration.
+    beforeAll(async () => {
+      const left = await count(
+        `SELECT ((SELECT count(*) FROM data_subject_requests WHERE type = 'excluded_subject_seller')
+               + (SELECT count(*) FROM excluded_subject_seller_index_marks WHERE settled_at IS NOT NULL))::int AS n`
+      )
+      if (left !== 0) {
+        throw new Error(
+          `${left} seller request(s) or decided mark(s) of another suite are in the database: they must be cleaned up by that suite`
+        )
+      }
+    })
     const request = (id: string, status: string, hashLetter: string): Promise<unknown> =>
       client.query(
         `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
@@ -751,7 +759,6 @@ describe('Rollbacks that are safe to run twice', () => {
         await client.query('BEGIN')
         try {
           await client.query('SET LOCAL session_replication_role = replica')
-          await emptySellerRows()
           await request('rb-dsr-seller', status, 'a')
           await client.query('SAVEPOINT refused')
           await expect(client.query(sql)).rejects.toThrow(/archive it/)
@@ -773,7 +780,6 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('BEGIN')
       try {
         await client.query('SET LOCAL session_replication_role = replica')
-        await emptySellerRows()
         await client.query(
           `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
            VALUES ('o', 'rb-p', 'key_mismatch', 'someone', now(), 'key_lost', 's12345678')`
@@ -794,7 +800,6 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('BEGIN')
       try {
         await client.query('SET LOCAL session_replication_role = replica')
-        await emptySellerRows()
         await client.query(
           `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at)
            VALUES ('rb-dsr-customer', 'o', 's', 'erasure', 'manual_review', 'customer', now())`
