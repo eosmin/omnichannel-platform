@@ -185,6 +185,7 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'finance.balances': { step: '4B.9' },
   'finance.postings': { step: '4B.9' },
   'finance.postingRetry': { step: '4B.9' },
+  'finance.postingDismiss': { step: '4B.9' },
   'fiscal.providers': { step: '4B.9' },
   'fiscal.issuer': { step: '4B.9' },
   'fiscal.series': { step: '4B.9' },

@@ -755,6 +755,7 @@
     "FINANCE_ENTRY_RECONCILED": "This entry is reconciled with a bank statement: take the reconciliation back first",
     "FINANCE_ENTRY_ALREADY_REVERSED": "This entry was already reversed",
     "FINANCE_REOPEN_NOT_LATEST": "Only the latest closed period can be reopened",
+    "FINANCE_POSTING_NOT_DISMISSIBLE": "Only an open failure of a refunded payment can be dismissed",
     "FINANCE_OPENING_BALANCE_EXISTS": "The books already hold an opening balance: reverse it before entering another",
     "FINANCE_CLOSE_CHAIN_BROKEN": "The check of the books found the journal altered: it cannot be closed until the chain verifies again",
     "FINANCE_CLOSE_PENDING_POSTINGS": "There are postings pending or failed: retry or fix the failed ones in the list of automatic postings; the pending ones are posted by the daily sweep, then close again",
@@ -7955,7 +7956,8 @@
           "operationType": "Type of operation (code)",
           "expenseClass": "Class of the cost or expense (code)",
           "sector": "Sector (code)",
-          "costType": "Type of cost or expense (code)"
+          "costType": "Type of cost or expense (code)",
+          "choose": "Choose an option"
         },
         "lines": {
           "legend": "Concept {n}",

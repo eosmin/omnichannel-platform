@@ -489,6 +489,7 @@ export const PLUGIN_API_COVERAGE: Readonly<Record<string, PluginApiCoverage>> = 
   'finance.balances': { none: FINANCE },
   'finance.postings': { none: FINANCE },
   'finance.postingRetry': { none: FINANCE },
+  'finance.postingDismiss': { none: FINANCE },
   'fiscal.providers': { none: FINANCE },
   'fiscal.issuer': { none: FINANCE },
   'fiscal.series': { none: FINANCE },
