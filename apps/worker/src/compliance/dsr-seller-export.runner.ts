@@ -147,6 +147,9 @@ export class DsrSellerExportRunner {
       report.purged += await this.purgeExpired(organizationId, now)
     })
     await phase(async () => {
+      report.purged += await this.purgeOrphans(organizationId)
+    })
+    await phase(async () => {
       report.returned += await this.returnExhausted(organizationId)
     })
     const candidates = await this.jobContext.inOrganization(organizationId, () =>
@@ -443,7 +446,62 @@ export class DsrSellerExportRunner {
     return given.length
   }
 
-  // The object of every try a request can have made (1..MAX): the ones of tries that died with no catch (a process killed after the put) are no row's
+  // A request rejected or cancelled that NEVER ended an export has no `resultKey`, but a try that died after its put left an object (sealed with a
+  // password nobody kept, still the seller's data). Its tries are counted, so `exportAttempts > 0` finds it; once the objects are gone the count is
+  // cleared, so the next night does not look again.
+  private async purgeOrphans(organizationId: string): Promise<number> {
+    const rows = await this.jobContext.inOrganization(organizationId, () =>
+      this.prisma.transaction(tx =>
+        tx.dataSubjectRequest.findMany({
+          where: {
+            organizationId,
+            type: TYPE,
+            status: { in: [DsrStatus.REJECTED, DsrStatus.CANCELLED] },
+            resultKey: null,
+            exportAttempts: { gt: 0 }
+          },
+          orderBy: [{ completedAt: 'asc' }, { id: 'asc' }],
+          take: ComplianceConfig.DSR_EXPORT_BATCH,
+          select: { id: true }
+        })
+      )
+    )
+    let purged = 0
+    for (const row of rows) {
+      await this.deleteEveryTry(organizationId, row.id)
+      const cleared = await this.jobContext.inOrganization(organizationId, () =>
+        this.prisma.transaction(async tx => {
+          const done = await tx.dataSubjectRequest.updateMany({
+            where: {
+              id: row.id,
+              organizationId,
+              type: TYPE,
+              status: { in: [DsrStatus.REJECTED, DsrStatus.CANCELLED] },
+              resultKey: null
+            },
+            data: { exportAttempts: 0 }
+          })
+          if (done.count === 1) {
+            this.audit.log({
+              action: AuditAction.DSR_EXPORT_PURGED,
+              actor: { system: true },
+              organizationId,
+              resourceType: DsrResourceTypes.REQUEST,
+              resourceId: row.id,
+              metadata: { type: TYPE, orphan: true }
+            })
+          }
+          return done.count === 1
+        })
+      )
+      if (cleared) purged += 1
+    }
+    return purged
+  }
+
+  // The object of every try a request can have made (1..MAX). The `.catch` of `deleteObject` stays: a delete that threw here would mark FAILED an
+  // export that already ended well (the success path calls this after the commit). It costs MAX-1 deletes of keys that are not there (a request,
+  // not a hot path): the ones of tries that died with no catch (a process killed after the put) are no row's
   // `resultKey`, and they hold the seller's data (sealed with a password nobody kept, but data still). A key that is not there is not an error.
   private async deleteEveryTry(
     organizationId: string,

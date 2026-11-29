@@ -526,6 +526,23 @@ describe('The export of the data of a seller of purchases from an excluded subje
       expect(objects.has(late)).toBe(false)
     })
 
+    it('takes the object of a dead try off a request that was rejected without ever exporting', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      const id = await approvedRequest(number)
+      const orphan = StorageKeys.dsrSellerExport(id, 1)
+      objects.set(orphan, Buffer.from('the zip of a dead try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { exportAttempts: 1, status: DsrStatus.REJECTED, sellerDocumentHash: null }
+      })
+      expect(await sweep()).toMatchObject({ purged: 1 })
+      expect(objects.has(orphan)).toBe(false)
+      // Once cleared the next night does not look again
+      expect((await rowOf(id)).exportAttempts).toBe(0)
+      expect(await sweep()).toMatchObject({ purged: 0 })
+    })
+
     it('returns a request that spent every try without ending, with no approvals, and deletes the object a dead try may have left', async () => {
       const id = await approvedRequest(freshNumber())
       const keys = Array.from({ length: ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS }, (_, i) =>
