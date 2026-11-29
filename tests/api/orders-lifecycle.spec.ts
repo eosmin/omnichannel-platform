@@ -949,6 +949,23 @@ describe('The life of an order', () => {
       )
     })
 
+    it('keeps the first day of a payment recorded as complete twice, and dates one that failed first by the day it completed', async () => {
+      const { order } = await placed({ paymentMethod: 'TRANSFER' })
+      const pay = (status: string) =>
+        kit.asAdmin().post(ApiRoutes.orders.payment(order.id)).send({ method: 'TRANSFER', status })
+      const dayOf = async (): Promise<Date | null> =>
+        (await owner.order.findUniqueOrThrow({ where: { id: order.id } })).paidAt
+      expect((await pay('FAILED')).status).toBe(OK)
+      expect(await dayOf()).toBeNull()
+      expect((await pay('COMPLETED')).status).toBe(OK)
+      const first = await dayOf()
+      expect(first).toBeInstanceOf(Date)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      // The same status again (a reference added, or a repeated call) is allowed and moves nothing
+      expect((await pay('COMPLETED')).status).toBe(OK)
+      expect(await dayOf()).toEqual(first)
+    })
+
     it('leaves no day of payment on an order whose payment is not complete', async () => {
       const { order } = await placed({ paymentMethod: 'TRANSFER' })
       await kit

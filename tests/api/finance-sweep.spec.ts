@@ -699,7 +699,8 @@ describe('The sweep of the books and the guard of the close', () => {
             .map(job => job.kind)
         ).toContain(FinanceEventKind.PAYMENT)
       } finally {
-        // The other organization is left as it was (a later case needs it empty)
+        // The other organization is left as it was (a later case needs it empty). The builder gives the order only its item (deleted with it:
+        // `OrderItem.order` is `onDelete: Cascade`) and nothing was posted for it
         if (theirs !== undefined) await owner.order.deleteMany({ where: { id: theirs } })
       }
     })
