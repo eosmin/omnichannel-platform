@@ -26,7 +26,9 @@ export interface AnnexConstancy {
 // place of each one (ids and digests, never a row, a name or a figure). It makes the document of a receipt that an export held a thing that
 // cannot change quietly (the purchases refuse it, see `PurchaseReceivingService`) and it tells the accountant, on exporting the month again,
 // how many receipts changed, came in or went out of the file since the last time. It is written in the same unit as the lock that the change
-// of a document takes, so a change cannot pass the check between the read of the file and the write of its constancia.
+// of a document takes, so a change cannot pass the check between the read of the file and the write of its constancia. That holds for the
+// receipts only: for the annex 5 the records and the invoice `14` are written by routes and jobs that do not take this lock, so the check is made
+// again under it and narrows the race without closing it (the next export of the month shows what moved after it: `changed_since_export`).
 @Injectable()
 export class FiscalAnnexConstancyService {
   constructor(
@@ -147,6 +149,11 @@ export class FiscalAnnexConstancyService {
       select: { receiptId: true, updatedAt: true }
     })
     const stamps = new Map(written.map(row => [row.receiptId, row.updatedAt.toISOString()]))
+    // A receipt that came into the month after the file was read has no digest to compare: the count of the month says so
+    const total = await client.purchaseReceipt.count({
+      where: { organizationId, receivedOn: { gte: from, lt: until } }
+    })
+    if (total !== digests.length) throw this.sourceChanged()
     if (digests.some(digest => (stamps.get(digest.receiptId) ?? '-') !== digest.documentStamp)) {
       throw this.sourceChanged()
     }
@@ -182,7 +189,7 @@ export class FiscalAnnexConstancyService {
           status: true,
           voidClaimKey: true,
           voidEventCode: true,
-          updatedAt: true
+          issuedAt: true
         }
       })
       const stamps = new Map(

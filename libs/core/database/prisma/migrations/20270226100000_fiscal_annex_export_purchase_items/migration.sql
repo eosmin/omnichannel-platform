@@ -36,7 +36,8 @@ ALTER TABLE "fiscal_annex_export_purchase_items" ADD CONSTRAINT "fiscal_annex_ex
 
 -- Append-only like the rest of the constancia: the application roles read and add, never change, remove or empty it (the privileges), and nobody
 -- else either, the owner of the table included (the triggers). The worker only reads it: nothing it runs exports an annex. The function is its
--- own (not the one of the annex of purchases), so rolling either migration back never breaks the triggers of the other.
+-- own (not the one of the annex of purchases), so rolling either migration back never breaks the triggers of the other (the tables name each
+-- other: this one is rolled back first, as its rollback says).
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE fiscal_annex_export_purchase_items FROM platform_app, platform_worker;
 REVOKE INSERT ON TABLE fiscal_annex_export_purchase_items FROM platform_worker;
 

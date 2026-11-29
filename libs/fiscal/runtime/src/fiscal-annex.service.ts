@@ -38,6 +38,7 @@ import {
   type FiscalAnnexPurchase
 } from '@platform/fiscal/sdk'
 
+import { type AnnexPaging, eachAnnexPage } from './fiscal-annex-pages'
 import { splitReceiptLines } from './fiscal-annex-purchase-lines'
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
 import { fiscalDocumentUuid } from './fiscal-rules'
@@ -333,8 +334,7 @@ export class FiscalAnnexService {
           voidClaimKey: true,
           voidEventCode: true,
           issuedAt: true,
-          createdAt: true,
-          updatedAt: true
+          createdAt: true
         }
       })
     )
@@ -636,36 +636,13 @@ export class FiscalAnnexService {
     }
   }
 
-  // The pages of a query by id, one at a time, never past the cap on the documents of a file: the count is checked before a page is used, so the
-  // memory a file takes is bounded however many pages the month has. `fetch` gets the cursor of the page and `onPage` its rows
-  private async eachPage<T extends { id: string }>(
+  // The pages of a query by id (see `eachAnnexPage`), each read in one unit of the organization
+  private eachPage<T extends { id: string }>(
     organizationId: string,
-    fetch: (paging: { take: number; cursor?: { id: string }; skip?: number }) => Promise<T[]>,
+    fetch: (paging: AnnexPaging) => Promise<T[]>,
     onPage: (page: T[]) => void | Promise<void>
   ): Promise<void> {
-    let read = 0
-    let after: string | undefined
-    for (;;) {
-      const cursor = after
-      const page = await this.unit(organizationId, () =>
-        fetch({
-          take: FiscalAnnexLimits.PAGE_SIZE,
-          ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 })
-        })
-      )
-      read += page.length
-      if (read > FiscalAnnexLimits.MAX_DOCUMENTS) {
-        throw new PlatformException(
-          ErrorCodes.EXPORT_TOO_LARGE,
-          'the annex would be made from more documents than one file: narrow the month',
-          HttpStatusCodes.BAD_REQUEST
-        )
-      }
-      await onPage(page)
-      const last = page.at(-1)
-      if (page.length < FiscalAnnexLimits.PAGE_SIZE || last === undefined) return
-      after = last.id
-    }
+    return eachAnnexPage(paging => this.unit(organizationId, () => fetch(paging)), onPage)
   }
 
   private opened(documentId: string, sealed: Uint8Array | null): Record<string, unknown> {

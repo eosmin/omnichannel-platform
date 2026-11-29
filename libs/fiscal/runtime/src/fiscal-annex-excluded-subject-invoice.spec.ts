@@ -196,9 +196,14 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
       { status: FiscalDocumentStatus.QUEUED },
       { voidClaimKey: 'claim' },
       { voidEventCode: 'event' },
-      { updatedAt: new Date('2026-11-06T00:00:00Z') }
+      { issuedAt: new Date('2026-11-06T00:00:00Z') },
+      { issuedAt: null }
     ]) {
       expect(excludedSubjectInvoiceStamp(doc(extra))).not.toBe(base)
     }
+    // a write that changes none of what the file declares (a re-seal, a queue attempt) is not a change
+    expect(excludedSubjectInvoiceStamp(doc({ updatedAt: new Date('2026-12-01T00:00:00Z') }))).toBe(
+      base
+    )
   })
 })

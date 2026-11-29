@@ -20,7 +20,7 @@ const live = (extra: Record<string, unknown> = {}) => ({
   status: FiscalDocumentStatus.ACCEPTED,
   voidClaimKey: null,
   voidEventCode: null,
-  updatedAt: new Date('2026-10-05T18:00:00Z'),
+  issuedAt: new Date('2026-10-05T18:00:00Z') as Date | null,
   ...extra
 })
 
@@ -44,6 +44,7 @@ const file = (invoiceStamp: string, sha256 = sha('a')): FiscalAnnexResult => ({
 
 function setup(options: {
   total?: number
+  receipts?: number
   documents?: ReturnType<typeof live>[]
   last?: Record<string, unknown> | null
 }) {
@@ -51,6 +52,8 @@ function setup(options: {
   const client = {
     $queryRaw: () => Promise.resolve([]),
     excludedSubjectPurchase: { count: () => Promise.resolve(options.total ?? 1) },
+    purchaseReceipt: { count: () => Promise.resolve(options.receipts ?? 1) },
+    purchaseReceiptDocument: { findMany: () => Promise.resolve([]) },
     fiscalDocument: { findMany: () => Promise.resolve(options.documents ?? []) },
     fiscalAnnexExport: {
       findFirst: () => Promise.resolve(options.last ?? null),
@@ -58,6 +61,9 @@ function setup(options: {
         written.header.push(args.data)
         return Promise.resolve({ id: 'export-new' })
       }
+    },
+    fiscalAnnexExportItem: {
+      createMany: (args: { data: unknown[] }) => Promise.resolve({ count: args.data.length })
     },
     fiscalAnnexExportPurchaseItem: {
       createMany: (args: { data: unknown[] }) => {
@@ -95,10 +101,10 @@ describe('the constancia of the annex 5 under its lock', () => {
     ])
   })
 
-  it('refuses the export when the invoice moved between the read and the lock (written, held by an invalidation, made)', async () => {
+  it('refuses the export when the invoice moved between the read and the lock (issued, held by an invalidation, made)', async () => {
     const read = file(excludedSubjectInvoiceStamp(live()))
     for (const documents of [
-      [live({ updatedAt: new Date('2026-10-06T00:00:00Z') })],
+      [live({ issuedAt: new Date('2026-10-06T00:00:00Z') })],
       [live({ voidClaimKey: 'claim' })],
       [live({ status: FiscalDocumentStatus.QUEUED })],
       []
@@ -156,5 +162,23 @@ describe('the constancia of the annex 5 under its lock', () => {
       })
     ).toBeNull()
     expect(written.header).toHaveLength(0)
+  })
+
+  it('refuses the export of the annex of purchases when a receipt came into the month after the file was read', async () => {
+    const read: FiscalAnnexResult = {
+      id: 'purchases',
+      filename: 'f',
+      rows: 1,
+      content: '',
+      sourcesSha256: sha('s'),
+      sourceDigests: [{ receiptId: 'r1', sha256: sha('a'), included: true, documentStamp: '-' }]
+    }
+    const ok = setup({ receipts: 1 })
+    expect(await record(ok.service, read)).toEqual({ exportId: 'export-new', notices: {} })
+    const late = setup({ receipts: 2 })
+    await expect(record(late.service, read)).rejects.toMatchObject({
+      metadata: { reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED }
+    })
+    expect(late.written.header).toHaveLength(0)
   })
 })
