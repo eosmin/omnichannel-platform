@@ -80,6 +80,21 @@ describe('the list of the purchases from an excluded subject', () => {
     expect(buttons[1]?.getAttribute('aria-label')).toContain('2027-02-20')
   })
 
+  it('tells two purchases of the same day apart by the short id in the name of their buttons', async () => {
+    mockPage.mockResolvedValue({
+      data: [row('aaaaaaaa-1', '2027-03-01'), row('bbbbbbbb-2', '2027-03-01')],
+      nextCursor: null,
+      hasMore: false
+    })
+    renderList()
+    const names = (await screen.findAllByRole('button', { name: /^voidActionLabel/ })).map(button =>
+      button.getAttribute('aria-label')
+    )
+    expect(new Set(names).size).toBe(2)
+    expect(names[0]).toContain('aaaaaaaa')
+    expect(names[1]).toContain('bbbbbbbb')
+  })
+
   it('puts the focus on the title of the list after a purchase is voided, since its button is gone', async () => {
     mockPage
       .mockResolvedValueOnce({ data: [row('p1', '2027-03-01')], nextCursor: null, hasMore: false })

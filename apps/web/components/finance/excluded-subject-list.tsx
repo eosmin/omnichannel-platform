@@ -97,7 +97,11 @@ export function ExcludedSubjectList({ storeId }: { storeId: string }): ReactElem
                   variant="outline"
                   size="sm"
                   className="self-start sm:self-center"
-                  aria-label={t('voidActionLabel', { day: dayText(row.purchasedOn) })}
+                  aria-label={t('voidActionLabel', {
+                    day: dayText(row.purchasedOn),
+                    seller: row.seller.nameMasked ?? t('noMask'),
+                    id: row.id.slice(0, 8)
+                  })}
                   onClick={() => setVoiding({ id: row.id, day: dayText(row.purchasedOn) })}
                 >
                   {t('voidAction')}

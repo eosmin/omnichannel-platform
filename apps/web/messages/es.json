@@ -8063,7 +8063,7 @@
           "voided": "Anulado: {reason} ({date})",
           "voidAction": "Anular",
           "loadMore": "Cargar más",
-          "voidActionLabel": "Anular, compra del {day}"
+          "voidActionLabel": "Anular, compra del {day}, {seller} ({id})"
         }
       }
     },

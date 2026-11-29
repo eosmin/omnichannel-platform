@@ -43,17 +43,25 @@ export function ExcludedSubjectVoidDialog({
   day: string
   open: boolean
   // Where the focus goes when the dialog closes after the record was voided: the button of its row is gone, so the opener no longer exists
-  onVoidedFocus?: () => void
+  onVoidedFocus: () => void
   onOpenChange: (open: boolean) => void
 }): ReactElement {
   const t = useTranslations('finance.purchases.excludedSubject.void')
   const voided = useRef(false)
+  // The void goes on while the request is in flight: Escape, the overlay and the X are ignored until it ends, so its answer is always seen
+  const [busy, setBusy] = useState(false)
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={next => {
+        if (!next && busy) return
+        onOpenChange(next)
+      }}
+    >
       <DialogContent
         className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
         onCloseAutoFocus={event => {
-          if (!voided.current || onVoidedFocus === undefined) return
+          if (!voided.current) return
           event.preventDefault()
           onVoidedFocus()
         }}
@@ -65,6 +73,7 @@ export function ExcludedSubjectVoidDialog({
         {open ? (
           <VoidForm
             purchaseId={purchaseId}
+            onBusy={setBusy}
             onVoided={() => {
               voided.current = true
             }}
@@ -78,10 +87,12 @@ export function ExcludedSubjectVoidDialog({
 
 function VoidForm({
   purchaseId,
+  onBusy,
   onVoided,
   onDone
 }: {
   purchaseId: string
+  onBusy: (busy: boolean) => void
   onVoided: () => void
   onDone: () => void
 }): ReactElement {
@@ -101,7 +112,11 @@ function VoidForm({
   const [rectification, setRectification] = useState('')
   const [rectificationProblem, setRectificationProblem] = useState(false)
   const form = useRef<HTMLFormElement>(null)
-  const { reset } = voiding
+  const { reset, isPending } = voiding
+  useEffect(() => {
+    onBusy(isPending)
+    return () => onBusy(false)
+  }, [isPending, onBusy])
   // What was chosen is forgotten with the form: the mutation is reset when the dialog goes
   useEffect(() => reset, [reset])
   const focus = (field: string): void =>

@@ -8063,7 +8063,7 @@
           "voided": "Voided: {reason} ({date})",
           "voidAction": "Void",
           "loadMore": "Load more",
-          "voidActionLabel": "Void, purchase of {day}"
+          "voidActionLabel": "Void, purchase of {day}, {seller} ({id})"
         }
       }
     },
