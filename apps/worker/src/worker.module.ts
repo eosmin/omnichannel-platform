@@ -6,6 +6,7 @@ import { RemoteChannelsLibModule } from '@platform/channels/remote'
 import { AuditModule } from '@platform/core/audit-module'
 import { LedgerModule } from '@platform/core/finance-ledger'
 import {
+  CredentialsKeyCheckModule,
   CryptoPlatformModule,
   DigestPlatformModule,
   EmailPlatformModule,
@@ -94,6 +95,7 @@ import { WebhooksWorkerModule } from './webhooks/webhooks.module'
     QueuesPlatformModule,
     EmailPlatformModule,
     CryptoPlatformModule,
+    CredentialsKeyCheckModule,
     DigestPlatformModule,
     ChannelConnectionsLibModule,
     RemoteChannelsLibModule,
