@@ -1,0 +1,138 @@
+import { z } from 'zod'
+
+import { ApiRoutes } from '@platform/core/api'
+import {
+  type CreateDsrSellerRequestBody,
+  type DsrSellerApproveBody,
+  type DsrSellerDecisionBody,
+  PaginationLimits
+} from '@platform/core/domain'
+
+import type { ApiClient } from './api-client'
+
+// The data requests of the sellers of the purchases from an excluded subject (Step 7.2, DSR-seller). They belong to the organization and are read
+// through one of the person's stores. The seller is never in an answer: the request names the purchases by id and keeps a fingerprint of the
+// document, so nothing here can show a name or a number (and the document the person typed travels in the body of ONE call, never in an address).
+// A status or a code a newer server adds stays as the text it came as and is drawn generically.
+
+const approvalSchema = z.object({ userId: z.string(), at: z.string() })
+
+// What the closed request kept (the retained records): counts and the end of the retention. The legal basis is an inference of the project and
+// the answer says so (`inference`)
+const retainedSchema = z.object({
+  legalBasis: z.string(),
+  inference: z.boolean(),
+  purchases: z.number().int(),
+  documents: z.number().int(),
+  retentionEndsOn: z.string()
+})
+export type DsrSellerRetainedView = z.output<typeof retainedSchema>
+
+const requestSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  requestedAt: z.string(),
+  deadlineAt: z.string(),
+  requestedBy: z.string().nullable(),
+  reviewedBy: z.string().nullable(),
+  reviewedAt: z.string().nullable(),
+  completedAt: z.string().nullable(),
+  approvals: z.array(approvalSchema),
+  purchaseIds: z.array(z.string()),
+  indexGaps: z.number().int(),
+  rejectionReason: z.string().nullable(),
+  retainedRecordsSummary: retainedSchema.nullable().catch(null),
+  notes: z.string().nullable()
+})
+export type DsrSellerRequestView = z.output<typeof requestSchema>
+
+const pageSchema = z.object({
+  data: z.array(requestSchema),
+  nextCursor: z.string().nullable(),
+  hasMore: z.boolean()
+})
+export type DsrSellerRequestPageView = z.output<typeof pageSchema>
+
+export function fetchDsrSellerRequestPage(
+  client: ApiClient,
+  storeId: string,
+  cursor: string | null,
+  signal?: AbortSignal
+): Promise<DsrSellerRequestPageView> {
+  const search = new URLSearchParams({ limit: String(PaginationLimits.DEFAULT) })
+  if (cursor !== null) search.set('cursor', cursor)
+  return client.request(`${ApiRoutes.compliance.dsrSeller}?${search.toString()}`, {
+    schema: pageSchema,
+    storeId,
+    signal
+  })
+}
+
+export function fetchDsrSellerRequest(
+  client: ApiClient,
+  storeId: string,
+  id: string,
+  signal?: AbortSignal
+): Promise<DsrSellerRequestView> {
+  return client.request(ApiRoutes.compliance.dsrSellerById(encodeURIComponent(id)), {
+    schema: requestSchema,
+    storeId,
+    signal
+  })
+}
+
+// The body holds the type and number of a natural person's document and the proof of identity: the caller keeps it in its state only
+export function createDsrSellerRequest(
+  client: ApiClient,
+  storeId: string,
+  body: CreateDsrSellerRequestBody
+): Promise<DsrSellerRequestView> {
+  return client.request(ApiRoutes.compliance.dsrSeller, {
+    method: 'POST',
+    body,
+    schema: requestSchema,
+    storeId
+  })
+}
+
+export function approveDsrSellerRequest(
+  client: ApiClient,
+  storeId: string,
+  id: string,
+  body: DsrSellerApproveBody
+): Promise<DsrSellerRequestView> {
+  return client.request(ApiRoutes.compliance.dsrSellerApprove(encodeURIComponent(id)), {
+    method: 'POST',
+    body,
+    schema: requestSchema,
+    storeId
+  })
+}
+
+export function rejectDsrSellerRequest(
+  client: ApiClient,
+  storeId: string,
+  id: string,
+  body: DsrSellerDecisionBody
+): Promise<DsrSellerRequestView> {
+  return client.request(ApiRoutes.compliance.dsrSellerReject(encodeURIComponent(id)), {
+    method: 'POST',
+    body,
+    schema: requestSchema,
+    storeId
+  })
+}
+
+export function closeDsrSellerRequest(
+  client: ApiClient,
+  storeId: string,
+  id: string,
+  body: DsrSellerDecisionBody
+): Promise<DsrSellerRequestView> {
+  return client.request(ApiRoutes.compliance.dsrSellerClose(encodeURIComponent(id)), {
+    method: 'POST',
+    body,
+    schema: requestSchema,
+    storeId
+  })
+}

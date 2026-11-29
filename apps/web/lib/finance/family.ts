@@ -39,6 +39,7 @@ export const FINANCE_ENTRY_FAMILY: Record<string, FinanceAreaFamily> = {
   suppliers: FinanceAreaFamily.PURCHASES,
   purchases: FinanceAreaFamily.PURCHASES,
   excludedSubjectPurchases: FinanceAreaFamily.PURCHASES,
+  dsrSeller: FinanceAreaFamily.PURCHASES,
   payables: FinanceAreaFamily.PURCHASES,
   fiscal: FinanceAreaFamily.FISCAL,
   fiscalIssuer: FinanceAreaFamily.FISCAL,

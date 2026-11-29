@@ -122,6 +122,14 @@ export const FINANCE_SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     permission: ClientPermissions.FINANCE_MANAGE_PURCHASES
   },
   {
+    id: 'dsrSeller',
+    labelKey: 'dsrSeller',
+    href: AppPaths.finance.dsrSeller,
+    permission: ClientPermissions.FINANCE_MANAGE_PURCHASES,
+    // The api asks for both on every route of the seller's data requests
+    and: [ClientPermissions.CUSTOMERS_DSR_REVIEW]
+  },
+  {
     id: 'payables',
     labelKey: 'payables',
     href: AppPaths.finance.payables,

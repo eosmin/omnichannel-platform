@@ -304,6 +304,7 @@ describe('the exact family of every entry', () => {
       suppliers: FinanceAreaFamily.PURCHASES,
       purchases: FinanceAreaFamily.PURCHASES,
       excludedSubjectPurchases: FinanceAreaFamily.PURCHASES,
+      dsrSeller: FinanceAreaFamily.PURCHASES,
       payables: FinanceAreaFamily.PURCHASES,
       fiscal: FinanceAreaFamily.FISCAL,
       fiscalIssuer: FinanceAreaFamily.FISCAL,
@@ -325,6 +326,14 @@ describe('the exact family of every entry', () => {
       'suppliers',
       'purchases',
       'excludedSubjectPurchases',
+      'payables'
+    ])
+    // The seller's data requests need the permission of the purchases AND the one of the reviewers, as the api does
+    expect(ids(Permissions.FINANCE_MANAGE_PURCHASES, Permissions.CUSTOMERS_DSR_REVIEW)).toEqual([
+      'suppliers',
+      'purchases',
+      'excludedSubjectPurchases',
+      'dsrSeller',
       'payables'
     ])
     expect(ids(Permissions.FINANCE_MOVE_MONEY)).toEqual(['payables'])

@@ -111,6 +111,7 @@ const TITLE_OF_PAGE: Record<string, string> = {
   'finance/purchases/page.tsx': 'financePurchases',
   'finance/purchases/[id]/page.tsx': 'financePurchase',
   'finance/purchases/excluded-subject/page.tsx': 'financeExcludedSubjectPurchases',
+  'finance/dsr-seller/page.tsx': 'financeDsrSeller',
   'finance/payables/page.tsx': 'financePayables',
   'finance/statements/page.tsx': 'financeStatements',
   'finance/aging/page.tsx': 'financeAging',
