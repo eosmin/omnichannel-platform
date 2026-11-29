@@ -1155,22 +1155,27 @@ describe('The automatic entries (Step 4B.6a)', () => {
         ipAddress: '127.0.0.1',
         userAgent: 'test'
       }
-      await entries.dismissPosting(ctx.orgA.id, row.id, { reason: REASON }, actor)
-      const spy = jest
-        .spyOn(app.get(PrismaService).client.financePostingFailure, 'findFirst')
-        .mockResolvedValueOnce(stale as never)
-      try {
-        const refused = await entries
-          .dismissPosting(ctx.orgA.id, row.id, { reason: REASON }, actor)
-          .then(
-            () => null,
-            (error: unknown) => error as { statusCode: number }
-          )
-        expect(refused?.statusCode).toBe(NOT_FOUND)
-        expect(spy).toHaveBeenCalledTimes(1)
-      } finally {
-        spy.mockRestore()
-      }
+      // Inside the context of the organization, as a request is: with Row-Level Security enforced a read with none is refused
+      const prisma = app.get(PrismaService)
+      const context = { storeIds: [], organizationIds: [ctx.orgA.id] }
+      await prisma.tenantTransaction(context, async () => {
+        await entries.dismissPosting(ctx.orgA.id, row.id, { reason: REASON }, actor)
+        const spy = jest
+          .spyOn(prisma.client.financePostingFailure, 'findFirst')
+          .mockResolvedValueOnce(stale as never)
+        try {
+          const refused = await entries
+            .dismissPosting(ctx.orgA.id, row.id, { reason: REASON }, actor)
+            .then(
+              () => null,
+              (error: unknown) => error as { statusCode: number }
+            )
+          expect(refused?.statusCode).toBe(NOT_FOUND)
+          expect(spy).toHaveBeenCalledTimes(1)
+        } finally {
+          spy.mockRestore()
+        }
+      })
     })
 
     it('does not reach another organization, and needs the permission to post by hand', async () => {
