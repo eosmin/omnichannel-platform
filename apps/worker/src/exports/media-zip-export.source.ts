@@ -27,6 +27,14 @@ export class ZipTooLargeError extends Error {
   }
 }
 
+// The ZIP stopped moving (the bucket or the database stopped answering) for longer than it may: it is given up, and the export fails
+export class ZipIdleTimeoutError extends Error {
+  constructor() {
+    super('the ZIP made no progress for too long')
+    this.name = ZipIdleTimeoutError.name
+  }
+}
+
 // There is nothing to put in the ZIP: the files were purged between the request and the job
 export class ZipEmptyError extends Error {
   constructor() {
