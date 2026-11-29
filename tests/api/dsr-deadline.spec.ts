@@ -234,11 +234,10 @@ describe('the alert of the data requests that are close to their deadline', () =
       await checker.run()
 
       expect(sellerAlertsOf(id)).toHaveLength(1)
-      expect(sellerAlertsOf(id)[0]?.payload).toEqual({
-        organizationId: ctx.orgA.id,
-        requestId: id,
-        daysLeft: expect.any(Number)
-      })
+      const payload = sellerAlertsOf(id)[0]?.payload
+      expect(payload).toMatchObject({ organizationId: ctx.orgA.id, requestId: id })
+      expect(Object.keys(payload ?? {}).sort()).toEqual(['daysLeft', 'organizationId', 'requestId'])
+      expect(Number.isInteger(payload?.daysLeft)).toBe(true)
       expect(
         published.find(item => item.event === Events.DSR_DEADLINE_APPROACHING) as unknown
       ).toBeUndefined()
