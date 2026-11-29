@@ -86,6 +86,27 @@ describe('the registry of fiscal providers', () => {
       }
     })
 
+    it('refuses a purchase field that names a catalog the manifest does not have, and one that is a property of every object', () => {
+      const catalogs = { kinds: [{ code: '1', label: 'One' }] }
+      expect(
+        () =>
+          new FiscalProviderRegistry([
+            withManifest({ catalogs, purchaseFieldCatalogs: { sector: 'missing' } })
+          ])
+      ).toThrow(/does not have/)
+      expect(
+        () =>
+          new FiscalProviderRegistry([
+            withManifest({ catalogs, purchaseFieldCatalogs: { sector: 'constructor' } })
+          ])
+      ).toThrow(/does not have/)
+      // A catalog it has is taken, and the screen gets it as declared
+      const registry = new FiscalProviderRegistry([
+        withManifest({ catalogs, purchaseFieldCatalogs: { sector: 'kinds' } })
+      ])
+      expect(registry.list()[0]?.manifest.purchaseFieldCatalogs).toEqual({ sector: 'kinds' })
+    })
+
     it('refuses a field or an identity list that names a catalog the manifest does not have', () => {
       expect(
         () =>

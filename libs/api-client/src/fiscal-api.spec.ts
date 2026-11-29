@@ -300,6 +300,7 @@ describe('the fiscal issuer', () => {
               environments: ['sandbox'],
               catalogs: { activities: [{ code: '1', label: 'One' }] },
               issuerFieldCatalogs: { activityCode: 'activities' },
+              purchaseFieldCatalogs: { sector: 'activities' },
               voidInputs: {
                 identityCatalog: 'ids',
                 kinds: ['correction', 'rescission'],
@@ -320,6 +321,7 @@ describe('the fiscal issuer', () => {
     // What an invalidation asks of the person is read as the provider declares it
     expect(providers[0]?.manifest.catalogs).toEqual({ activities: [{ code: '1', label: 'One' }] })
     expect(providers[0]?.manifest.issuerFieldCatalogs).toEqual({ activityCode: 'activities' })
+    expect(providers[0]?.manifest.purchaseFieldCatalogs).toEqual({ sector: 'activities' })
     expect(providers[0]?.manifest.voidInputs).toEqual({
       identityCatalog: 'ids',
       kinds: ['correction', 'rescission'],

@@ -72,6 +72,11 @@ export type FiscalIssuerField =
   | 'phone'
   | 'email'
 
+// The coded fields of a purchase from an excluded subject (D20b): the kind of document of the seller, the kind of operation, the class of the
+// expense, the sector and the type of cost. Core and the screens know the names of the fields, never the values.
+export type FiscalPurchaseField =
+  'sellerDocumentType' | 'operationType' | 'expenseClass' | 'sector' | 'costType'
+
 // What a correlative counts, declared by the provider (the law of a country says whether a document type, an establishment or a point of
 // sale has a series of its own). Core keeps one counter per distinct combination of what is declared here, of the provider and of the
 // environment, and hands the next number to `build`; a manifest that declares nothing has one counter for the organization, which is
@@ -102,6 +107,9 @@ export interface FiscalProviderManifest {
   readonly catalogs?: Readonly<Record<string, readonly FiscalCatalogOption[]>>
   // Which catalog an issuer field is chosen from; a field with no entry is typed
   readonly issuerFieldCatalogs?: Readonly<Partial<Record<FiscalIssuerField, string>>>
+  // Which catalog a coded field of a purchase is chosen from; a field with no entry is typed. Which combinations of the fields are valid stays
+  // the provider's to say when the purchase is sent, so a screen draws every option of a list and never copies a table of rules.
+  readonly purchaseFieldCatalogs?: Readonly<Partial<Record<FiscalPurchaseField, string>>>
 }
 
 // One value of a catalog: the code the provider reads and the words a person reads

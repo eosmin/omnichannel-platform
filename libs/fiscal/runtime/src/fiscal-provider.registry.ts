@@ -109,6 +109,7 @@ export class FiscalProviderRegistry {
       }
       const referenced = [
         ...Object.values(provider.manifest.issuerFieldCatalogs ?? {}),
+        ...Object.values(provider.manifest.purchaseFieldCatalogs ?? {}),
         ...(provider.manifest.voidInputs?.identityCatalog === undefined
           ? []
           : [provider.manifest.voidInputs.identityCatalog])

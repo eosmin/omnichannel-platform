@@ -7951,7 +7951,8 @@
           "operationType": "Tipo de operación (código)",
           "expenseClass": "Clase del costo o gasto (código)",
           "sector": "Sector (código)",
-          "costType": "Tipo de costo o gasto (código)"
+          "costType": "Tipo de costo o gasto (código)",
+          "choose": "Elige una opción"
         },
         "lines": {
           "legend": "Concepto {n}",

@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import { ApiError } from '@platform/api-client'
 import { ClientPermissions } from '@platform/core/auth'
@@ -12,12 +12,16 @@ import { ExcludedSubjectPage } from './excluded-subject-page'
 
 const mockCreate = jest.fn<Promise<unknown>, unknown[]>()
 const mockFetchPage = jest.fn<Promise<unknown>, unknown[]>()
+const mockIssuer = jest.fn<Promise<unknown>, unknown[]>()
+const mockProviders = jest.fn<Promise<unknown>, unknown[]>()
 let permissions: string[] = []
 
 jest.mock('@platform/api-client', () => ({
   ...jest.requireActual<object>('@platform/api-client'),
   createExcludedSubjectPurchase: (...args: unknown[]): unknown => mockCreate(...args),
-  fetchExcludedSubjectPurchasePage: (...args: unknown[]): unknown => mockFetchPage(...args)
+  fetchExcludedSubjectPurchasePage: (...args: unknown[]): unknown => mockFetchPage(...args),
+  fetchFiscalIssuer: (...args: unknown[]): unknown => mockIssuer(...args),
+  fetchFiscalProviders: (...args: unknown[]): unknown => mockProviders(...args)
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../components/providers/store-context', () => ({
@@ -59,13 +63,19 @@ const row = {
   lines: [{ lineNo: 1, description: 'work', kind: 'service', amountCents: 10000 }]
 }
 
-function renderPage(): void {
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
-  render(
+function renderPageView(): ReturnType<typeof render> {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
+  })
+  return render(
     <QueryClientProvider client={client}>
       <ExcludedSubjectPage />
     </QueryClientProvider>
   )
+}
+
+function renderPage(): void {
+  renderPageView()
 }
 
 const type = (label: string, value: string): void => {
@@ -93,6 +103,8 @@ beforeEach(() => {
   permissions = [ClientPermissions.FINANCE_MANAGE_PURCHASES]
   mockFetchPage.mockResolvedValue({ data: [row], nextCursor: null, hasMore: false })
   mockCreate.mockResolvedValue(row)
+  mockIssuer.mockResolvedValue({ providerId: 'prov' })
+  mockProviders.mockResolvedValue([])
 })
 
 describe('voiding from the list', () => {
@@ -242,5 +254,137 @@ describe('the purchases from an excluded subject page', () => {
       'disabled',
       true
     )
+  })
+})
+
+describe('the coded fields chosen from the lists of the provider', () => {
+  const declared = {
+    id: 'prov',
+    manifest: {
+      catalogs: {
+        kinds: [
+          { code: '1', label: 'One' },
+          { code: '2', label: 'Two' }
+        ],
+        classes: [
+          { code: '1', label: 'Cost' },
+          { code: '2', label: 'Expense' }
+        ]
+      },
+      purchaseFieldCatalogs: { operationType: 'kinds', expenseClass: 'classes' }
+    }
+  }
+  const fiscalReader = (): void => {
+    permissions = [ClientPermissions.FINANCE_MANAGE_PURCHASES, ClientPermissions.FISCAL_VIEW]
+  }
+
+  // The issuer and the providers were asked and their answers were drawn
+  const settled = async (): Promise<void> => {
+    await waitFor(() => expect(mockProviders).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+  }
+
+  // The five coded fields are text boxes (the select of the kind of a concept is another field)
+  const expectAllTyped = (): void => {
+    for (const name of [
+      'sellerDocumentType',
+      'operationType',
+      'expenseClass',
+      'sector',
+      'costType'
+    ]) {
+      expect(screen.getByRole('textbox', { name: `fields.${name}` })).toBeTruthy()
+      expect(screen.queryByRole('combobox', { name: `fields.${name}` })).toBeNull()
+    }
+  }
+
+  it('draws a select with the words of the provider for the fields it declares, and types the rest', async () => {
+    fiscalReader()
+    mockProviders.mockResolvedValue([declared])
+    renderPage()
+    const operation = await screen.findByRole<HTMLSelectElement>('combobox', {
+      name: 'fields.operationType'
+    })
+    expect(Array.from(operation.options).map(option => option.textContent)).toEqual([
+      'choose',
+      'One',
+      'Two'
+    ])
+    expect(screen.getByRole('combobox', { name: 'fields.expenseClass' })).toBeTruthy()
+    // The fields the provider declares no list for stay typed
+    expect(screen.getByRole('textbox', { name: 'fields.sector' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'fields.costType' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'fields.sellerDocumentType' })).toBeTruthy()
+  })
+
+  it('keeps a code typed before the list arrived as the option chosen, and does not drop it', async () => {
+    fiscalReader()
+    let arrive: (value: unknown) => void = () => undefined
+    mockProviders.mockReturnValue(new Promise(resolve => (arrive = resolve)))
+    renderPage()
+    type('operationType', '9')
+    arrive([declared])
+    const select = await screen.findByRole<HTMLSelectElement>('combobox', {
+      name: 'fields.operationType'
+    })
+    expect(select.value).toBe('9')
+    expect(Array.from(select.options).map(option => option.value)).toEqual(['', '9', '1', '2'])
+  })
+
+  it('sends the code of the option chosen', async () => {
+    fiscalReader()
+    mockProviders.mockResolvedValue([declared])
+    renderPage()
+    await screen.findByRole('combobox', { name: 'fields.operationType' })
+    fillValid()
+    type('operationType', '2')
+    type('expenseClass', '1')
+    save()
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1))
+    const body = mockCreate.mock.calls[0]?.[2] as Record<string, unknown>
+    expect(body['operationType']).toBe('2')
+    expect(body['expenseClass']).toBe('1')
+  })
+
+  it('keeps every field typed, and reads nothing, without the permission to view the fiscal documents', () => {
+    mockProviders.mockResolvedValue([declared])
+    renderPage()
+    expect(screen.queryByRole('combobox', { name: 'fields.operationType' })).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'fields.operationType' })).toBeTruthy()
+    expect(mockIssuer).not.toHaveBeenCalled()
+    expect(mockProviders).not.toHaveBeenCalled()
+  })
+
+  it('keeps every field typed when the provider declares nothing, names a list it does not have, or cannot be read', async () => {
+    fiscalReader()
+    for (const answer of [
+      [{ id: 'prov', manifest: { catalogs: {} } }],
+      [{ id: 'prov', manifest: { catalogs: {}, purchaseFieldCatalogs: { sector: 'missing' } } }],
+      [
+        {
+          id: 'prov',
+          manifest: { catalogs: { kinds: [] }, purchaseFieldCatalogs: { sector: 'kinds' } }
+        }
+      ],
+      [
+        { id: 'prov', manifest: { catalogs: {}, purchaseFieldCatalogs: { sector: 'constructor' } } }
+      ],
+      [{ id: 'other', manifest: declared.manifest }]
+    ]) {
+      mockProviders.mockResolvedValue(answer)
+      const view = renderPageView()
+      await settled()
+      expectAllTyped()
+      view.unmount()
+      jest.clearAllMocks()
+      mockFetchPage.mockResolvedValue({ data: [row], nextCursor: null, hasMore: false })
+      mockIssuer.mockResolvedValue({ providerId: 'prov' })
+    }
+    mockProviders.mockRejectedValue(new Error('down'))
+    renderPage()
+    await settled()
+    expectAllTyped()
   })
 })
