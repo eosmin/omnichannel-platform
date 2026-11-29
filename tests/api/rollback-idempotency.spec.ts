@@ -102,8 +102,8 @@ describe('Rollbacks that are safe to run twice', () => {
   })
   // The rollback of the single opening balance drops the trigger and its function and touches no row of the journal (entries written with
   // it stay), and the second run finds the first one's work done
-  it('20270305100000_single_opening_balance.rollback.sql drops the trigger and the function, twice, and keeps the journal', async () => {
-    const sql = body('20270305100000_single_opening_balance.rollback.sql')
+  it('20270311100000_single_opening_balance.rollback.sql drops the trigger and the function, twice, and keeps the journal', async () => {
+    const sql = body('20270311100000_single_opening_balance.rollback.sql')
     const count = async (query: string): Promise<number> =>
       (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
     const triggers = `SELECT count(*)::int AS n FROM pg_trigger WHERE tgname = 'trg_journal_entries_single_opening' AND NOT tgisinternal`

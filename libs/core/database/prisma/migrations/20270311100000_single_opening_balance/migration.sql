@@ -1,23 +1,28 @@
--- One opening_balance entry per organization at a time (LED-R2-042; owner of the book, rule 12 decision of the debt PR).
+-- One opening_balance entry per organization at a time (LED-R2-042; owner: Step 7.3; rule 12 decision of the debt PR).
 -- Two openings double-count the starting balances and the journal is append-only, so the net is a trigger on the insert:
 -- an opening entry is refused while the organization holds another one that nobody reversed. A wrong opening is taken back
 -- with a reversal and entered again; the entries that already exist are not touched (a duplicate that was written before this
 -- migration stays, and the accountant reverses it).
--- The service takes the row of finance_settings for update before it writes an entry, so two openings written at the same
--- time wait for each other and the second sees the first.
 CREATE FUNCTION check_single_opening_balance() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public, pg_temp AS $$
 BEGIN
-  -- The service already serializes the entries of an organization; this lock makes the check hold for any other writer too
-  PERFORM pg_advisory_xact_lock(hashtextextended('single_opening_balance:' || NEW.organization_id, 0));
+  -- No lock of its own: two entries of an organization are serialized before this runs, by the shared lock that
+  -- check_journal_entry_insert takes on finance_settings and by the update of advance_finance_head (the head of the chain), which
+  -- the first entry holds until it commits, so the second one reads the first one's opening here
   IF EXISTS (
     SELECT 1 FROM journal_entries o
     WHERE o.organization_id = NEW.organization_id
       AND o.type = 'opening_balance'
+      -- Reversed means a reversal of it that nobody reversed in turn (the service never reverses a reversal; this keeps the net
+      -- standing for a writer that does)
       AND NOT EXISTS (
         SELECT 1 FROM journal_entries r
         WHERE r.organization_id = o.organization_id AND r.reverses_entry_id = o.id
+          AND NOT EXISTS (
+            SELECT 1 FROM journal_entries r2
+            WHERE r2.organization_id = o.organization_id AND r2.reverses_entry_id = r.id
+          )
       )
   ) THEN
     RAISE EXCEPTION 'FINANCE_OPENING_BALANCE_EXISTS: the organization holds an opening balance that was not reversed';
@@ -37,7 +42,8 @@ BEGIN
   SELECT count(*) INTO duplicated FROM (
     SELECT o.organization_id FROM journal_entries o
     WHERE o.type = 'opening_balance'
-      AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.organization_id = o.organization_id AND r.reverses_entry_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.organization_id = o.organization_id AND r.reverses_entry_id = o.id
+        AND NOT EXISTS (SELECT 1 FROM journal_entries r2 WHERE r2.organization_id = o.organization_id AND r2.reverses_entry_id = r.id))
     GROUP BY o.organization_id HAVING count(*) > 1
   ) d;
   IF duplicated > 0 THEN

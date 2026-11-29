@@ -858,6 +858,51 @@ describe('The tables of the ledger', () => {
       expect(first.type).toBe(JournalEntryType.OPENING_BALANCE)
     })
 
+    it('lets one of two openings written at the same time in, and refuses the other', async () => {
+      const raced = await owner.organization.create({
+        data: { name: `${prefix}-open3`, slug: `${prefix}-open3` }
+      })
+      const r = await createFinanceFixture(owner, raced.id)
+      const results = await Promise.allSettled([
+        postTestEntry(owner, opening(r)),
+        postTestEntry(owner, opening(r))
+      ])
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+      const refusal = results.find(result => result.status === 'rejected')
+      expect(String((refusal as PromiseRejectedResult).reason)).toMatch(
+        /FINANCE_OPENING_BALANCE_EXISTS/
+      )
+    })
+
+    it('holds for the role of the api inside the context of its organization, and counts no opening of another one', async () => {
+      const app = createAppClient(connectionUrls().app, {
+        storeIds: [],
+        organizationIds: [org.id, other.id]
+      })
+      try {
+        // Both organizations hold an opening by now (the cases above); the role sees its own and refuses a second
+        await refused(postTestEntry(app, opening(g)), 'FINANCE_OPENING_BALANCE_EXISTS')
+      } finally {
+        await app.$disconnect()
+      }
+      // An organization with no opening of its own is not blocked by the opening of another one
+      const fresh = await owner.organization.create({
+        data: { name: `${prefix}-open4`, slug: `${prefix}-open4` }
+      })
+      const h = await createFinanceFixture(owner, fresh.id)
+      const own = createAppClient(connectionUrls().app, {
+        storeIds: [],
+        organizationIds: [fresh.id]
+      })
+      try {
+        await expect(postTestEntry(own, opening(h))).resolves.toMatchObject({
+          type: JournalEntryType.OPENING_BALANCE
+        })
+      } finally {
+        await own.$disconnect()
+      }
+    })
+
     it('can be entered again once the one that stands was reversed', async () => {
       // Its own opening, so the case does not depend on the order of the cases
       const standing =
@@ -879,6 +924,35 @@ describe('The tables of the ledger', () => {
       })
       // ... and that one is the one that stands now
       await refused(postTestEntry(owner, opening(f)), 'FINANCE_OPENING_BALANCE_EXISTS')
+    })
+
+    it('counts an opening as standing again when its reversal was reversed (a writer that skips the service)', async () => {
+      const again = await owner.organization.create({
+        data: { name: `${prefix}-open5`, slug: `${prefix}-open5` }
+      })
+      const k = await createFinanceFixture(owner, again.id)
+      const first = await postTestEntry(owner, opening(k))
+      const undo = await postTestEntry(owner, {
+        organizationId: again.id,
+        periodId: k.periodId,
+        type: JournalEntryType.REVERSAL,
+        reversesEntryId: first.id,
+        lines: [
+          { accountId: k.accounts.expense, creditCents: 700 },
+          { accountId: k.accounts.cash, debitCents: 700 }
+        ]
+      })
+      await postTestEntry(owner, {
+        organizationId: again.id,
+        periodId: k.periodId,
+        type: JournalEntryType.REVERSAL,
+        reversesEntryId: undo.id,
+        lines: [
+          { accountId: k.accounts.expense, debitCents: 700 },
+          { accountId: k.accounts.cash, creditCents: 700 }
+        ]
+      })
+      await refused(postTestEntry(owner, opening(k)), 'FINANCE_OPENING_BALANCE_EXISTS')
     })
   })
 
