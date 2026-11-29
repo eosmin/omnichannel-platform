@@ -6,7 +6,12 @@ import type { Counter } from '@prometheus-io/client'
 import * as Sentry from '@sentry/nestjs'
 import type { PinoLogger } from 'nestjs-pino'
 
-import { ErrorCodes, HttpHeaders, PlatformException } from '@platform/core/errors'
+import {
+  ErrorCodes,
+  HttpCacheDirectives,
+  HttpHeaders,
+  PlatformException
+} from '@platform/core/errors'
 
 import { BodyParserErrorTypes } from './body-parser-error-types'
 import {
@@ -67,7 +72,12 @@ describe('GlobalExceptionFilter, report of an unexpected error', () => {
       .mocked(Sentry.withScope)
       .mockImplementation(((callback: (value: typeof scope) => unknown) =>
         callback(scope)) as never)
-    const response = { headersSent: false, status: jest.fn().mockReturnThis(), json: jest.fn() }
+    const response = {
+      headersSent: false,
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      json: jest.fn()
+    }
     const request = {
       url: '/api/v1/invitations/abc123?hub.verify_token=s3cret&page=2',
       method: 'GET',
@@ -186,6 +196,7 @@ describe('GlobalExceptionFilter, a body the parser refused', () => {
     const response = {
       headersSent: false,
       status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
       json: jest.fn<void, [unknown]>()
     }
     const request = {
@@ -233,6 +244,18 @@ describe('GlobalExceptionFilter, a body the parser refused', () => {
     const body = response.json.mock.calls[0]?.[0] as { error: { code: string } }
     expect(body.error.code).toBe(ErrorCodes.PAYLOAD_TOO_LARGE)
   })
+
+  it.each([
+    ['a body too large (413)', parserError({ status: 413, type: 'entity.too.large' })],
+    ['a body that is not JSON (400)', parserError({ status: 400, type: 'entity.parse.failed' })],
+    ['a body that cannot be inflated (400)', inflateFailure('gzip', Buffer.alloc(0))]
+  ])('refuses caching of %s', (_name, exception) => {
+    const { response } = run(exception)
+    expect(response.setHeader).toHaveBeenCalledWith(
+      HttpHeaders.CACHE_CONTROL,
+      HttpCacheDirectives.NO_STORE
+    )
+  })
 })
 
 // SEC-429: Nest names the class in the message of its throttler error ("ThrottlerException: Too Many
@@ -242,6 +265,7 @@ describe('GlobalExceptionFilter, the message of a Nest error', () => {
     const response = {
       headersSent: false,
       status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
       json: jest.fn<void, [unknown]>()
     }
     const request = { url: '/api/v1/x', path: '/api/v1/x', method: 'POST', correlationId: 'c-1' }
@@ -447,7 +471,7 @@ describe('GlobalExceptionFilter, the Retry-After header', () => {
   ])('does not set it for %s', (_name, metadata) => {
     const response = run(refusal(metadata))
 
-    expect(response.setHeader).not.toHaveBeenCalled()
+    expect(response.setHeader).not.toHaveBeenCalledWith(HttpHeaders.RETRY_AFTER, expect.anything())
   })
 
   it.each([
@@ -459,7 +483,7 @@ describe('GlobalExceptionFilter, the Retry-After header', () => {
       new PlatformException(ErrorCodes.VALIDATION_FAILED, 'no', status, { retryAfterSeconds: 30 })
     )
 
-    expect(response.setHeader).not.toHaveBeenCalled()
+    expect(response.setHeader).not.toHaveBeenCalledWith(HttpHeaders.RETRY_AFTER, expect.anything())
   })
 
   it('sets it on a 503 as well as on a 429', () => {
@@ -474,6 +498,59 @@ describe('GlobalExceptionFilter, the Retry-After header', () => {
     const response = run(new ThrottlerException())
 
     expect(response.status).toHaveBeenCalledWith(429)
-    expect(response.setHeader).not.toHaveBeenCalled()
+    expect(response.setHeader).not.toHaveBeenCalledWith(HttpHeaders.RETRY_AFTER, expect.anything())
+  })
+})
+
+describe('GlobalExceptionFilter, Cache-Control on an error', () => {
+  function run(exception: unknown) {
+    const response = {
+      headersSent: false,
+      status: jest.fn().mockReturnThis(),
+      setHeader: jest.fn(),
+      json: jest.fn<void, [unknown]>()
+    }
+    const request = { url: '/api/v1/x', path: '/api/v1/x', method: 'GET', correlationId: 'c-4' }
+    const logger = { error: jest.fn(), warn: jest.fn() } as unknown as PinoLogger
+    const host = {
+      switchToHttp: () => ({ getRequest: () => request, getResponse: () => response })
+    } as unknown as ArgumentsHost
+    new GlobalExceptionFilter(logger, { inc: jest.fn() } as unknown as Counter<string>).catch(
+      exception,
+      host
+    )
+    return response
+  }
+
+  // @NoStore is a Nest @Header: it is applied when the handler answers, not when it throws
+  it.each([
+    [
+      'a business error of money (403)',
+      new PlatformException(ErrorCodes.PERMISSION_DENIED, 'no', 403)
+    ],
+    ['a business error (404)', new PlatformException(ErrorCodes.RESOURCE_NOT_FOUND, 'gone', 404)],
+    ['a conflict (409)', new PlatformException(ErrorCodes.VALIDATION_FAILED, 'dup', 409)],
+    ['a Nest exception (400)', new BadRequestException('bad')],
+    ['a rate limit (429)', new ThrottlerException()],
+    ['an unexpected error (500)', new Error('boom')]
+  ])('sets no-store on %s', (_name, exception) => {
+    const response = run(exception)
+
+    expect(response.setHeader).toHaveBeenCalledWith(
+      HttpHeaders.CACHE_CONTROL,
+      HttpCacheDirectives.NO_STORE
+    )
+  })
+
+  it('sets it together with Retry-After on a 503', () => {
+    const response = run(
+      new PlatformException(ErrorCodes.DATABASE_BUSY, 'busy', 503, { retryAfterSeconds: 7 })
+    )
+
+    expect(response.setHeader).toHaveBeenCalledWith(HttpHeaders.RETRY_AFTER, '7')
+    expect(response.setHeader).toHaveBeenCalledWith(
+      HttpHeaders.CACHE_CONTROL,
+      HttpCacheDirectives.NO_STORE
+    )
   })
 })

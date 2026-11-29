@@ -52,7 +52,7 @@ export class FinancePostingListener {
   // E1: an order is paid
   @OnEvent(Events.ORDER_PAYMENT_STATUS_CHANGED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onPayment(payload: OrderPaymentPayload): Promise<void> {
     if (payload.to !== PaymentStatus.COMPLETED) return
@@ -66,7 +66,7 @@ export class FinancePostingListener {
   // E8: a return was received (its units are back, and the books give back their share of the sale)
   @OnEvent(Events.RETURN_RECEIVED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onReturnReceived(payload: ReturnEventPayload): Promise<void> {
     const organizationId = await this.stores.organizationOf(payload.storeId)
@@ -83,7 +83,7 @@ export class FinancePostingListener {
   // E14: a person recorded the refund they paid out when completing a return
   @OnEvent(Events.RETURN_REFUND_RECORDED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onReturnRefund(payload: ReturnEventPayload): Promise<void> {
     const organizationId = await this.stores.organizationOf(payload.storeId)
@@ -103,7 +103,7 @@ export class FinancePostingListener {
   // each return posts its part
   @OnEvent(Events.ORDER_STATUS_CHANGED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onOrderStatus(payload: OrderStatusChangedPayload): Promise<void> {
     if (payload.to === OrderStatus.RETURNED) {
@@ -121,7 +121,7 @@ export class FinancePostingListener {
   // E4: a guide was delivered, so the carrier's charges for it are owed (the guide of the way out and the guide of a return)
   @OnEvent(Events.SHIPMENT_STATUS_CHANGED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onShipmentStatus(payload: ShipmentStatusChangedPayload): Promise<void> {
     if (payload.to !== ShipmentStatus.DELIVERED) return
@@ -139,7 +139,7 @@ export class FinancePostingListener {
   // E5 and E6: a remittance was confirmed, or a confirmed one was voided
   @OnEvent(Events.REMITTANCE_CONFIRMED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onRemittanceConfirmed(payload: RemittanceEventPayload): Promise<void> {
     await this.enqueueRemittance(payload, FinanceEventKind.REMITTANCE_CONFIRM)
@@ -147,7 +147,7 @@ export class FinancePostingListener {
 
   @OnEvent(Events.REMITTANCE_VOIDED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onRemittanceVoided(payload: RemittanceEventPayload): Promise<void> {
     await this.enqueueRemittance(payload, FinanceEventKind.REMITTANCE_VOID)
@@ -156,7 +156,7 @@ export class FinancePostingListener {
   // E7: a person wrote off the difference of a guide
   @OnEvent(Events.REMITTANCE_DIFFERENCE_WRITTEN_OFF)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onDifferenceWrittenOff(payload: RemittanceDifferenceWrittenOffPayload): Promise<void> {
     const organizationId = await this.stores.organizationOf(payload.storeId)
@@ -173,7 +173,7 @@ export class FinancePostingListener {
   // E15 and E16: a person recorded a purchase of guides, or voided one
   @OnEvent(Events.CARRIER_GUIDES_PURCHASED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onGuidesPurchased(payload: CarrierGuidesMovementPayload): Promise<void> {
     await this.enqueueGuideMovement(payload, FinanceEventKind.GUIDE_PURCHASE)
@@ -181,7 +181,7 @@ export class FinancePostingListener {
 
   @OnEvent(Events.CARRIER_GUIDES_PURCHASE_VOIDED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onGuidesPurchaseVoided(payload: CarrierGuidesMovementPayload): Promise<void> {
     await this.enqueueGuideMovement(payload, FinanceEventKind.GUIDE_PURCHASE_VOID)
@@ -205,7 +205,7 @@ export class FinancePostingListener {
   // E9: a stock adjustment or a count variance
   @OnEvent(Events.INVENTORY_MOVED)
   @EventContextNotNeeded(
-    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
   )
   async onMovement(payload: InventoryMovedPayload): Promise<void> {
     if (!isAdjustmentType(payload.type)) return
