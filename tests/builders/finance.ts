@@ -328,6 +328,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
       'purchase_receipt_lines',
       'excluded_subject_purchases',
       'excluded_subject_purchase_lines',
+      'fiscal_annex_export_purchase_items',
       'fiscal_annex_export_items',
       'fiscal_annex_exports',
       'journal_lines',
@@ -363,6 +364,8 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
     await tx.fiscalIssuer.deleteMany({ where })
     await tx.supplierPaymentReturn.deleteMany({ where })
     await tx.supplierPayment.deleteMany({ where })
+    // The items of the constancia of the annex 5 name the records: they go first
+    await tx.fiscalAnnexExportPurchaseItem.deleteMany({ where })
     await tx.excludedSubjectPurchaseLine.deleteMany({ where })
     await tx.excludedSubjectPurchase.deleteMany({ where })
     await tx.fiscalAnnexExportItem.deleteMany({ where })

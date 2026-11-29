@@ -212,6 +212,8 @@ describe('Rollbacks that are safe to run twice', () => {
          VALUES ('rb-i1', 'o', 'rb-x1', 'r1', '${'c'.repeat(64)}', true)`
       )
       expect(await present('fiscal_annex_exports')).toBe(true)
+      // The items of the annex 5 (20270226100000) point at the header: its own rollback goes first in a real rollback
+      await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
       await client.query(sql)
       expect(await present('fiscal_annex_exports')).toBe(false)
       expect(await present('fiscal_annex_export_items')).toBe(false)
@@ -222,6 +224,37 @@ describe('Rollbacks that are safe to run twice', () => {
           )
         ).rowCount
       ).toBe(0)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+  // The rollback of the constancia of the annex 5 drops its append-only table with rows in it (the triggers refuse a DELETE, never a DROP) and its
+  // own function (the header of the constancia and its function stay: they are the ones of the annex of purchases); the second run finds nothing.
+  it('20270226100000_fiscal_annex_export_purchase_items.rollback.sql drops the items with their rows, and runs a second time on the result', async () => {
+    const sql = body('20270226100000_fiscal_annex_export_purchase_items.rollback.sql')
+    const present = async (name: string): Promise<boolean> =>
+      (await client.query<{ found: string | null }>(`SELECT to_regclass($1) AS found`, [name]))
+        .rows[0]?.found != null
+    const functions = async (name: string): Promise<number> =>
+      (await client.query(`SELECT 1 FROM pg_proc WHERE proname = $1`, [name])).rowCount ?? -1
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO fiscal_annex_exports (id, organization_id, annex_id, year, month, row_count, content_sha256, sources_sha256, exported_by)
+         VALUES ('rb-x5', 'o', 'purchases-excluded-subject', 2026, 10, 1, '${'a'.repeat(64)}', '${'b'.repeat(64)}', 'u')`
+      )
+      await client.query(
+        `INSERT INTO fiscal_annex_export_purchase_items (id, organization_id, export_id, purchase_id, source_sha256, invoice_state, invoice_document_id, included)
+         VALUES ('rb-pi1', 'o', 'rb-x5', 'p1', '${'c'.repeat(64)}', 'accepted', 'd1', true)`
+      )
+      expect(await present('fiscal_annex_export_purchase_items')).toBe(true)
+      await client.query(sql)
+      expect(await present('fiscal_annex_export_purchase_items')).toBe(false)
+      expect(await present('fiscal_annex_exports')).toBe(true)
+      expect(await functions('forbid_fiscal_annex_export_purchase_item_change')).toBe(0)
+      expect(await functions('forbid_fiscal_annex_export_change')).toBe(1)
       await client.query(sql)
     } finally {
       await client.query('ROLLBACK')
@@ -470,6 +503,8 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `ALTER TABLE fiscal_documents DROP CONSTRAINT IF EXISTS fiscal_documents_purchase_fkey`
       )
+      // The items of the annex 5 constancia (20270226100000) point at the table too: its rollback goes first as well
+      await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
       await client.query(sql)
       expect(await found('excluded_subject_purchases')).toBe(false)
       expect(await found('excluded_subject_purchase_lines')).toBe(false)

@@ -1,11 +1,19 @@
 import { Injectable } from '@nestjs/common'
 
 import { JobContext, PrismaService } from '@platform/core/database'
-import { FiscalAnnexLocks, FiscalConflictReasons, FiscalLimits } from '@platform/core/domain'
+import {
+  FiscalAnnexLimits,
+  FiscalAnnexLocks,
+  FiscalConflictReasons,
+  FiscalDocumentKind,
+  FiscalDocumentStatus,
+  FiscalLimits,
+  excludedSubjectInvoiceStamp
+} from '@platform/core/domain'
 import { resourceConflict } from '@platform/core/errors'
 import type { FiscalAnnexResult } from '@platform/fiscal/runtime'
 
-import { movedSince } from './fiscal-annex-constancy'
+import { movedSince, movedSincePurchases } from './fiscal-annex-constancy'
 
 export interface AnnexConstancy {
   // The id of the constancia that was written
@@ -36,8 +44,11 @@ export class FiscalAnnexConstancyService {
     contentSha256: string
   ): Promise<AnnexConstancy | null> {
     const digests = file.sourceDigests
+    const purchaseDigests = file.purchaseDigests
     const sourcesSha256 = file.sourcesSha256
-    if (digests === undefined || sourcesSha256 === undefined) return null
+    if (sourcesSha256 === undefined || (digests === undefined && purchaseDigests === undefined)) {
+      return null
+    }
     return this.jobContext.inOrganization(
       organizationId,
       async () => {
@@ -48,19 +59,10 @@ export class FiscalAnnexConstancyService {
           SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))) AS lock`
         // The file was read before this lock: a document written since (it was not held yet, so nothing refused it) would make a file that does
         // not match the books, and a constancia that says it does. The stamps of the read are checked again and the file is not handed over
-        const from = new Date(Date.UTC(period.year, period.month - 1, 1))
-        const until = new Date(Date.UTC(period.year, period.month, 1))
-        const written = await client.purchaseReceiptDocument.findMany({
-          where: { organizationId, receipt: { receivedOn: { gte: from, lt: until } } },
-          select: { receiptId: true, updatedAt: true }
-        })
-        const stamps = new Map(written.map(row => [row.receiptId, row.updatedAt.toISOString()]))
-        if (
-          digests.some(digest => (stamps.get(digest.receiptId) ?? '-') !== digest.documentStamp)
-        ) {
-          throw resourceConflict('the receipts of the month changed while the file was made', {
-            reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED
-          })
+        if (digests !== undefined)
+          await this.assertReceiptsUnchanged(client, organizationId, period, digests)
+        if (purchaseDigests !== undefined) {
+          await this.assertRecordsUnchanged(client, organizationId, period, purchaseDigests)
         }
         const last = await client.fiscalAnnexExport.findFirst({
           where: { organizationId, annexId, year: period.year, month: period.month },
@@ -69,10 +71,16 @@ export class FiscalAnnexConstancyService {
             id: true,
             contentSha256: true,
             sourcesSha256: true,
-            items: { select: { receiptId: true, sourceSha256: true } }
+            items: { select: { receiptId: true, sourceSha256: true } },
+            purchaseItems: { select: { purchaseId: true, sourceSha256: true } }
           }
         })
-        const notices = last === null ? {} : movedSince(last.items, digests)
+        const notices =
+          last === null
+            ? {}
+            : purchaseDigests === undefined
+              ? movedSince(last.items, digests ?? [])
+              : movedSincePurchases(last.purchaseItems, purchaseDigests)
         // The same file made from the same documents as the last export of the month: that constancia already says it. Nothing is written (the
         // rows are append-only and have no bound, so exporting again and again would only grow them) and its id is the one handed back
         if (
@@ -95,7 +103,7 @@ export class FiscalAnnexConstancyService {
           },
           select: { id: true }
         })
-        if (digests.length > 0) {
+        if (digests !== undefined && digests.length > 0) {
           await client.fiscalAnnexExportItem.createMany({
             data: digests.map(digest => ({
               organizationId,
@@ -106,9 +114,93 @@ export class FiscalAnnexConstancyService {
             }))
           })
         }
+        if (purchaseDigests !== undefined && purchaseDigests.length > 0) {
+          await client.fiscalAnnexExportPurchaseItem.createMany({
+            data: purchaseDigests.map(digest => ({
+              organizationId,
+              exportId: created.id,
+              purchaseId: digest.purchaseId,
+              sourceSha256: digest.sha256,
+              invoiceState: digest.invoiceState,
+              invoiceDocumentId: digest.invoiceDocumentId,
+              included: digest.included
+            }))
+          })
+        }
         return { exportId: created.id, notices }
       },
       { maxWait: FiscalLimits.CONTEXT_MAX_WAIT_MS, timeout: FiscalLimits.CONTEXT_TIMEOUT_MS }
     )
+  }
+
+  // The receipts of the month as the file read them: the document of each was last written when the file saw it, and no receipt came in
+  private async assertReceiptsUnchanged(
+    client: PrismaService['client'],
+    organizationId: string,
+    period: { year: number; month: number },
+    digests: NonNullable<FiscalAnnexResult['sourceDigests']>
+  ): Promise<void> {
+    const from = new Date(Date.UTC(period.year, period.month - 1, 1))
+    const until = new Date(Date.UTC(period.year, period.month, 1))
+    const written = await client.purchaseReceiptDocument.findMany({
+      where: { organizationId, receipt: { receivedOn: { gte: from, lt: until } } },
+      select: { receiptId: true, updatedAt: true }
+    })
+    const stamps = new Map(written.map(row => [row.receiptId, row.updatedAt.toISOString()]))
+    if (digests.some(digest => (stamps.get(digest.receiptId) ?? '-') !== digest.documentStamp)) {
+      throw this.sourceChanged()
+    }
+  }
+
+  // The records of the annex 5 of the month as the file read them. They are immutable, so what can move between the read and this lock is the
+  // set of the month (a record added) and the live invoice `14` of each (made, accepted, held by an invalidation, voided): both are checked
+  // again, and the file is not handed over when either differs
+  private async assertRecordsUnchanged(
+    client: PrismaService['client'],
+    organizationId: string,
+    period: { year: number; month: number },
+    digests: NonNullable<FiscalAnnexResult['purchaseDigests']>
+  ): Promise<void> {
+    const from = new Date(Date.UTC(period.year, period.month - 1, 1))
+    const until = new Date(Date.UTC(period.year, period.month, 1))
+    const total = await client.excludedSubjectPurchase.count({
+      where: { organizationId, purchasedOn: { gte: from, lt: until } }
+    })
+    if (total !== digests.length) throw this.sourceChanged()
+    for (let at = 0; at < digests.length; at += FiscalAnnexLimits.PAGE_SIZE) {
+      const chunk = digests.slice(at, at + FiscalAnnexLimits.PAGE_SIZE)
+      const live = await client.fiscalDocument.findMany({
+        where: {
+          organizationId,
+          kind: FiscalDocumentKind.PURCHASE,
+          purchaseId: { in: chunk.map(digest => digest.purchaseId) },
+          status: { not: FiscalDocumentStatus.VOIDED }
+        },
+        select: {
+          id: true,
+          purchaseId: true,
+          status: true,
+          voidClaimKey: true,
+          voidEventCode: true,
+          updatedAt: true
+        }
+      })
+      const stamps = new Map(
+        live.flatMap(document =>
+          document.purchaseId === null
+            ? []
+            : [[document.purchaseId, excludedSubjectInvoiceStamp(document)] as const]
+        )
+      )
+      if (chunk.some(digest => (stamps.get(digest.purchaseId) ?? '-') !== digest.invoiceStamp)) {
+        throw this.sourceChanged()
+      }
+    }
+  }
+
+  private sourceChanged(): Error {
+    return resourceConflict('the records of the month changed while the file was made', {
+      reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED
+    })
   }
 }

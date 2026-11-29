@@ -5,8 +5,30 @@ export function movedSince(
   before: readonly { receiptId: string; sourceSha256: string }[],
   now: readonly { receiptId: string; sha256: string }[]
 ): Record<string, number> {
-  const old = new Map(before.map(item => [item.receiptId, item.sourceSha256]))
-  const current = new Map(now.map(item => [item.receiptId, item.sha256]))
+  return movedById(
+    before.map(item => ({ id: item.receiptId, sha256: item.sourceSha256 })),
+    now.map(item => ({ id: item.receiptId, sha256: item.sha256 }))
+  )
+}
+
+// The records of the annex 5 of the last export of the month against the ones of this one (D20b-3)
+export function movedSincePurchases(
+  before: readonly { purchaseId: string; sourceSha256: string }[],
+  now: readonly { purchaseId: string; sha256: string }[]
+): Record<string, number> {
+  return movedById(
+    before.map(item => ({ id: item.purchaseId, sha256: item.sourceSha256 })),
+    now.map(item => ({ id: item.purchaseId, sha256: item.sha256 }))
+  )
+}
+
+// What moved between two lists of rows by id: the ones that changed, came in and went out, counted and never named
+function movedById(
+  before: readonly { id: string; sha256: string }[],
+  now: readonly { id: string; sha256: string }[]
+): Record<string, number> {
+  const old = new Map(before.map(item => [item.id, item.sha256]))
+  const current = new Map(now.map(item => [item.id, item.sha256]))
   let changed = 0
   let added = 0
   for (const [id, sha] of current) {

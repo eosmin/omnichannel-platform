@@ -7,9 +7,11 @@ import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   FiscalAnnexInvoiceStates,
+  type FiscalAnnexInvoiceState,
   FiscalAnnexLimits,
   FiscalAnnexNotices,
   FiscalAnnexRefusals,
+  excludedSubjectInvoiceStamp,
   FiscalConflictReasons,
   FiscalDocumentKind,
   FiscalDocumentStatus,
@@ -50,6 +52,21 @@ export interface FiscalAnnexResult extends FiscalAnnexFile {
   readonly sourcesSha256?: string
   // The same digests receipt by receipt (the constancia of an export keeps them: ids and digests, never a row)
   readonly sourceDigests?: readonly FiscalAnnexSourceDigest[]
+  // The same for the annex 5, record by record (D20b-3): the digest of what decided the place of each purchase from an excluded subject
+  readonly purchaseDigests?: readonly FiscalAnnexPurchaseDigest[]
+}
+
+// One record of the annex 5 as the constancia keeps it: ids, states and digests, never the seller or a figure
+export interface FiscalAnnexPurchaseDigest {
+  readonly purchaseId: string
+  readonly sha256: string
+  // Every record of the month goes into the file; false is kept for a record that a later change leaves out
+  readonly included: boolean
+  readonly invoiceState: FiscalAnnexInvoiceState
+  readonly invoiceDocumentId: string | null
+  // The state of the live invoice 14 when the file was read (see `excludedSubjectInvoiceStamp`), or '-' when there is none: the export checks it
+  // again under its lock
+  readonly invoiceStamp: string
 }
 
 export interface FiscalAnnexSourceDigest {
@@ -180,17 +197,16 @@ export class FiscalAnnexService {
       )
     }
     const purchases: FiscalAnnexExcludedSubjectPurchase[] = []
+    const purchaseDigests: FiscalAnnexPurchaseDigest[] = []
     const sources: string[] = []
     const unreadable: string[] = []
-    let read = 0
-    let after: string | undefined
-    for (;;) {
-      const page = await this.unit(organizationId, () =>
+    await this.eachPage(
+      organizationId,
+      paging =>
         this.prisma.client.excludedSubjectPurchase.findMany({
           where: { organizationId, purchasedOn: { gte: from, lt: until } },
           orderBy: { id: 'asc' },
-          take: FiscalAnnexLimits.PAGE_SIZE,
-          ...(after === undefined ? {} : { cursor: { id: after }, skip: 1 }),
+          ...paging,
           select: {
             id: true,
             purchasedOn: true,
@@ -205,25 +221,16 @@ export class FiscalAnnexService {
             sector: true,
             costType: true
           }
-        })
-      )
-      read += page.length
-      if (read > FiscalAnnexLimits.MAX_DOCUMENTS) {
-        throw new PlatformException(
-          ErrorCodes.EXPORT_TOO_LARGE,
-          'the annex would be made from more documents than one file: narrow the month',
-          HttpStatusCodes.BAD_REQUEST
+        }),
+      async page => {
+        const invoices = await this.invoicesOf(
+          organizationId,
+          exporter,
+          page.map(row => row.id)
         )
-      }
-      const invoices = await this.invoicesOf(
-        organizationId,
-        exporter,
-        page.map(row => row.id)
-      )
-      for (const row of page) {
-        const invoice = invoices.get(row.id) ?? NO_INVOICE
-        sources.push(
-          [
+        for (const row of page) {
+          const invoice = invoices.get(row.id) ?? NO_INVOICE
+          const source = [
             row.id,
             row.purchasedOn.toISOString().slice(0, 10),
             row.sellerDocumentType,
@@ -237,33 +244,39 @@ export class FiscalAnnexService {
             row.costType,
             invoice.digest
           ].join('|')
-        )
-        const seller = this.openedSeller(row.id, row.sellerEncrypted)
-        if (seller === null) {
-          unreadable.push(row.id)
-          continue
+          sources.push(source)
+          purchaseDigests.push({
+            purchaseId: row.id,
+            sha256: createHash('sha256').update(source).digest('hex'),
+            included: true,
+            invoiceState: invoice.invoice.state,
+            invoiceDocumentId: invoice.documentId,
+            invoiceStamp: invoice.stamp
+          })
+          const seller = this.openedSeller(row.id, row.sellerEncrypted)
+          if (seller === null) {
+            unreadable.push(row.id)
+            continue
+          }
+          purchases.push({
+            purchaseId: row.id,
+            purchasedOn: row.purchasedOn.toISOString().slice(0, 10),
+            sellerDocumentType: row.sellerDocumentType,
+            sellerDocumentNumber: seller.documentNumber,
+            sellerName: seller.name,
+            documentSeries: row.documentSeries,
+            generationCode: row.generationCode,
+            invoice: invoice.invoice,
+            amountCents: row.amountCents,
+            vatWithheldCents: row.vatWithheldCents,
+            operationType: row.operationType,
+            expenseClass: row.expenseClass,
+            sector: row.sector,
+            costType: row.costType
+          })
         }
-        purchases.push({
-          purchaseId: row.id,
-          purchasedOn: row.purchasedOn.toISOString().slice(0, 10),
-          sellerDocumentType: row.sellerDocumentType,
-          sellerDocumentNumber: seller.documentNumber,
-          sellerName: seller.name,
-          documentSeries: row.documentSeries,
-          generationCode: row.generationCode,
-          invoice: invoice.invoice,
-          amountCents: row.amountCents,
-          vatWithheldCents: row.vatWithheldCents,
-          operationType: row.operationType,
-          expenseClass: row.expenseClass,
-          sector: row.sector,
-          costType: row.costType
-        })
       }
-      const last = page.at(-1)
-      if (page.length < FiscalAnnexLimits.PAGE_SIZE || last === undefined) break
-      after = last.id
-    }
+    )
     if (unreadable.length > 0) {
       throw resourceConflict('the annex cannot be made from the purchases of the month', {
         reason: FiscalConflictReasons.ANNEX_REFUSED,
@@ -277,7 +290,8 @@ export class FiscalAnnexService {
       sources.sort()
       return {
         ...file,
-        sourcesSha256: createHash('sha256').update(sources.join('\n')).digest('hex')
+        sourcesSha256: createHash('sha256').update(sources.join('\n')).digest('hex'),
+        purchaseDigests
       }
     } catch (error) {
       if (error instanceof FiscalAnnexError) {
@@ -300,8 +314,8 @@ export class FiscalAnnexService {
     organizationId: string,
     exporter: FiscalAnnexExporter,
     purchaseIds: readonly string[]
-  ): Promise<Map<string, { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string }>> {
-    const found = new Map<string, { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string }>()
+  ): Promise<Map<string, InvoiceRead>> {
+    const found = new Map<string, InvoiceRead>()
     if (purchaseIds.length === 0) return found
     const documents = await this.unit(organizationId, () =>
       this.prisma.client.fiscalDocument.findMany({
@@ -319,7 +333,8 @@ export class FiscalAnnexService {
           voidClaimKey: true,
           voidEventCode: true,
           issuedAt: true,
-          createdAt: true
+          createdAt: true,
+          updatedAt: true
         }
       })
     )
@@ -337,7 +352,9 @@ export class FiscalAnnexService {
             generationCode: null,
             issuedAt: null
           },
-          digest: `${FiscalAnnexInvoiceStates.PENDING}:${document.id}`
+          digest: `${FiscalAnnexInvoiceStates.PENDING}:${document.id}`,
+          documentId: document.id,
+          stamp: excludedSubjectInvoiceStamp(document)
         })
         continue
       }
@@ -357,7 +374,9 @@ export class FiscalAnnexService {
           reference.seal ?? '-',
           reference.generationCode ?? '-',
           (document.issuedAt ?? document.createdAt).toISOString()
-        ].join(':')
+        ].join(':'),
+        documentId: document.id,
+        stamp: excludedSubjectInvoiceStamp(document)
       })
     }
     return found
@@ -489,15 +508,13 @@ export class FiscalAnnexService {
     const count = (code: string): void => {
       notices[code] = (notices[code] ?? 0) + 1
     }
-    let read = 0
-    let after: string | undefined
-    for (;;) {
-      const page = await this.unit(organizationId, () =>
+    await this.eachPage(
+      organizationId,
+      paging =>
         this.prisma.client.purchaseReceipt.findMany({
           where: { organizationId, receivedOn: { gte: from, lt: until } },
           orderBy: { id: 'asc' },
-          take: FiscalAnnexLimits.PAGE_SIZE,
-          ...(after === undefined ? {} : { cursor: { id: after }, skip: 1 }),
+          ...paging,
           select: {
             id: true,
             receivedOn: true,
@@ -522,92 +539,82 @@ export class FiscalAnnexService {
               }
             }
           }
-        })
-      )
-      // Before the page is used: the memory the file takes never goes past the cap
-      read += page.length
-      if (read > FiscalAnnexLimits.MAX_DOCUMENTS) {
-        throw new PlatformException(
-          ErrorCodes.EXPORT_TOO_LARGE,
-          'the annex would be made from more documents than one file: narrow the month',
-          HttpStatusCodes.BAD_REQUEST
-        )
-      }
-      for (const row of page) {
-        const doc = row.document
-        // The digest covers every receipt of the month with what decides its place in the file (the document and when it was written, the
-        // mark, the money, the supplier), the ones left out too, so any change after a file was taken makes another digest
-        const source = [
-          row.id,
-          doc?.updatedAt.toISOString() ?? '-',
-          doc?.annexExclusion ?? '-',
-          row.subtotalCents,
-          row.taxCents,
-          row.supplier.name,
-          row.supplier.taxId ?? '-'
-        ].join('|')
-        sources.push(source)
-        const digest: FiscalAnnexSourceDigest = {
-          receiptId: row.id,
-          sha256: createHash('sha256').update(source).digest('hex'),
-          included: false,
-          documentStamp: doc?.updatedAt.toISOString() ?? '-'
-        }
-        sourceDigests.push(digest)
-        if (doc?.annexExclusion != null) {
-          count(FiscalAnnexNotices.LEFT_OUT)
-          if (row.supplierDocumentNumber !== null) count(FiscalAnnexNotices.LEFT_OUT_WITH_DOCUMENT)
-          continue
-        }
-        if (doc === null) {
-          if (row.supplierDocumentNumber === null && !row.taxCreditable && row.taxCents === 0) {
-            count(FiscalAnnexNotices.NO_DOCUMENT_NO_CREDIT)
-          } else {
+        }),
+      page => {
+        for (const row of page) {
+          const doc = row.document
+          // The digest covers every receipt of the month with what decides its place in the file (the document and when it was written, the
+          // mark, the money, the supplier), the ones left out too, so any change after a file was taken makes another digest
+          const source = [
+            row.id,
+            doc?.updatedAt.toISOString() ?? '-',
+            doc?.annexExclusion ?? '-',
+            row.subtotalCents,
+            row.taxCents,
+            row.supplier.name,
+            row.supplier.taxId ?? '-'
+          ].join('|')
+          sources.push(source)
+          const digest: FiscalAnnexSourceDigest = {
+            receiptId: row.id,
+            sha256: createHash('sha256').update(source).digest('hex'),
+            included: false,
+            documentStamp: doc?.updatedAt.toISOString() ?? '-'
+          }
+          sourceDigests.push(digest)
+          if (doc?.annexExclusion != null) {
+            count(FiscalAnnexNotices.LEFT_OUT)
+            if (row.supplierDocumentNumber !== null)
+              count(FiscalAnnexNotices.LEFT_OUT_WITH_DOCUMENT)
+            continue
+          }
+          if (doc === null) {
+            if (row.supplierDocumentNumber === null && !row.taxCreditable && row.taxCents === 0) {
+              count(FiscalAnnexNotices.NO_DOCUMENT_NO_CREDIT)
+            } else {
+              missing.push(row.id)
+            }
+            continue
+          }
+          if (doc.issuedOn === null || doc.documentClass === null || doc.documentType === null) {
             missing.push(row.id)
+            continue
           }
-          continue
-        }
-        if (doc.issuedOn === null || doc.documentClass === null || doc.documentType === null) {
-          missing.push(row.id)
-          continue
-        }
-        // The lines are what the ledger posted: they add up to the receipt, or the receipt is not read
-        const split = splitReceiptLines(row.lines, row)
-        if (split === null) {
-          inconsistent.push(row.id)
-          continue
-        }
-        const day = (date: Date): string => date.toISOString().slice(0, 10)
-        sourceDigests[sourceDigests.length - 1] = { ...digest, included: true }
-        purchases.push({
-          receiptId: row.id,
-          receivedOn: day(row.receivedOn),
-          supplierName: row.supplier.name,
-          supplierTaxId: row.supplier.taxId,
-          documentNumber: row.supplierDocumentNumber,
-          taxCreditable: row.taxCreditable,
-          taxedBaseCents: split.taxedBaseCents,
-          taxedLines: split.taxedLines,
-          taxCents: split.taxCents,
-          exemptBaseCents: split.exemptBaseCents,
-          document: {
-            issuedOn: day(doc.issuedOn),
+          // The lines are what the ledger posted: they add up to the receipt, or the receipt is not read
+          const split = splitReceiptLines(row.lines, row)
+          if (split === null) {
+            inconsistent.push(row.id)
+            continue
+          }
+          const day = (date: Date): string => date.toISOString().slice(0, 10)
+          sourceDigests[sourceDigests.length - 1] = { ...digest, included: true }
+          purchases.push({
+            receiptId: row.id,
             receivedOn: day(row.receivedOn),
-            documentClass: doc.documentClass,
-            documentType: doc.documentType,
-            generationCode: doc.generationCode,
+            supplierName: row.supplier.name,
+            supplierTaxId: row.supplier.taxId,
             documentNumber: row.supplierDocumentNumber,
-            origin: doc.purchaseOrigin ?? '',
-            expenseClass: doc.expenseClass ?? '',
-            sector: doc.sector ?? '',
-            costType: doc.costType ?? ''
-          }
-        })
+            taxCreditable: row.taxCreditable,
+            taxedBaseCents: split.taxedBaseCents,
+            taxedLines: split.taxedLines,
+            taxCents: split.taxCents,
+            exemptBaseCents: split.exemptBaseCents,
+            document: {
+              issuedOn: day(doc.issuedOn),
+              receivedOn: day(row.receivedOn),
+              documentClass: doc.documentClass,
+              documentType: doc.documentType,
+              generationCode: doc.generationCode,
+              documentNumber: row.supplierDocumentNumber,
+              origin: doc.purchaseOrigin ?? '',
+              expenseClass: doc.expenseClass ?? '',
+              sector: doc.sector ?? '',
+              costType: doc.costType ?? ''
+            }
+          })
+        }
       }
-      const last = page.at(-1)
-      if (page.length < FiscalAnnexLimits.PAGE_SIZE || last === undefined) break
-      after = last.id
-    }
+    )
     for (const [code, ids] of [
       [FiscalAnnexRefusals.PURCHASE_DOCUMENT_MISSING, missing],
       [FiscalAnnexRefusals.PURCHASE_LINES_INCONSISTENT, inconsistent]
@@ -629,6 +636,38 @@ export class FiscalAnnexService {
     }
   }
 
+  // The pages of a query by id, one at a time, never past the cap on the documents of a file: the count is checked before a page is used, so the
+  // memory a file takes is bounded however many pages the month has. `fetch` gets the cursor of the page and `onPage` its rows
+  private async eachPage<T extends { id: string }>(
+    organizationId: string,
+    fetch: (paging: { take: number; cursor?: { id: string }; skip?: number }) => Promise<T[]>,
+    onPage: (page: T[]) => void | Promise<void>
+  ): Promise<void> {
+    let read = 0
+    let after: string | undefined
+    for (;;) {
+      const cursor = after
+      const page = await this.unit(organizationId, () =>
+        fetch({
+          take: FiscalAnnexLimits.PAGE_SIZE,
+          ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 })
+        })
+      )
+      read += page.length
+      if (read > FiscalAnnexLimits.MAX_DOCUMENTS) {
+        throw new PlatformException(
+          ErrorCodes.EXPORT_TOO_LARGE,
+          'the annex would be made from more documents than one file: narrow the month',
+          HttpStatusCodes.BAD_REQUEST
+        )
+      }
+      await onPage(page)
+      const last = page.at(-1)
+      if (page.length < FiscalAnnexLimits.PAGE_SIZE || last === undefined) return
+      after = last.id
+    }
+  }
+
   private opened(documentId: string, sealed: Uint8Array | null): Record<string, unknown> {
     // A copy that cannot be opened is handed over as an empty one: the provider refuses the month if the document belongs to it (a
     // declaration with a hole is wrong) and ignores it if it belongs to a neighbouring month the window read
@@ -645,15 +684,25 @@ export class FiscalAnnexService {
   }
 }
 
+// The invoice `14` of a record as the annex reads it: what the provider declares, its digest and what the constancia keeps
+interface InvoiceRead {
+  readonly invoice: FiscalAnnexExcludedSubjectInvoice
+  readonly digest: string
+  readonly documentId: string | null
+  readonly stamp: string
+}
+
 // A record with no invoice `14` (or only a voided one)
-const NO_INVOICE: { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string } = {
+const NO_INVOICE: InvoiceRead = {
   invoice: {
     state: FiscalAnnexInvoiceStates.NONE,
     seal: null,
     generationCode: null,
     issuedAt: null
   },
-  digest: FiscalAnnexInvoiceStates.NONE
+  digest: FiscalAnnexInvoiceStates.NONE,
+  documentId: null,
+  stamp: '-'
 }
 
 // How many receipts a refusal names and the first ones by id: an id is no personal data, so the staff can find them, and the list is

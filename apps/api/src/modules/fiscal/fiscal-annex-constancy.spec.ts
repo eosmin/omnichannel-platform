@@ -1,6 +1,6 @@
 import { FiscalAnnexNotices } from '@platform/core/domain'
 
-import { movedSince } from './fiscal-annex-constancy'
+import { movedSince, movedSincePurchases } from './fiscal-annex-constancy'
 
 const sha = (letter: string): string => letter.repeat(64)
 
@@ -33,5 +33,30 @@ describe('movedSince', () => {
 
   it('reads an export with no receipts', () => {
     expect(movedSince([], [])).toEqual({ [FiscalAnnexNotices.RE_EXPORT]: 1 })
+  })
+})
+
+describe('movedSincePurchases', () => {
+  const before = [
+    { purchaseId: 'p1', sourceSha256: sha('a') },
+    { purchaseId: 'p2', sourceSha256: sha('b') }
+  ]
+
+  it('only says that the month was exported before when nothing moved', () => {
+    const now = before.map(item => ({ purchaseId: item.purchaseId, sha256: item.sourceSha256 }))
+    expect(movedSincePurchases(before, now)).toEqual({ [FiscalAnnexNotices.RE_EXPORT]: 1 })
+  })
+
+  it('counts a record whose invoice changed, one that came in and one that went out', () => {
+    const now = [
+      { purchaseId: 'p1', sha256: sha('z') },
+      { purchaseId: 'p3', sha256: sha('c') }
+    ]
+    expect(movedSincePurchases(before, now)).toEqual({
+      [FiscalAnnexNotices.RE_EXPORT]: 1,
+      [FiscalAnnexNotices.CHANGED_SINCE_EXPORT]: 1,
+      [FiscalAnnexNotices.ADDED_SINCE_EXPORT]: 1,
+      [FiscalAnnexNotices.REMOVED_SINCE_EXPORT]: 1
+    })
   })
 })
