@@ -67,7 +67,14 @@ export const SvAuthentication = {
     [FiscalEnvironment.PRODUCTION]: 24 * 60 * 60 * 1000
   },
   RENEW_AT: 0.8,
-  REJECTED_MEMORY_MS: 15 * 60 * 1000
+  REJECTED_MEMORY_MS: 15 * 60 * 1000,
+  // How long the shared memory of refused logins gets to answer before the login goes on without it (a store that is stuck must not hold a
+  // document back)
+  SHARED_MEMORY_TIMEOUT_MS: 200,
+  // The turn to send a login: it lasts the call to the authority plus this margin (it ends by itself if the process dies); a process that does not
+  // get it asks again every TURN_POLL_MS, and after the turn's whole length goes on without it
+  TURN_MARGIN_MS: 1000,
+  TURN_POLL_MS: 100
 } as const
 
 // The name the platform gives itself in the User-Agent of its calls: generic, with no data of the project. (confirmed by the owner 2026-11-17)
