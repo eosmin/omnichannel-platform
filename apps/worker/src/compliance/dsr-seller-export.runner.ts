@@ -189,8 +189,9 @@ export class DsrSellerExportRunner {
       .then(rows => rows.map(row => row.id))
   }
 
-  // The count of the try is written and committed BEFORE the work: a request that kills the process every time stops being taken
-  private claim(organizationId: string, requestId: string): Promise<boolean> {
+  // The count of the try is written and committed BEFORE the work: a request that kills the process every time stops being taken. Answers the
+  // number of THIS try (read in the same transaction, under the lock of the UPDATE), which names the object of the try; null when it was not taken
+  private claim(organizationId: string, requestId: string): Promise<number | null> {
     return this.jobContext.inOrganization(organizationId, () =>
       this.prisma.transaction(async tx => {
         const done = await tx.dataSubjectRequest.updateMany({
@@ -202,7 +203,12 @@ export class DsrSellerExportRunner {
           },
           data: { exportAttempts: { increment: 1 }, exportAttemptedAt: new Date() }
         })
-        return done.count === 1
+        if (done.count !== 1) return null
+        const row = await tx.dataSubjectRequest.findFirstOrThrow({
+          where: { id: requestId, organizationId, type: TYPE },
+          select: { exportAttempts: true }
+        })
+        return row.exportAttempts
       })
     )
   }
@@ -213,14 +219,16 @@ export class DsrSellerExportRunner {
     now: Date,
     report: DsrSellerExportReport
   ): Promise<void> {
-    if (!(await this.claim(organizationId, requestId))) {
+    const attempt = await this.claim(organizationId, requestId)
+    if (attempt === null) {
       report.skipped += 1
       return
     }
+    const key = StorageKeys.dsrSellerExport(requestId, attempt)
     try {
       const outcome = await this.jobContext.inOrganization(
         organizationId,
-        () => this.build(organizationId, requestId, now),
+        () => this.build(organizationId, requestId, key, now),
         { timeout: ComplianceConfig.DSR_EXPORT_TRANSACTION_TIMEOUT_MS }
       )
       if (outcome === 'skipped') report.skipped += 1
@@ -238,11 +246,9 @@ export class DsrSellerExportRunner {
         { organizationId, requestId, code, errorName: errorName(error) },
         'the export of a seller request failed'
       )
-      // The object may have been written before the transaction failed: when no row points at it, it goes now (a failure to delete is logged). When
-      // a row DOES hold the key, the object is another worker's (it won the lock and exported): it is never deleted from here
-      if (!(await this.holdsFile(organizationId, requestId))) {
-        await this.deleteObject(organizationId, requestId)
-      }
+      // The object of THIS try may have been written before the transaction failed: no row points at it, so it goes now (a failure to delete is
+      // logged). The key names the try, so the object of a later try (another worker that took the request after the lease) is never this one
+      await this.deleteObject(organizationId, requestId, key)
       if (await this.recordFailure(organizationId, requestId, code, final)) report.returned += 1
     }
   }
@@ -250,6 +256,7 @@ export class DsrSellerExportRunner {
   private async build(
     organizationId: string,
     requestId: string,
+    key: string,
     now: Date
   ): Promise<'exported' | 'skipped'> {
     return this.prisma.transaction(async tx => {
@@ -271,7 +278,6 @@ export class DsrSellerExportRunner {
         // The sealed seller and receiver are opened with the credentials key (the one being rotated included), here and nowhere else
         open: sealed => this.cipher.openRotating(sealed).credentials
       })
-      const key = StorageKeys.dsrExport(requestId)
       // The object first, the row after: a death in between leaves an object the next try overwrites (same key) and a request still in progress.
       // The ZIP is encrypted with a password of this request alone; it is sealed here and never written anywhere else (not a log, not the audit
       // log): the reviewer receives it once, in the answer that gives them the link
@@ -428,32 +434,25 @@ export class DsrSellerExportRunner {
       })
     )
     // A try that died between the put and the commit may have left its ZIP, and no row points at it: it goes with the return to review
-    for (const row of given) await this.deleteObject(organizationId, row.id)
+    for (const row of given) {
+      for (let attempt = 1; attempt <= ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS; attempt += 1) {
+        await this.deleteObject(
+          organizationId,
+          row.id,
+          StorageKeys.dsrSellerExport(row.id, attempt)
+        )
+      }
+    }
     return given.length
   }
 
-  // Whether the request has a file recorded. A read that fails answers "yes": a file that stays one more night (the purge and the return of an
-  // exhausted request delete it) is better than the object of a request that did export, deleted from under it
-  private async holdsFile(organizationId: string, requestId: string): Promise<boolean> {
-    try {
-      const row = await this.jobContext.inOrganization(organizationId, () =>
-        this.prisma.transaction(tx =>
-          tx.dataSubjectRequest.findFirst({
-            where: { id: requestId, organizationId, type: TYPE },
-            select: { resultKey: true }
-          })
-        )
-      )
-      return row?.resultKey != null
-    } catch {
-      return true
-    }
-  }
-
-  // Deleting a key that is not there is not an error; one that cannot be deleted is logged and the next run looks again. The key is built from the
-  // id of the request, so it is the same for every try: callers delete it only when no row holds it (`holdsFile`) or the request is being returned
-  private async deleteObject(organizationId: string, requestId: string): Promise<void> {
-    await this.storage.delete(StorageKeys.dsrExport(requestId)).catch((error: unknown) => {
+  // Deleting a key that is not there is not an error; one that cannot be deleted is logged and the next run looks again
+  private async deleteObject(
+    organizationId: string,
+    requestId: string,
+    key: string
+  ): Promise<void> {
+    await this.storage.delete(key).catch((error: unknown) => {
       this.logger.error(
         { organizationId, requestId, errorName: errorName(error) },
         'the file of a seller data export could not be deleted'

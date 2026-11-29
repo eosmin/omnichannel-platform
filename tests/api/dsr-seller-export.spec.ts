@@ -457,9 +457,21 @@ describe('The export of the data of a seller of purchases from an excluded subje
       expect((await rowOf(id)).exportAttempts).toBe(2)
     })
 
+    it('deletes only the object of its own try when a try fails, never the one a later try wrote', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgB.id, number)
+      // Every try in this organization fails (a purchase still to index); a later try of the same request already wrote its object
+      const id = await approvedRequest(number, ctx.orgB.id)
+      const later = StorageKeys.dsrSellerExport(id, 2)
+      objects.set(later, Buffer.from('the zip of a later try'))
+      expect(await sweep()).toMatchObject({ exported: 0, failed: 1 })
+      expect(deleted).toEqual([StorageKeys.dsrSellerExport(id, 1)])
+      expect(objects.has(later)).toBe(true)
+    })
+
     it('returns a request that spent every try without ending, with no approvals, and deletes the object a dead try may have left', async () => {
       const id = await approvedRequest(freshNumber())
-      const key = StorageKeys.dsrExport(id)
+      const key = StorageKeys.dsrSellerExport(id, ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS)
       objects.set(key, Buffer.from('a zip a dead try left'))
       await owner.dataSubjectRequest.update({
         where: { id },
