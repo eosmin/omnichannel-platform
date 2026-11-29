@@ -130,6 +130,14 @@ export class CredentialCipher {
     return createHmac('sha256', macKey).update(text).digest('hex')
   }
 
+  // The fingerprint that the PREVIOUS key would give (the same label and text), or undefined when no rotation is on: how a start tells a key that
+  // was replaced on purpose from one that is wrong
+  previousFingerprint(label: string, text: string): string | undefined {
+    if (this.previousKey === undefined) return undefined
+    const macKey = Buffer.from(hkdfSync('sha256', this.previousKey, MAC_SALT, label, MAC_KEY_BYTES))
+    return createHmac('sha256', macKey).update(text).digest('hex')
+  }
+
   private parse(text: string): Credentials {
     // What opened but is not a set of credentials is a damaged row; the parser's own message is dropped (it may quote the value)
     try {

@@ -5,6 +5,7 @@ import { SkipThrottle } from '@nestjs/throttler'
 import { InfraRoutes } from '@platform/core/api'
 import { Public } from '@platform/core/auth-module'
 
+import { CredentialsKeyIndicator } from './credentials-key.indicator'
 import { PrismaHealthIndicator } from './prisma-health.indicator'
 import { READINESS_CHECKS, type ReadinessCheck } from './readiness-checks'
 import { RedisHealthIndicator } from './redis-health.indicator'
@@ -21,7 +22,8 @@ export class HealthController {
     private readonly database: PrismaHealthIndicator,
     private readonly redis: RedisHealthIndicator,
     private readonly storage: StorageHealthIndicator,
-    @Optional() @Inject(READINESS_CHECKS) private readonly extraChecks: ReadinessCheck[] = []
+    @Optional() @Inject(READINESS_CHECKS) private readonly extraChecks: ReadinessCheck[] = [],
+    @Optional() private readonly credentialsKey?: CredentialsKeyIndicator
   ) {}
 
   // Liveness: is the process alive? It never touches a dependency.
@@ -37,10 +39,13 @@ export class HealthController {
   @Get(InfraRoutes.healthReady)
   @HealthCheck()
   ready(): Promise<HealthCheckResult> {
+    const credentialsKey = this.credentialsKey
     return this.health.check([
       () => this.database.isHealthy('database', { timeoutMs: 3000 }),
       () => this.redis.isHealthy('redis', { timeoutMs: 2000 }),
       () => this.storage.isHealthy('storage', { timeoutMs: 2000 }),
+      // A key that is not the one that sealed the credentials takes this process out of the traffic (see CredentialsKeyIndicator)
+      ...(credentialsKey === undefined ? [] : [() => credentialsKey.isHealthy('credentialsKey')]),
       ...this.extraChecks
     ])
   }

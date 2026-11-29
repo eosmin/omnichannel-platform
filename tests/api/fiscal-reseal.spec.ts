@@ -732,16 +732,18 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     const MENTIONING = `SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'public' AND p.prosecdef AND replace(p.prosrc, '"', '') ~* 'fiscal_(documents|contingencies)'
        ORDER BY p.proname`
-    // The ones that write (the first four) and one that only reads: `guard_excluded_subject_void_live_invoice` (a trigger on the voids of the
-    // records of the purchases from an excluded subject) names `fiscal_documents` to look for an invoice `14` that is not voided, reading
-    // only `kind`, `status` and `purchase_id`; it never writes in it, and it holds no `UPDATE` of its own to give to the door
-    const EXPECTED = [
+    // The closed list of the ones that WRITE: a new one is read by a person before it is added here
+    const WRITERS = [
       'fiscal_mask_document',
       'fiscal_reseal_contingency',
       'fiscal_reseal_document',
-      'fiscal_reseal_void_event',
-      'guard_excluded_subject_void_live_invoice'
+      'fiscal_reseal_void_event'
     ]
+    // The ones that only READ, apart so the list above stays pure: `guard_excluded_subject_void_live_invoice` (a trigger on the voids of the
+    // records of the purchases from an excluded subject) names `fiscal_documents` to look for an invoice `14` that is not voided, reading only
+    // `kind`, `status`, `purchase_id` and `organization_id`; it never writes in it, and it holds no `UPDATE` of its own to give to the door
+    const READERS = ['guard_excluded_subject_void_live_invoice']
+    const EXPECTED = [...WRITERS, ...READERS].sort()
 
     it.each([
       ['UPDATE ONLY', 'UPDATE ONLY fiscal_documents SET total_cents = 1'],
@@ -758,7 +760,7 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
 
     it('has exactly the expected definer functions that name a fiscal document or contingency, a trigger function or any other form included', async () => {
       const found = await raw.query<{ name: string }>(MENTIONING)
-      expect(found.rows.map(row => row.name)).toEqual(EXPECTED)
+      expect(found.rows.map(row => row.name).sort()).toEqual(EXPECTED)
       // The criterion sees what the old one could not: a definer function of the owner, trigger or not, that writes in a form no regex of
       // INSERT/UPDATE/DELETE catches. Made and rolled back here.
       await raw.query('BEGIN')
@@ -774,7 +776,7 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
              AS $f$ BEGIN EXECUTE format('UPDATE %I SET updated_at = now()', 'fiscal_documents'); RETURN NEW; END $f$`
         )
         const probed = await raw.query<{ name: string }>(MENTIONING)
-        expect(probed.rows.map(row => row.name)).toEqual(
+        expect(probed.rows.map(row => row.name).sort()).toEqual(
           [...EXPECTED, 'zz_probe_only', 'zz_probe_trigger'].sort()
         )
       } finally {
