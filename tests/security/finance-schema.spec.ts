@@ -1617,6 +1617,140 @@ describe('The tables of the ledger', () => {
     })
   })
 
+  describe('the dismissal of a failed posting', () => {
+    const failure = (organizationId: string, reason: string, sourceId: string) => ({
+      organizationId,
+      sourceType: 'order',
+      sourceId,
+      eventKind: 'sale',
+      reason
+    })
+    const dismissal = (userId: string) => ({
+      resolvedAt: new Date(),
+      dismissedAt: new Date(),
+      dismissedByUserId: userId,
+      dismissedReason: 'refunded in full'
+    })
+
+    it('is taken only by an open failure of a refunded payment, and is never changed or taken back', async () => {
+      const refunded = await owner.financePostingFailure.create({
+        data: failure(orgA.id, 'payment_refunded', `${prefix}-d1`)
+      })
+      const other = await owner.financePostingFailure.create({
+        data: failure(orgA.id, 'role_not_mapped', `${prefix}-d2`)
+      })
+      // A failure of a refunded payment that is already closed is not dismissed either
+      const closed = await owner.financePostingFailure.create({
+        data: {
+          ...failure(orgA.id, 'payment_refunded', `${prefix}-d0`),
+          resolvedAt: new Date()
+        }
+      })
+      await refused(
+        owner.financePostingFailure.update({ where: { id: closed.id }, data: dismissal('u') }),
+        'FINANCE_POSTING_DISMISSAL_INVALID'
+      )
+      // Another reason is refused, an incomplete record is refused, and a row cannot be born dismissed
+      await refused(
+        owner.financePostingFailure.update({ where: { id: other.id }, data: dismissal('u') }),
+        'FINANCE_POSTING_DISMISSAL_INVALID'
+      )
+      await refused(
+        owner.financePostingFailure.update({
+          where: { id: refunded.id },
+          data: { dismissedAt: new Date(), resolvedAt: new Date() }
+        }),
+        'finance_posting_failures_dismissal_complete'
+      )
+      await refused(
+        owner.financePostingFailure.create({
+          data: { ...failure(orgA.id, 'payment_refunded', `${prefix}-d3`), ...dismissal('u') }
+        }),
+        'FINANCE_POSTING_DISMISSAL_INVALID'
+      )
+      await owner.financePostingFailure.update({
+        where: { id: refunded.id },
+        data: dismissal('someone')
+      })
+      // Dismissed for good: not reopened, not rewritten, not given another reason, not dismissed twice
+      for (const data of [
+        { resolvedAt: null },
+        { dismissedAt: null },
+        { dismissedReason: 'another reason' },
+        { reason: 'role_not_mapped' }
+      ]) {
+        await refused(
+          owner.financePostingFailure.update({ where: { id: refunded.id }, data }),
+          /FINANCE_POSTING_DISMISSAL_FINAL|finance_posting_failures_dismissal_complete/
+        )
+      }
+      // The person of the connection signs the dismissal: another id is refused when the connection carries one
+      const signed = await owner.financePostingFailure.create({
+        data: failure(orgA.id, 'payment_refunded', `${prefix}-d5`)
+      })
+      const person = createAppClient(connectionUrls().app, {
+        storeIds: [],
+        organizationIds: [orgA.id],
+        userId: 'the-person'
+      })
+      try {
+        await refused(
+          person.financePostingFailure.updateMany({
+            where: { id: signed.id },
+            data: dismissal('somebody-else')
+          }),
+          'FINANCE_POSTING_DISMISSAL_INVALID'
+        )
+        expect(
+          (
+            await person.financePostingFailure.updateMany({
+              where: { id: signed.id },
+              data: dismissal('the-person')
+            })
+          ).count
+        ).toBe(1)
+      } finally {
+        await person.$disconnect()
+      }
+      // What a job does to it after: the count of attempts may still move, the decision may not
+      await owner.financePostingFailure.update({
+        where: { id: refunded.id },
+        data: { attempts: { increment: 1 } }
+      })
+    })
+
+    it('is written by the role of the application inside the context of its organization', async () => {
+      // Which organization may touch the row is the job of the policies of Row-Level Security (the `rls-enforced` suites enforce them);
+      // here the role of the api has to be able to take the decision and nothing else about the row
+      const row = await owner.financePostingFailure.create({
+        data: failure(orgA.id, 'payment_refunded', `${prefix}-d4`)
+      })
+      const mine = createAppClient(connectionUrls().app, {
+        storeIds: [],
+        organizationIds: [orgA.id]
+      })
+      try {
+        const own = await mine.financePostingFailure.updateMany({
+          where: { id: row.id },
+          data: dismissal('owner-of-the-books')
+        })
+        expect(own.count).toBe(1)
+        expect(
+          await owner.financePostingFailure.findUniqueOrThrow({ where: { id: row.id } })
+        ).toMatchObject({ dismissedByUserId: 'owner-of-the-books' })
+        await refused(
+          mine.financePostingFailure.updateMany({
+            where: { id: row.id },
+            data: { resolvedAt: null }
+          }),
+          'FINANCE_POSTING_DISMISSAL_FINAL'
+        )
+      } finally {
+        await mine.$disconnect()
+      }
+    })
+  })
+
   describe('the permissions', () => {
     it('are held by the Admin preset and by no other', () => {
       const finance: string[] = Object.values(Permissions).filter(

@@ -37,6 +37,11 @@ export const reopenPeriodSchema = z.strictObject({
   reason: singleLineText(FinanceLimits.REOPEN_REASON_MAX_LENGTH, 1)
 })
 
+// The reason a person gives to leave a failed posting as it is: one line, never empty
+export const dismissPostingSchema = z.strictObject({
+  reason: singleLineText(FinanceLimits.DISMISS_REASON_MAX_LENGTH, 1)
+})
+
 export const trialBalanceQuerySchema = z.strictObject({
   periodId: lowercasedUuidSchema,
   storeId: lowercasedUuidSchema.optional()
@@ -145,6 +150,7 @@ export type BalanceSheetQuery = z.infer<typeof balanceSheetQuerySchema>
 export type AgingQuery = z.infer<typeof agingQuerySchema>
 export type ClosePeriodBody = z.infer<typeof closePeriodSchema>
 export type ChainStatusQuery = z.infer<typeof chainStatusQuerySchema>
+export type DismissPostingBody = z.infer<typeof dismissPostingSchema>
 export type ReopenPeriodBody = z.infer<typeof reopenPeriodSchema>
 export type TrialBalanceQuery = z.infer<typeof trialBalanceQuerySchema>
 export type AccountBalancesQuery = z.infer<typeof accountBalancesQuerySchema>

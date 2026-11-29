@@ -142,6 +142,17 @@ export class FinanceSweepService {
     const openReason = new Map(
       open.map(row => [`${row.sourceType}:${row.sourceId}:${row.eventKind}`, row.reason])
     )
+    // What a person dismissed is closed for good: it is known (so that the sweep neither lists nor queues it again) but it is not an
+    // open failure, so it counts for nothing and blocks nothing
+    const dismissed = await this.unit(organizationId, () =>
+      this.prisma.client.financePostingFailure.findMany({
+        where: { organizationId, dismissedAt: { not: null } },
+        select: { sourceType: true, sourceId: true, eventKind: true, reason: true }
+      })
+    )
+    for (const row of dismissed) {
+      openReason.set(`${row.sourceType}:${row.sourceId}:${row.eventKind}`, row.reason)
+    }
     const scan = { truncated: false }
     const candidates = await this.candidates(
       organizationId,

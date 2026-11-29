@@ -25,6 +25,7 @@ type Refusal =
   | typeof ErrorCodes.FINANCE_PERIOD_HAS_ACTIVITY
   | typeof ErrorCodes.FINANCE_REOPEN_NOT_LATEST
   | typeof ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS
+  | typeof ErrorCodes.FINANCE_POSTING_NOT_DISMISSIBLE
 
 const MESSAGES: Record<Refusal, string> = {
   [ErrorCodes.FINANCE_PERIOD_CLOSED]: 'the period of the entry is closed',
@@ -51,6 +52,8 @@ const MESSAGES: Record<Refusal, string> = {
   [ErrorCodes.FINANCE_PERIOD_HAS_ACTIVITY]:
     'the period has entries, balances or books and cannot be deleted',
   [ErrorCodes.FINANCE_REOPEN_NOT_LATEST]: 'only the latest closed period can be reopened',
+  [ErrorCodes.FINANCE_POSTING_NOT_DISMISSIBLE]:
+    'only an open failure of a refunded payment can be dismissed',
   [ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS]:
     'the organization holds an opening balance that was not reversed: reverse it before entering another'
 }

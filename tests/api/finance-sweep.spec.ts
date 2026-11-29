@@ -245,6 +245,37 @@ describe('The sweep of the books and the guard of the close', () => {
       expect((await sweep.sweep(ctx.orgA.id)).openFailures).toBeGreaterThan(0)
     })
 
+    it('never asks again for a failure that a person dismissed, and does not count it as open', async () => {
+      // A prepaid order delivered after its payment was refunded: no advance to clear, a failure for ever
+      const id = await deliveredOrder()
+      await withCarrier(id)
+      await owner.order.update({
+        where: { id },
+        data: { paymentMethod: 'BANK_TRANSFER', paymentStatus: 'REFUNDED' }
+      })
+      for (const job of (await queuedOf(id)).filter(job => job.kind === FinanceEventKind.SALE)) {
+        await posting.post(job)
+      }
+      const failure = await owner.financePostingFailure.findFirstOrThrow({
+        where: { organizationId: ctx.orgA.id, sourceId: id, eventKind: FinanceEventKind.SALE }
+      })
+      expect(failure.reason).toBe(FinancePostingFailureReason.PAYMENT_REFUNDED)
+      const openBefore = (await sweep.sweep(ctx.orgA.id)).openFailures
+      const now = new Date()
+      await owner.financePostingFailure.update({
+        where: { id: failure.id },
+        data: {
+          resolvedAt: now,
+          dismissedAt: now,
+          dismissedByUserId: 'a-person',
+          dismissedReason: 'refunded in full'
+        }
+      })
+      // Closed for good: not open, and the sweep neither queues the sale nor lists it as a trouble nobody was told about
+      expect((await sweep.sweep(ctx.orgA.id)).openFailures).toBe(openBefore - 1)
+      expect((await queuedOf(id)).filter(job => job.kind === FinanceEventKind.SALE)).toEqual([])
+    })
+
     it('leaves alone a source that waits for another one, and does not queue it over and over', async () => {
       // A prepaid order delivered before its payment entry exists waits (the advance is not there)
       const id = await deliveredOrder()
