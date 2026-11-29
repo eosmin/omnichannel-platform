@@ -762,15 +762,22 @@ export class NotificationsEventsListener {
     )
   }
 
-  // The files of an accepted document could not be given to its receiver (the rule on delivering the files of a document): the person who manages the
-  // fiscal documents is told once until they read it, and gives them by hand from the fiscal screens. The text names no receiver and no reason.
+  // The files of an accepted document could not be given to its receiver (the rule on delivering the files of a document): the people who manage the
+  // fiscal documents of that store are told with ONE notice for the STORE, not one for each document: the first nightly check after a deploy finds
+  // every old invalidation without delivery at once, and one notice and one email for each would bury the person. The notice is written again
+  // when the person read it or when an hour (`NotificationLimits.DEDUP_WINDOW_MS`) has passed unread: while documents stay undelivered a
+  // reminder each night is wanted (the term is 120 days). They give the files by hand from the fiscal screens, which list each document. The
+  // text names no document, no receiver and no reason and promises no silence.
   @OnEvent(Events.FISCAL_DELIVERY_NOT_SENT)
   @InEventOrganization()
   async onFiscalDeliveryNotSent(payload: FiscalDeliveryNotSentPayload): Promise<void> {
     await this.tellFiscalManagers(
       payload.organizationId,
-      payload.documentId,
-      NotificationTypes.FISCAL_DELIVERY_NOT_SENT
+      payload.storeId,
+      NotificationTypes.FISCAL_DELIVERY_NOT_SENT,
+      FiscalResourceTypes.DELIVERY,
+      {},
+      payload.storeId
     )
   }
 
@@ -829,18 +836,20 @@ export class NotificationsEventsListener {
 
   private async tellFiscalManagers(
     organizationId: string,
-    documentId: string,
+    resourceId: string,
     type: NotificationType,
     resourceType: string = FiscalResourceTypes.DOCUMENT,
-    params: Record<string, string> = {}
+    params: Record<string, string> = {},
+    // The store whose managers are told, when the resource is not a document that names its own store
+    scopeStoreId?: string
   ): Promise<void> {
     try {
       // A document is reached by the store of its sale (HC-128): only who manages the fiscal documents in THAT store is told of it, so the
       // id of a document of another store never reaches them. A contingency is the issuer's, the organization's.
-      let documentStoreId: string | undefined
+      let documentStoreId: string | undefined = scopeStoreId
       if (resourceType === (FiscalResourceTypes.DOCUMENT as string)) {
         const document = await this.prisma.client.fiscalDocument.findFirst({
-          where: { id: documentId, organizationId },
+          where: { id: resourceId, organizationId },
           select: { storeId: true }
         })
         if (document === null) return
@@ -870,18 +879,18 @@ export class NotificationsEventsListener {
             type,
             params,
             resourceType,
-            resourceId: documentId
+            resourceId
           })
         } catch (error) {
           this.logger.error(
-            { organizationId, documentId, err: String(error) },
+            { organizationId, resourceType, resourceId, err: String(error) },
             'a fiscal document notice could not be sent to a person'
           )
         }
       }
     } catch (error) {
       this.logger.error(
-        { organizationId, documentId, err: String(error) },
+        { organizationId, resourceType, resourceId, err: String(error) },
         'a fiscal document notice could not be sent'
       )
     }
