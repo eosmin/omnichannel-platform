@@ -1,6 +1,7 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common'
 import { OnEvent } from '@nestjs/event-emitter'
 
+import { EventContextDelegated } from '@platform/core/database'
 import { ShipmentLeftStatuses } from '@platform/core/domain'
 import { Events, type ShipmentStatusChangedPayload } from '@platform/core/events'
 
@@ -29,6 +30,9 @@ export class ShipmentEffectsListener implements OnModuleDestroy {
   }
 
   @OnEvent(Events.SHIPMENT_STATUS_CHANGED)
+  @EventContextDelegated(
+    'OrderShipmentEffects.follow opens the context of the store for each step (the read, the write), so no transaction stays open during the retry sleeps'
+  )
   onShipmentStatusChanged(payload: ShipmentStatusChangedPayload): Promise<void> {
     const work = this.follow(payload)
     this.pending.add(work)

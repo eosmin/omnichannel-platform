@@ -23,17 +23,18 @@ import * as ts from 'typescript'
 // `cond ? a : x`, `while (false)`, code after an `if` whose branches all return, a `case` clause, and a closure that is defined and never
 // called still count. The marker is a declaration checked by name only (the four names above): a handler marked as socket-only that reads
 // the database through another member (`this.orders.findMany()`) passes, so a reviewer reads every marked handler.
+// A handler that hands the work to an object that opens the context for each step (`@EventContextDelegated('reason')`, in libs/core/database) is covered
+// when the object is one the class holds, its class is in the repository and opens a context in one of its methods (so it is not a logger or a queue).
+// A context opened in a method the handler reaches through `this.` counts like one in its own body (the same limits: any branch, an uncalled closure).
 // NOT covered by this check: a listener registered with `emitter.on(...)` / `onAny(...)` (WebhookDispatcher), tracked in the plan.
 // Debt with owners: docs/IMPLEMENTATION_PLAN.md, "Event listeners with no context".
 const ROOT = join(__dirname, '..', '..', '..', '..', '..')
 const WRAPPERS = new Set(['InEventStore', 'InEventOrganization'])
-// Bare handlers per file today (fiscal and widget-delivery open their context in the body, so they are not listed). Owner B1 (session 7b):
-// shipment-effects, order-message-triggers. Owner B3 (74): finance-posting. (cache-invalidation and realtime-events carry the marker, B3b.)
-const PENDING: Readonly<Record<string, number>> = {
-  'apps/api/src/modules/finance/finance-posting.listener.ts': 11,
-  'apps/api/src/modules/order-messages/order-message-triggers.listener.ts': 2,
-  'apps/api/src/modules/orders/shipment-effects.listener.ts': 1
-}
+// Bare handlers per file today: none. (Fiscal and widget-delivery open their context in the body; cache-invalidation and realtime-events carry
+// the marker that says they need none (B3b); finance-posting reads only `stores`, a table with no row policy, through StoreOrganizations, and
+// carries the same marker; shipment-effects and order-message-triggers hand the work to an object that opens the context for each step and carry
+// the marker of delegation.) The list stays so that a new bare handler fails, and it can only shrink.
+const PENDING: Readonly<Record<string, number>> = {}
 interface Handler {
   file: string
   line: number
@@ -103,6 +104,43 @@ function reachesOpeningCall(root: ts.Node): boolean {
   return visit(root)
 }
 
+// The same walk through the methods of the class that the handler calls through `this.`, to any depth: `track(() => this.preferencesOf(id))`
+// is covered when `preferencesOf` opens the context. It follows only `this.method(`; what is called on another object is not followed.
+const reachesOpeningThroughClass = (method: ts.MethodDeclaration): boolean => {
+  const owner = method.parent
+  const methods = new Map<string, ts.MethodDeclaration>()
+  if (ts.isClassLike(owner)) {
+    for (const member of owner.members) {
+      if (ts.isMethodDeclaration(member) && ts.isIdentifier(member.name)) {
+        methods.set(member.name.text, member)
+      }
+    }
+  }
+  const seen = new Set<ts.MethodDeclaration>()
+  const walk = (current: ts.MethodDeclaration): boolean => {
+    if (seen.has(current) || current.body === undefined) return false
+    seen.add(current)
+    if (reachesOpeningCall(current.body)) return true
+    const called: string[] = []
+    const collect = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      ) {
+        called.push(node.expression.name.text)
+      }
+      ts.forEachChild(node, collect)
+    }
+    collect(current.body)
+    return called.some(name => {
+      const next = methods.get(name)
+      return next !== undefined && walk(next)
+    })
+  }
+  return walk(method)
+}
+
 const decoratorName = (decorator: ts.Decorator): string | undefined => {
   const expression = ts.isCallExpression(decorator.expression)
     ? decorator.expression.expression
@@ -123,6 +161,7 @@ const DATABASE_NAMES = new Set([
 ])
 const isDatabaseName = (name: string): boolean => DATABASE_NAMES.has(name) || /^prisma/i.test(name)
 const MARKER = 'EventContextNotNeeded'
+const DELEGATED_MARKER = 'EventContextDelegated'
 
 const touchesDatabase = (root: ts.Node): boolean => {
   const visit = (node: ts.Node): boolean =>
@@ -181,6 +220,128 @@ const isDeclaredNotNeeded = (
   return hasReason && method.body !== undefined && !touchesDatabaseThroughClass(method)
 }
 
+// The marker of delegation: a reason that is not empty, no read of a table by the handler itself (or by a method of its class that it calls), and
+// a call, through `this.` and the methods of the class to any depth, to a method of an object the class HOLDS (a constructor parameter) whose class
+// is found in the repository and has a method that opens a context. That the object opens the context for the step that reads is for the reviewer,
+// who has the reason; the walk proves the object is not a logger, a queue or a collection.
+type ClassIndex = ReadonlyMap<string, readonly ts.ClassLikeDeclaration[]>
+
+// The classes of apps/ and libs/ by name, read once and only when a handler carries the marker
+let CLASS_INDEX: ClassIndex | undefined
+function collectClasses(
+  file: string,
+  text: string,
+  found: Map<string, ts.ClassLikeDeclaration[]>
+): void {
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+  const visit = (node: ts.Node): void => {
+    if (ts.isClassDeclaration(node) && node.name !== undefined) {
+      found.set(node.name.text, [...(found.get(node.name.text) ?? []), node])
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(tree)
+}
+function repositoryClasses(): ClassIndex {
+  if (CLASS_INDEX !== undefined) return CLASS_INDEX
+  const found = new Map<string, ts.ClassLikeDeclaration[]>()
+  for (const path of ['apps', 'libs'].flatMap(top => sourcesUnder(join(ROOT, top)))) {
+    const text = readFileSync(path, 'utf8')
+    if (text.includes('class ')) collectClasses(path, text, found)
+  }
+  CLASS_INDEX = found
+  return found
+}
+
+// The type name of each member the class holds through its constructor (`private readonly effects: OrderShipmentEffects`)
+const heldTypes = (owner: ts.ClassLikeDeclaration): Map<string, string> => {
+  const held = new Map<string, string>()
+  for (const member of owner.members) {
+    if (!ts.isConstructorDeclaration(member)) continue
+    for (const parameter of member.parameters) {
+      if (
+        ts.isIdentifier(parameter.name) &&
+        parameter.type !== undefined &&
+        ts.isTypeReferenceNode(parameter.type) &&
+        ts.isIdentifier(parameter.type.typeName)
+      ) {
+        held.set(parameter.name.text, parameter.type.typeName.text)
+      }
+    }
+  }
+  return held
+}
+
+// Does a method of this class (or of one of its classes of the same name) open a context somewhere in its body?
+const classOpensAContext = (name: string, classes: ClassIndex): boolean =>
+  (classes.get(name) ?? []).some(declaration =>
+    declaration.members.some(
+      member =>
+        ts.isMethodDeclaration(member) &&
+        member.body !== undefined &&
+        reachesOpeningCall(member.body)
+    )
+  )
+
+// The objects the handler calls a method of, through `this.` and the methods of its class to any depth: `this.effects.follow(` gives `effects`
+const collaboratorsCalled = (method: ts.MethodDeclaration): string[] => {
+  const owner = method.parent
+  const methods = new Map<string, ts.MethodDeclaration>()
+  if (ts.isClassLike(owner)) {
+    for (const member of owner.members) {
+      if (ts.isMethodDeclaration(member) && ts.isIdentifier(member.name)) {
+        methods.set(member.name.text, member)
+      }
+    }
+  }
+  const seen = new Set<ts.MethodDeclaration>()
+  const collaborators: string[] = []
+  const walk = (current: ts.MethodDeclaration): void => {
+    if (seen.has(current) || current.body === undefined) return
+    seen.add(current)
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const callee = node.expression.expression
+        if (callee.kind === ts.SyntaxKind.ThisKeyword) {
+          const next = methods.get(node.expression.name.text)
+          if (next !== undefined) walk(next)
+        } else if (
+          ts.isPropertyAccessExpression(callee) &&
+          callee.expression.kind === ts.SyntaxKind.ThisKeyword
+        ) {
+          collaborators.push(callee.name.text)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(current.body)
+  }
+  walk(method)
+  return collaborators
+}
+
+const isDeclaredDelegated = (
+  decorators: readonly ts.Decorator[],
+  method: ts.MethodDeclaration,
+  classes: () => ClassIndex
+): boolean => {
+  const marker = decorators.find(decorator => decoratorName(decorator) === DELEGATED_MARKER)
+  if (marker === undefined || !ts.isCallExpression(marker.expression)) return false
+  const reason = marker.expression.arguments[0]
+  const hasReason =
+    reason !== undefined &&
+    (ts.isStringLiteral(reason) || ts.isNoSubstitutionTemplateLiteral(reason)) &&
+    reason.text.trim() !== ''
+  if (!hasReason || method.body === undefined || touchesDatabaseThroughClass(method)) return false
+  const owner = method.parent
+  if (!ts.isClassLike(owner)) return false
+  const held = heldTypes(owner)
+  return collaboratorsCalled(method).some(name => {
+    const type = held.get(name)
+    return type !== undefined && classOpensAContext(type, classes())
+  })
+}
+
 // The event a listener names: the text of the argument of @OnEvent(...)
 const eventOf = (decorator: ts.Decorator, tree: ts.SourceFile): string =>
   ts.isCallExpression(decorator.expression)
@@ -188,7 +349,11 @@ const eventOf = (decorator: ts.Decorator, tree: ts.SourceFile): string =>
     : ''
 
 // Every method of the file that carries @OnEvent: wrapped by a decorator under it, or by a context its body reaches
-function handlersIn(file: string, source: string): Handler[] {
+function handlersIn(
+  file: string,
+  source: string,
+  classes: () => ClassIndex = repositoryClasses
+): Handler[] {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
   const found: Handler[] = []
   const visit = (node: ts.Node): void => {
@@ -200,7 +365,8 @@ function handlersIn(file: string, source: string): Handler[] {
         const wrapped =
           decorators.some(decorator => WRAPPERS.has(decoratorName(decorator) ?? '')) ||
           isDeclaredNotNeeded(decorators, node) ||
-          (node.body !== undefined && reachesOpeningCall(node.body))
+          isDeclaredDelegated(decorators, node, classes) ||
+          reachesOpeningThroughClass(node)
         for (const listener of listeners) {
           const { line } = tree.getLineAndCharacterOfPosition(listener.getStart(tree))
           found.push({ file, line: line + 1, event: eventOf(listener, tree), wrapped })
@@ -268,7 +434,14 @@ describe('the listeners of domain events open the context of their event', () =>
 
   it('reads the handlers from the syntax tree', () => {
     const source = [
+      'class Effects {',
+      '  async follow(p: P): Promise<void> { await this.context.inStore(p.storeId, async () => {}) }',
+      '}',
+      'class Quiet {',
+      '  info(p: P): void { console.log(p) }',
+      '}',
       'class L {',
+      '  constructor(private readonly effects: Effects, private readonly logger: Quiet) {}',
       '  @OnEvent(Events.A)',
       '  async onA(p: P): Promise<void> {}',
       '  @OnEvent(',
@@ -353,6 +526,36 @@ describe('the listeners of domain events open the context of their event', () =>
       "  @EventContextNotNeeded('helper without a read')",
       '  async onR(p: P): Promise<void> { await this.publish(p) }',
       '  private async publish(p: P): Promise<void> { this.realtime.toStore(p.storeId) }',
+      '  @OnEvent(Events.T)',
+      "  @EventContextDelegated('the effects open the context for each step')",
+      '  async onT(p: P): Promise<void> { await this.effects.follow(p) }',
+      '  @OnEvent(Events.U)',
+      '  @EventContextDelegated()',
+      '  async onU(p: P): Promise<void> { await this.effects.follow(p) }',
+      '  @OnEvent(Events.V)',
+      "  @EventContextDelegated('delegates to nobody')",
+      '  async onV(p: P): Promise<void> { this.count += 1 }',
+      '  @OnEvent(Events.W)',
+      "  @EventContextDelegated('and reads a table itself')",
+      '  async onW(p: P): Promise<void> { await this.prisma.client.order.findMany(); await this.effects.follow(p) }',
+      '  @OnEvent(Events.X)',
+      "  @EventContextDelegated('through a helper of the class')",
+      '  async onX(p: P): Promise<void> { await this.hand(p) }',
+      '  private async hand(p: P): Promise<void> { await this.effects.follow(p) }',
+      '  @OnEvent(Events.LG)',
+      "  @EventContextDelegated('hands it to the logger')",
+      '  async onLg(p: P): Promise<void> { this.logger.info(p) }',
+      '  @OnEvent(Events.HP)',
+      "  @EventContextDelegated('two helpers deep')",
+      '  async onHp(p: P): Promise<void> { await this.one(p) }',
+      '  private async one(p: P): Promise<void> { await this.two(p) }',
+      '  private async two(p: P): Promise<void> { await this.effects.follow(p) }',
+      '  @OnEvent(Events.Y)',
+      '  async onY(p: P): Promise<void> { await this.opens(p) }',
+      '  private async opens(p: P): Promise<void> { await this.events.inStore(p.storeId, async () => {}) }',
+      '  @OnEvent(Events.Z)',
+      '  async onZ(p: P): Promise<void> { await this.noOpen(p) }',
+      '  private async noOpen(p: P): Promise<void> { await this.other.follow(p) }',
       '  private async reader(p: P): Promise<void> { await this.prisma.tenantTransaction(ctx, () => work(p)) }',
       '  // inStore( in a later method does not count for these',
       '  async later(): Promise<void> {',
@@ -360,8 +563,12 @@ describe('the listeners of domain events open the context of their event', () =>
       '  }',
       '}'
     ].join('\n')
+    const sampleClasses = new Map<string, ts.ClassLikeDeclaration[]>()
+    collectClasses('sample.ts', source, sampleClasses)
     expect(
-      handlersIn('sample.ts', source).map(handler => `${handler.event}:${handler.wrapped}`)
+      handlersIn('sample.ts', source, () => sampleClasses).map(
+        handler => `${handler.event}:${handler.wrapped}`
+      )
     ).toEqual([
       'Events.A:false',
       'Events.B:true',
@@ -381,7 +588,16 @@ describe('the listeners of domain events open the context of their event', () =>
       'Events.P:false',
       'Events.S:false',
       'Events.Q:false',
-      'Events.R:true'
+      'Events.R:true',
+      'Events.T:true',
+      'Events.U:false',
+      'Events.V:false',
+      'Events.W:false',
+      'Events.X:true',
+      'Events.LG:false',
+      'Events.HP:true',
+      'Events.Y:true',
+      'Events.Z:false'
     ])
   })
 

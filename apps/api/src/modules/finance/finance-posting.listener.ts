@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { OnEvent } from '@nestjs/event-emitter'
 import { PinoLogger } from 'nestjs-pino'
 
-import { EventContext, PrismaService } from '@platform/core/database'
+import { EventContext, EventContextNotNeeded, PrismaService } from '@platform/core/database'
 import {
   FinanceEventKind,
   FinanceSourceType,
@@ -30,6 +30,7 @@ import { FinancePostingService } from '@platform/core/finance-ledger'
 import type { PostFinanceEventJob } from '@platform/core/queues'
 
 import { FinancePostingQueue } from './finance-posting.queue'
+import { StoreOrganizations } from './store-organizations.service'
 
 // The business events become the automatic entries of the books (TDD_18 §6.1): each one is queued as a job that names the source and
 // the event, and the worker loads the rows as they are and posts under the key of the event. Nothing here posts, and a failure to
@@ -42,13 +43,17 @@ export class FinancePostingListener {
     private readonly events: EventContext,
     private readonly logger: PinoLogger,
     private readonly queue: FinancePostingQueue,
-    private readonly posting: FinancePostingService
+    private readonly posting: FinancePostingService,
+    private readonly stores: StoreOrganizations
   ) {
     this.logger.setContext(FinancePostingListener.name)
   }
 
   // E1: an order is paid
   @OnEvent(Events.ORDER_PAYMENT_STATUS_CHANGED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onPayment(payload: OrderPaymentPayload): Promise<void> {
     if (payload.to !== PaymentStatus.COMPLETED) return
     // SALE too: an order delivered before it was paid waits for this, and an order not yet delivered posts nothing
@@ -60,8 +65,11 @@ export class FinancePostingListener {
 
   // E8: a return was received (its units are back, and the books give back their share of the sale)
   @OnEvent(Events.RETURN_RECEIVED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onReturnReceived(payload: ReturnEventPayload): Promise<void> {
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -74,8 +82,11 @@ export class FinancePostingListener {
 
   // E14: a person recorded the refund they paid out when completing a return
   @OnEvent(Events.RETURN_REFUND_RECORDED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onReturnRefund(payload: ReturnEventPayload): Promise<void> {
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -91,6 +102,9 @@ export class FinancePostingListener {
   // came back, or an order an agent returned with no return row) asks for its own entry; an order whose returns were received has none,
   // each return posts its part
   @OnEvent(Events.ORDER_STATUS_CHANGED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onOrderStatus(payload: OrderStatusChangedPayload): Promise<void> {
     if (payload.to === OrderStatus.RETURNED) {
       await this.enqueueOrder(payload.storeId, payload.orderId, [FinanceEventKind.ORDER_RETURN])
@@ -106,9 +120,12 @@ export class FinancePostingListener {
 
   // E4: a guide was delivered, so the carrier's charges for it are owed (the guide of the way out and the guide of a return)
   @OnEvent(Events.SHIPMENT_STATUS_CHANGED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onShipmentStatus(payload: ShipmentStatusChangedPayload): Promise<void> {
     if (payload.to !== ShipmentStatus.DELIVERED) return
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -121,19 +138,28 @@ export class FinancePostingListener {
 
   // E5 and E6: a remittance was confirmed, or a confirmed one was voided
   @OnEvent(Events.REMITTANCE_CONFIRMED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onRemittanceConfirmed(payload: RemittanceEventPayload): Promise<void> {
     await this.enqueueRemittance(payload, FinanceEventKind.REMITTANCE_CONFIRM)
   }
 
   @OnEvent(Events.REMITTANCE_VOIDED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onRemittanceVoided(payload: RemittanceEventPayload): Promise<void> {
     await this.enqueueRemittance(payload, FinanceEventKind.REMITTANCE_VOID)
   }
 
   // E7: a person wrote off the difference of a guide
   @OnEvent(Events.REMITTANCE_DIFFERENCE_WRITTEN_OFF)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onDifferenceWrittenOff(payload: RemittanceDifferenceWrittenOffPayload): Promise<void> {
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -146,11 +172,17 @@ export class FinancePostingListener {
 
   // E15 and E16: a person recorded a purchase of guides, or voided one
   @OnEvent(Events.CARRIER_GUIDES_PURCHASED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onGuidesPurchased(payload: CarrierGuidesMovementPayload): Promise<void> {
     await this.enqueueGuideMovement(payload, FinanceEventKind.GUIDE_PURCHASE)
   }
 
   @OnEvent(Events.CARRIER_GUIDES_PURCHASE_VOIDED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onGuidesPurchaseVoided(payload: CarrierGuidesMovementPayload): Promise<void> {
     await this.enqueueGuideMovement(payload, FinanceEventKind.GUIDE_PURCHASE_VOID)
   }
@@ -159,7 +191,7 @@ export class FinancePostingListener {
     payload: CarrierGuidesMovementPayload,
     kind: FinanceEventKind
   ): Promise<void> {
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -172,9 +204,12 @@ export class FinancePostingListener {
 
   // E9: a stock adjustment or a count variance
   @OnEvent(Events.INVENTORY_MOVED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis; the worker posts it in its own context'
+  )
   async onMovement(payload: InventoryMovedPayload): Promise<void> {
     if (!isAdjustmentType(payload.type)) return
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -224,7 +259,7 @@ export class FinancePostingListener {
     orderId: string,
     kinds: readonly FinanceEventKind[]
   ): Promise<void> {
-    const organizationId = await this.organizationOf(storeId)
+    const organizationId = await this.stores.organizationOf(storeId)
     if (organizationId === null) return
     const occurredAt = new Date().toISOString()
     for (const kind of kinds) {
@@ -242,7 +277,7 @@ export class FinancePostingListener {
     payload: RemittanceEventPayload,
     kind: FinanceEventKind
   ): Promise<void> {
-    const organizationId = await this.organizationOf(payload.storeId)
+    const organizationId = await this.stores.organizationOf(payload.storeId)
     if (organizationId === null) return
     await this.enqueue({
       organizationId,
@@ -251,26 +286,6 @@ export class FinancePostingListener {
       kind,
       occurredAt: new Date().toISOString()
     })
-  }
-
-  // Read with no tenant context on purpose: `stores` has no row policy (`neverPolicy` in scripts/rls-exceptions.ts, the guards read it
-  // before any context exists), and EventContext itself reads it the same way to open the context of the organization. Every other
-  // database call of this listener (the lines of a closed transfer, the list of a source that was not queued) opens its own context;
-  // the queue is Redis, outside any transaction. tests/api/finance-posting-listener-context.spec.ts proves each handler under RLS.
-  private async organizationOf(storeId: string): Promise<string | null> {
-    try {
-      const store = await this.prisma.client.store.findUnique({
-        where: { id: storeId },
-        select: { organizationId: true }
-      })
-      return store?.organizationId ?? null
-    } catch (error) {
-      this.logger.error(
-        { storeId, errorName: errorName(error) },
-        'the organization of a store could not be read'
-      )
-      return null
-    }
   }
 
   private async enqueue(job: PostFinanceEventJob): Promise<void> {
