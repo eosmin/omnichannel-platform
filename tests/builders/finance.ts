@@ -137,6 +137,10 @@ export interface TestEntry {
   sourceId?: string | null
   reversesEntryId?: string | null
   lines: TestLine[]
+  // For the tests of a race: the head is read without the lock on the settings the service takes, and the entry is held open (not committed)
+  // until `hold` settles
+  withoutSettingsLock?: boolean
+  hold?: Promise<void>
   // What the service would never get wrong, for the tests of the net under it
   override?: { number?: bigint; prevHash?: string | null; hash?: string; totalCents?: number }
 }
@@ -168,7 +172,12 @@ export async function postTestEntry(owner: OwnerClient, entry: TestEntry): Promi
   // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
   return owner.$transaction(
     async tx => {
-      const [head] = await tx.$queryRaw<{ next: bigint; hash: string | null }[]>`
+      const [head] =
+        entry.withoutSettingsLock === true
+          ? await tx.$queryRaw<{ next: bigint; hash: string | null }[]>`
+      SELECT next_entry_number AS next, last_entry_hash AS hash FROM finance_settings
+      WHERE organization_id = ${entry.organizationId}`
+          : await tx.$queryRaw<{ next: bigint; hash: string | null }[]>`
       SELECT next_entry_number AS next, last_entry_hash AS hash FROM finance_settings
       WHERE organization_id = ${entry.organizationId} FOR UPDATE`
       if (head === undefined) throw new Error('no finance settings for the organization')
@@ -227,6 +236,7 @@ export async function postTestEntry(owner: OwnerClient, entry: TestEntry): Promi
         where: { entryId: created.id },
         orderBy: { lineNo: 'asc' }
       })
+      if (entry.hold !== undefined) await entry.hold
       return { ...created, lines: stored }
     },
     { timeout: 30_000, maxWait: 30_000 }

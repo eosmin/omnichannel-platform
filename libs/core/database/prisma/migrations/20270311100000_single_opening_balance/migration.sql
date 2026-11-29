@@ -7,9 +7,10 @@ CREATE FUNCTION check_single_opening_balance() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public, pg_temp AS $$
 BEGIN
-  -- No lock of its own: two entries of an organization are serialized before this runs, by the shared lock that
-  -- check_journal_entry_insert takes on finance_settings and by the update of advance_finance_head (the head of the chain), which
-  -- the first entry holds until it commits, so the second one reads the first one's opening here
+  -- No lock of its own, and none is needed: two writers of an organization do not get here together. The service holds the row of
+  -- finance_settings for update; a writer that does not waits, in check_journal_entry_insert (which runs before this one), for the share
+  -- lock on that row, which the first entry holds as long as it is open because its trigger moved the head; when the first commits, the
+  -- second finds the head moved and is refused for its number, and never reaches this check with the first one still invisible.
   IF EXISTS (
     SELECT 1 FROM journal_entries o
     WHERE o.organization_id = NEW.organization_id

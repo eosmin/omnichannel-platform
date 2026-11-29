@@ -858,20 +858,53 @@ describe('The tables of the ledger', () => {
       expect(first.type).toBe(JournalEntryType.OPENING_BALANCE)
     })
 
-    it('lets one of two openings written at the same time in, and refuses the other', async () => {
+    it('never commits two openings written at the same time, even by a writer that does not lock the settings first', async () => {
       const raced = await owner.organization.create({
         data: { name: `${prefix}-open3`, slug: `${prefix}-open3` }
       })
       const r = await createFinanceFixture(owner, raced.id)
-      const results = await Promise.allSettled([
-        postTestEntry(owner, opening(r)),
-        postTestEntry(owner, opening(r))
-      ])
-      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
-      const refusal = results.find(result => result.status === 'rejected')
-      expect(String((refusal as PromiseRejectedResult).reason)).toMatch(
-        /FINANCE_OPENING_BALANCE_EXISTS/
-      )
+      const count = async (sql: Promise<{ n: bigint }[]>): Promise<number> =>
+        Number((await sql)[0]?.n ?? 0)
+      const until = async (check: () => Promise<boolean>): Promise<void> => {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          if (await check()) return
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        throw new Error('the writers never reached the state the case waits for')
+      }
+      let release: () => void = () => undefined
+      const gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      // The first one inserts its opening and stays open (not committed) until the gate opens
+      const first = postTestEntry(owner, { ...opening(r), withoutSettingsLock: true, hold: gate })
+      try {
+        await until(
+          async () =>
+            (await count(
+              owner.$queryRaw`SELECT count(*) AS n FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'journal_entries' AND l.mode = 'RowExclusiveLock' AND l.granted AND l.pid <> pg_backend_pid()`
+            )) >= 1
+        )
+        const second = postTestEntry(owner, { ...opening(r), withoutSettingsLock: true })
+        // It waits behind the first one (on the settings row its trigger moved), it does not slip past it
+        await until(
+          async () =>
+            (await count(
+              owner.$queryRaw`SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`
+            )) >= 1
+        )
+        release()
+        await first
+        await refused(second, /FINANCE_ENTRY_NUMBER|FINANCE_OPENING_BALANCE_EXISTS/)
+      } finally {
+        release()
+        await first.catch(() => undefined)
+      }
+      expect(
+        await owner.journalEntry.count({
+          where: { organizationId: raced.id, type: JournalEntryType.OPENING_BALANCE }
+        })
+      ).toBe(1)
     })
 
     it('holds for the role of the api inside the context of its organization, and counts no opening of another one', async () => {
