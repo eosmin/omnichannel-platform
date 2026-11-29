@@ -25,6 +25,8 @@ DECLARE
   held boolean;
 BEGIN
   IF to_regclass('excluded_subject_purchases') IS NOT NULL THEN
+    -- No record is written between the check of the repeated codes and the return of the unique index (the lock lasts until the rollback ends)
+    EXECUTE 'LOCK TABLE excluded_subject_purchases IN SHARE ROW EXCLUSIVE MODE';
     -- A record captured again after its twin was voided repeats a code: the index cannot come back until one of them is dealt with
     EXECUTE 'SELECT EXISTS (SELECT 1 FROM excluded_subject_purchases WHERE generation_code IS NOT NULL GROUP BY organization_id, generation_code HAVING count(*) > 1)' INTO held;
     IF held THEN

@@ -1,3 +1,8 @@
+-- No record is written between the backfill of the codes and the drop of the index that guaranteed them: an api replica that still runs the old code
+-- and commits a record with a code in that window would leave a code with no row in the table of the codes (unprotected). The lock lasts until the
+-- migration ends and blocks writes only (reads go on); the table is small and the migration short.
+LOCK TABLE excluded_subject_purchases IN SHARE ROW EXCLUSIVE MODE;
+
 -- The void of a record of a purchase from an excluded subject (D20b-3). The record is immutable (a trigger and revoked privileges), so a record
 -- that was captured wrong is not changed: it is voided, and the right one is captured again with a new key. A void is final (one per record) and
 -- append-only like the constancia of the annexes; the record stays, the annex 5 and the list read it as voided. The reason is of a closed list
