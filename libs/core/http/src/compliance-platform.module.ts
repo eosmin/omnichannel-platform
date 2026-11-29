@@ -7,6 +7,9 @@ import {
   consentHashKeyOf,
   DSR_CONFIG,
   type DsrConfig,
+  SELLER_INDEX_KEY,
+  type SellerIndexKey,
+  sellerIndexKeyOf,
   dsrPublicFlowReady,
   dsrHashKeyOf
 } from '@platform/core/compliance'
@@ -23,6 +26,12 @@ import { env } from '@platform/core/config/env'
           jwtSecret: env.JWT_SECRET,
           consentHashKey: env.CONSENT_HASH_KEY
         })
+    },
+    {
+      // Its own key (`SELLER_INDEX_KEY`), or, where the env sets none (a laptop, a test run), one derived from the signing secret
+      provide: SELLER_INDEX_KEY,
+      useFactory: (): SellerIndexKey =>
+        sellerIndexKeyOf({ jwtSecret: env.JWT_SECRET, sellerIndexKey: env.SELLER_INDEX_KEY })
     },
     {
       // Off by default: the sweep of the old answers to the banner destroys evidence of consent, and the owner turns it on
@@ -42,6 +51,6 @@ import { env } from '@platform/core/config/env'
       })
     }
   ],
-  exports: [COOKIE_CONSENT_HASH_KEY, COOKIE_CONSENT_RETENTION_ENABLED, DSR_CONFIG]
+  exports: [COOKIE_CONSENT_HASH_KEY, COOKIE_CONSENT_RETENTION_ENABLED, DSR_CONFIG, SELLER_INDEX_KEY]
 })
 export class CompliancePlatformModule {}

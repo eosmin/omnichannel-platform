@@ -33,6 +33,7 @@ import {
   type ProcessImageJob,
   type ReconcileFinanceJob,
   type ResealCredentialsJob,
+  type SellerIndexSweepJob,
   type ProbeFiscalContingencyJob,
   type ProcessFiscalBatchJob,
   type WarnFiscalDeadlinesJob,
@@ -54,6 +55,7 @@ import {
 import { CarrierEventReplay, type ReplayReport } from '../carriers/carrier-event-replay.service'
 import { DsrIntakeWorker } from '../compliance/dsr-intake.worker'
 import { CredentialsResealer } from '../credentials/credentials-resealer.service'
+import { SellerIndexSweeper } from '../credentials/seller-index.sweeper'
 import { FinanceChainChecker } from '../finance/finance-chain-checker.service'
 import { FinanceReconciler } from '../finance/finance-reconciler.service'
 import { FiscalReconciler } from '../finance/fiscal-reconciler.service'
@@ -82,6 +84,7 @@ type HeavyJob =
   | ReconcileInventoryJob
   | ReconcileFinanceJob
   | ResealCredentialsJob
+  | SellerIndexSweepJob
   | WarnFiscalDeadlinesJob
   | VerifyLedgerChainJob
   | PollShipmentStatusJob
@@ -147,6 +150,9 @@ const warnFiscalDeadlinesJobSchema = exactly<WarnFiscalDeadlinesJob>()(
   z.object({ organizationId: z.uuid(), correlationId: jobCorrelationIdSchema })
 )
 const resealCredentialsJobSchema = exactly<ResealCredentialsJob>()(
+  z.object({ organizationId: z.uuid(), correlationId: jobCorrelationIdSchema })
+)
+const sellerIndexSweepJobSchema = exactly<SellerIndexSweepJob>()(
   z.object({ organizationId: z.uuid(), correlationId: jobCorrelationIdSchema })
 )
 export const verifyLedgerChainJobSchema = exactly<VerifyLedgerChainJob>()(
@@ -276,7 +282,8 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
     private readonly fiscalDocuments: FiscalDocumentsService,
     private readonly fiscalContingencies: FiscalContingencyService,
     private readonly fiscalBatches: FiscalBatchService,
-    private readonly credentialsResealer: CredentialsResealer
+    private readonly credentialsResealer: CredentialsResealer,
+    private readonly sellerIndex: SellerIndexSweeper
   ) {
     super(QueueNames.HEAVY_PROCESSING, support)
   }
@@ -366,6 +373,15 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       await this.skipIfGone(job, () =>
         this.credentialsResealer.reconcile(reseal.data.organizationId)
       )
+      return
+    }
+    if (job.name === JobNames.SELLER_INDEX_SWEEP) {
+      const sweep = sellerIndexSweepJobSchema.safeParse(job.data)
+      if (!sweep.success) {
+        throw new JobRejectedError('the seller index job does not fit its schema')
+      }
+      // An organization deleted after the job was queued has no purchases left to index: the job is done, not retried
+      await this.skipIfGone(job, () => this.sellerIndex.reconcile(sweep.data.organizationId))
       return
     }
     if (job.name === JobNames.VERIFY_LEDGER_CHAIN) {

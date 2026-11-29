@@ -28,6 +28,7 @@ describe('HeavyProcessingProcessor', () => {
   const reconcileFiscal = jest.fn().mockResolvedValue(undefined)
   const resealFiscal = jest.fn().mockResolvedValue(undefined)
   const resealCredentials = jest.fn().mockResolvedValue(undefined)
+  const indexSellers = jest.fn().mockResolvedValue(undefined)
   const checkChain = jest.fn().mockResolvedValue(undefined)
   const submitFiscal = jest.fn().mockResolvedValue(undefined)
   const warnRejections = jest.fn().mockResolvedValue(0)
@@ -68,7 +69,8 @@ describe('HeavyProcessingProcessor', () => {
       probe: probeContingency
     } as never, // the contingency of the issuer: what it is handed is what is tested
     { process: processBatch } as never, // the lots of a reported contingency: what it is handed is what is tested
-    { reconcile: resealCredentials } as never // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
+    { reconcile: resealCredentials } as never, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
+    { reconcile: indexSellers } as never // the blind index of the sellers of the purchases from an excluded subject: what it is handed is what is tested
   )
 
   const base = {
@@ -298,6 +300,36 @@ describe('HeavyProcessingProcessor', () => {
         UnrecoverableError
       )
       expect(resealCredentials).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('seller-index-sweep jobs', () => {
+    const ORG_ID = '8d88e80f-cecb-408a-bd99-9da2db20a7da'
+    const sweep = (data: unknown): Promise<void> =>
+      processor.process({
+        name: JobNames.SELLER_INDEX_SWEEP,
+        data: JSON.parse(JSON.stringify(data)) as unknown,
+        attemptsMade: 0,
+        opts: { attempts: 3 }
+      } as unknown as ProcessorJob)
+
+    it('hands the organization to the sweep of the seller index, nothing else', async () => {
+      indexSellers.mockClear()
+      await sweep({ organizationId: ORG_ID })
+      expect(indexSellers).toHaveBeenCalledWith(ORG_ID)
+    })
+
+    it('lets the failure of the sweep reach the queue, so that it is tried again', async () => {
+      indexSellers.mockRejectedValueOnce(new Error('1 sellers were not indexed'))
+      await expect(sweep({ organizationId: ORG_ID })).rejects.toThrow('not indexed')
+    })
+
+    it('rejects, without a retry, a job that is not an organization id', async () => {
+      indexSellers.mockClear()
+      await expect(sweep({ organizationId: 'not-an-id' })).rejects.toBeInstanceOf(
+        UnrecoverableError
+      )
+      expect(indexSellers).not.toHaveBeenCalled()
     })
   })
 

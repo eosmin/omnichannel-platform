@@ -30,6 +30,7 @@ export const Schedules = {
   RECONCILE_FINANCE: '30 4 * * *', // 04:30 UTC daily, one job per organization with books (TDD_18 §11)
   WARN_FISCAL_DEADLINES: '20 * * * *', // Hourly, twenty past, one job per organization: the person is told when a window of the authority is closing (D14b)
   RESEAL_CREDENTIALS: '45 4 * * *', // 04:45 UTC daily, one job per organization (all of them, with or without books), only while a previous key is held (Step 7.3-S11c)
+  SELLER_INDEX_SWEEP: '55 4 * * *', // 04:55 UTC daily, one job per organization: the blind index of the sellers of the purchases from an excluded subject (Step 7.2)
   VERIFY_LEDGER_CHAIN: '0 5 * * 0', // 05:00 UTC on Sundays, one job per organization with books (TDD_18 §3, §11)
   EVALUATE_PICKUPS: '* * * * *', // Every minute; the job decides which connections are due (TDD_17 §4.10)
   POLL_SHIPMENT_STATUS: '*/10 * * * *', // The job applies each connection's own interval
