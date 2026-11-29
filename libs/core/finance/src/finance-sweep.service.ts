@@ -14,6 +14,8 @@ import {
   FinanceSweepLimits,
   InventoryMovementType,
   OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
   RemittanceStatus,
   SaleRecognition,
   ShipmentKind,
@@ -478,10 +480,39 @@ export class FinanceSweepService {
         out
       )
     }
-    // E1 (an order paid before delivery) is NOT swept: an order has no date of its payment, and dating a late E1 by the last change of
-    // the order would post an advance that the opening balance may already hold (a prepaid order from before the books, updated
-    // since). A payment event that never reached the queue is listed as a failure by the listener and a person presses "post again"
-    // (debt of the plan: a payment date on the order, then the sweep heals E1 too).
+    // E1: an order paid (not cash on delivery, which the carrier's remittance brings in), by the day the payment became complete
+    // (`paid_at`). An order paid before that column has no day and is never swept: its advance may be in the opening balance or booked by
+    // hand, and dating it by `updatedAt` (which moves with any later write) could post it twice.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.order.findMany({
+            where: {
+              ...storeOf,
+              status: live,
+              paymentStatus: PaymentStatus.COMPLETED,
+              paymentMethod: { not: PaymentMethod.CASH_ON_DELIVERY },
+              paidAt: { gte: since }
+            },
+            select: { id: true, paidAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: order => [
+          make(
+            FinanceSourceType.ORDER,
+            order.id,
+            FinanceEventKind.PAYMENT,
+            FinancePostingKey.ORDER_PAYMENT(order.id),
+            order.paidAt ?? since,
+            order.paidAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
 
     // E4: a guide delivered (an outbound guide or the guide of a return) with something to charge. A guide with nothing to charge posts
     // nothing, so it is not a candidate.

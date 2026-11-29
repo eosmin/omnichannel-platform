@@ -163,6 +163,7 @@ export class OrderShipmentEffects {
             (payment === PaymentStatus.PENDING || payment === PaymentStatus.FAILED)
           ) {
             data.paymentStatus = PaymentStatus.COMPLETED
+            data.paidAt = moments.deliveredAt
             paymentFrom = payment
           }
         }

@@ -199,6 +199,8 @@ describe('The order follows its shipment (TDD_17 §4.9, §4.4, §4.7)', () => {
     await move(codShipment, ShipmentStatus.DELIVERED)
     const done = await waitForStatus(cod.id, OrderStatus.DELIVERED)
     expect(done.paymentStatus).toBe(PaymentStatus.COMPLETED)
+    // The day the payment became complete is the day of the delivery (for the sweep of the books, E1)
+    expect(done.paidAt?.toISOString()).toBe(done.deliveredAt?.toISOString())
     expect((await owner.shipment.findUniqueOrThrow({ where: { id: codShipment } })).codStatus).toBe(
       CodStatus.PENDING_REMITTANCE
     )
@@ -214,6 +216,7 @@ describe('The order follows its shipment (TDD_17 §4.9, §4.4, §4.7)', () => {
     await move(prepaidShipment, ShipmentStatus.DELIVERED)
     const prepaidDone = await waitForStatus(prepaid.id, OrderStatus.DELIVERED)
     expect(prepaidDone.paymentStatus).toBe(PaymentStatus.PENDING)
+    expect(prepaidDone.paidAt).toBeNull()
     expect(
       (await owner.shipment.findUniqueOrThrow({ where: { id: prepaidShipment } })).codStatus
     ).toBe(CodStatus.NOT_APPLICABLE)
