@@ -273,6 +273,10 @@ describe('Rollbacks that are safe to run twice', () => {
     it('drops the table and its function when no item exists, and runs a second time on the result', async () => {
       await client.query('BEGIN')
       try {
+        // The table is shared with the suites that export an annex 5: the precondition is stated, not assumed (the owner empties it with its
+        // triggers off, inside this transaction, which is rolled back)
+        await client.query('ALTER TABLE fiscal_annex_export_purchase_items DISABLE TRIGGER USER')
+        await client.query('DELETE FROM fiscal_annex_export_purchase_items')
         expect(await present('fiscal_annex_export_purchase_items')).toBe(true)
         await client.query(sql)
         expect(await present('fiscal_annex_export_purchase_items')).toBe(false)

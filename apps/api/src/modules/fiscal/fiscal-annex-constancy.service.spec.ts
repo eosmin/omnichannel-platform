@@ -1,5 +1,6 @@
 import {
   FiscalAnnexInvoiceStates,
+  FiscalAnnexLimits,
   FiscalAnnexNotices,
   FiscalConflictReasons,
   FiscalDocumentStatus,
@@ -106,6 +107,7 @@ describe('the constancia of the annex 5 under its lock', () => {
     for (const documents of [
       [live({ issuedAt: new Date('2026-10-06T00:00:00Z') })],
       [live({ voidClaimKey: 'claim' })],
+      [live({ voidEventCode: 'event' })],
       [live({ status: FiscalDocumentStatus.QUEUED })],
       []
     ]) {
@@ -180,5 +182,33 @@ describe('the constancia of the annex 5 under its lock', () => {
       metadata: { reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED }
     })
     expect(late.written.header).toHaveLength(0)
+  })
+
+  it('rechecks every chunk of a month larger than one page, not only the first', async () => {
+    const size = FiscalAnnexLimits.PAGE_SIZE
+    const ids = Array.from({ length: size + 1 }, (_, index) => `p${index}`)
+    const digests = ids.map(id => ({
+      purchaseId: id,
+      sha256: sha('a'),
+      included: true,
+      invoiceState: FiscalAnnexInvoiceStates.ACCEPTED,
+      invoiceDocumentId: `d-${id}`,
+      invoiceStamp: excludedSubjectInvoiceStamp(live({ id: `d-${id}`, purchaseId: id }))
+    }))
+    const read: FiscalAnnexResult = { ...file('-'), rows: ids.length, purchaseDigests: digests }
+    // every invoice as read, in both chunks
+    const documents = ids.map(id => live({ id: `d-${id}`, purchaseId: id }))
+    expect((await record(setup({ total: ids.length, documents }).service, read))?.exportId).toBe(
+      'export-new'
+    )
+    // the invoice of the very last record, alone in the second chunk, moved
+    const moved = documents.map((document, index) =>
+      index === size ? { ...document, status: FiscalDocumentStatus.QUEUED } : document
+    )
+    await expect(
+      record(setup({ total: ids.length, documents: moved }).service, read)
+    ).rejects.toMatchObject({
+      metadata: { reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED }
+    })
   })
 })

@@ -2435,6 +2435,7 @@ const resources: IsolationResource[] = [
   },
   // What an exported annex 5 held (D20b-3): append-only rows of the organization that no route reads or changes; the only route that reaches
   // what they protect is the record they name (read through it, like its concept). Another organization gets a 404 on it and the row stays.
+  // This case proves the record and that the row is untouched; the policy of the table itself is pinned by `rls-finance-isolation.spec.ts`.
   {
     name: 'fiscalAnnexExportPurchaseItem',
     create: async (owner, { storeId }) => {

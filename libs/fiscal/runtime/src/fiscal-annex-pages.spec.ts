@@ -60,15 +60,24 @@ describe('eachAnnexPage', () => {
   })
 
   it('refuses past the cap before the page is used, however many pages are left', async () => {
-    const pages = Math.floor(FiscalAnnexLimits.MAX_DOCUMENTS / SIZE) + 1
-    const { fetch } = table(pages * SIZE)
+    const whole = FiscalAnnexLimits.MAX_DOCUMENTS / SIZE
+    const { fetch, asked } = table((Math.floor(whole) + 1) * SIZE)
     const used: number[] = []
     await expect(eachAnnexPage(fetch, page => void used.push(page.length))).rejects.toMatchObject({
       code: ErrorCodes.EXPORT_TOO_LARGE
     })
-    // the page that went over the cap was never handed to the caller
-    expect(used.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(
-      FiscalAnnexLimits.MAX_DOCUMENTS
-    )
+    // the page that went over the cap was read, never handed to the caller, and nothing was read after it
+    expect(used).toHaveLength(Math.floor(whole))
+    expect(asked).toHaveLength(Math.floor(whole) + 1)
+  })
+
+  it('takes exactly the cap, and refuses one row more', async () => {
+    const exact = table(FiscalAnnexLimits.MAX_DOCUMENTS)
+    let seen = 0
+    await eachAnnexPage(exact.fetch, page => void (seen += page.length))
+    expect(seen).toBe(FiscalAnnexLimits.MAX_DOCUMENTS)
+    await expect(
+      eachAnnexPage(table(FiscalAnnexLimits.MAX_DOCUMENTS + 1).fetch, () => undefined)
+    ).rejects.toMatchObject({ code: ErrorCodes.EXPORT_TOO_LARGE })
   })
 })

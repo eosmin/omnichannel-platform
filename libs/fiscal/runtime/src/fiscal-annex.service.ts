@@ -61,7 +61,7 @@ export interface FiscalAnnexResult extends FiscalAnnexFile {
 export interface FiscalAnnexPurchaseDigest {
   readonly purchaseId: string
   readonly sha256: string
-  // Every record of the month goes into the file; false is kept for a record that a later change leaves out
+  // Always true today (every record of the month goes into the file); the column stays for the void record of D20b-3 PR2, which leaves a record out of a later export. Nothing reads it as a refusal
   readonly included: boolean
   readonly invoiceState: FiscalAnnexInvoiceState
   readonly invoiceDocumentId: string | null
@@ -306,7 +306,8 @@ export class FiscalAnnexService {
     }
   }
 
-  // The live invoice `14` of each record of a page, by the id of the record, read in one query for the page. Every store (a return is the
+  // The live invoice `14` of each record of a page (the partial unique index `uq_fiscal_documents_live_purchase` allows one that is not voided per
+  // record, so the order of the rows never decides which one is read), by the id of the record, read in one query for the page. Every store (a return is the
   // organization's), never a voided one (it leaves room for another), and one that is not final is PENDING and never taken as accepted: not
   // accepted, or accepted with an invalidation sent and not answered, or refused. Of the document only the seal and the code leave this
   // method, picked by the provider; the code comes from the stable id of the document, so the sealed copy (which holds the seller) is never
