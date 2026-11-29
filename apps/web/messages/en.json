@@ -9127,7 +9127,9 @@
           "approve": "Approve",
           "close": "Close",
           "reject": "Reject"
-        }
+        },
+        "moreFailed": "More could not be loaded.",
+        "retry": "Retry"
       },
       "decision": {
         "reason": {

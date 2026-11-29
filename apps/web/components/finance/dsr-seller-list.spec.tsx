@@ -24,7 +24,10 @@ jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 jest.mock('next-intl', () => ({
-  useFormatter: () => ({ dateTime: (date: Date) => date.toISOString().slice(0, 10) }),
+  useFormatter: () => ({
+    dateTime: (date: Date, options?: { timeZone?: string }) =>
+      `${date.toISOString().slice(0, 10)}${options?.timeZone === undefined ? '' : '@utc'}`
+  }),
   useTranslations: () =>
     Object.assign(
       (key: string, values?: Record<string, unknown>) =>
@@ -80,7 +83,10 @@ describe('the list of the requests of the sellers', () => {
       request('aaaaaaaa-1', DsrStatus.MANUAL_REVIEW),
       request('bbbbbbbb-2', DsrStatus.IN_PROGRESS),
       request('cccccccc-3', DsrStatus.COMPLETED),
-      request('dddddddd-4', DsrStatus.REJECTED, { rejectionReason: 'not_applicable' })
+      request('dddddddd-4', DsrStatus.REJECTED, {
+        rejectionReason: 'reviewer_decision',
+        notes: 'not_applicable'
+      })
     )
     renderList()
     await screen.findByText('status.manual_review')
@@ -90,7 +96,8 @@ describe('the list of the requests of the sellers', () => {
     // The name of a button tells two requests apart without naming the seller
     expect(screen.getByRole('button', { name: /actions\.approve.*aaaaaaaa/ })).toBeTruthy()
     // A rejection says why, in the words of the closed list
-    expect(screen.getByText(/rejectedFor/)).toBeTruthy()
+    expect(screen.getByText(/rejectedFor/).textContent).toContain('not_applicable')
+    expect(document.body.textContent).not.toContain('reviewer_decision')
   })
 
   it('marks the records the index could not cover, and shows what a closed request kept as an inference', async () => {
@@ -108,7 +115,8 @@ describe('the list of the requests of the sellers', () => {
     )
     renderList()
     expect((await screen.findByText(/^indexGaps/)).textContent).toContain('"count":2')
-    expect(screen.getByText(/^retained/).textContent).toContain('"day":"2037-03-01"')
+    // A calendar day of the api is drawn in UTC, never moved by the time zone of the browser
+    expect(screen.getByText(/^retained/).textContent).toContain('"day":"2037-03-01@utc"')
     expect(screen.getByText(/inference/)).toBeTruthy()
   })
 

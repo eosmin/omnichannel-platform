@@ -45,6 +45,9 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
   }
   const rows = list.data.pages.flatMap(page => page.data)
   const day = (iso: string): string => format.dateTime(new Date(iso), { dateStyle: 'medium' })
+  // A date without a time ('2037-03-01') is a calendar day: read and drawn in UTC, so no time zone moves it
+  const dayOnly = (text: string): string =>
+    format.dateTime(new Date(`${text}T00:00:00Z`), { dateStyle: 'medium', timeZone: 'UTC' })
   const statusText = (status: string): string =>
     KNOWN_STATUSES.includes(status) ? t(`status.${status}` as 'status.completed') : status
 
@@ -86,11 +89,11 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
                   requestedDay={day(row.requestedAt)}
                   deadlineDay={day(row.deadlineAt)}
                   statusText={statusText(row.status)}
-                  reasonText={reasonTextOf(row.rejectionReason, tReasons)}
+                  reasonText={reasonTextOf(row.notes, tReasons)}
                   retainedDay={
                     row.retainedRecordsSummary === null
                       ? null
-                      : day(row.retainedRecordsSummary.retentionEndsOn)
+                      : dayOnly(row.retainedRecordsSummary.retentionEndsOn)
                   }
                   onDecide={kind => setDeciding({ id: row.id, kind, day: day(row.requestedAt) })}
                 />
@@ -99,6 +102,14 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
           </table>
         </div>
       )}
+      {list.isError ? (
+        <div role="alert" className="flex items-center gap-3 text-sm">
+          <span>{t('moreFailed')}</span>
+          <Button variant="outline" size="sm" onClick={() => void list.fetchNextPage()}>
+            {t('retry')}
+          </Button>
+        </div>
+      ) : null}
       {list.hasNextPage ? (
         <div>
           <Button
@@ -125,7 +136,7 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
   )
 }
 
-// The reason of a rejection in words; a code this screen does not know is shown as it came, never hidden
+// The reason the reviewer chose (the api keeps it in the notes of the request; its `rejectionReason` only says a reviewer decided), in words; a code this screen does not know is shown as it came, never hidden
 function reasonTextOf(
   code: string | null,
   t: (key: DsrSellerDecisionReason) => string

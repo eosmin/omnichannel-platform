@@ -355,8 +355,7 @@ export const QueryKeys = {
     excludedSubject: (storeId: string) =>
       ['finance', storeId, 'purchases', 'excluded-subject'] as const,
     // The data requests of the sellers of those purchases (Step 7.2): the list, newest first
-    dsrSeller: (storeId: string) =>
-      ['finance', storeId, 'purchases', 'excluded-subject', 'dsr-seller'] as const
+    dsrSeller: (storeId: string) => ['finance', storeId, 'purchases', 'dsr-seller'] as const
   },
   // Keyed by the store of the request, like the warehouses: the books belong to the organization, so a mutation makes the ROOT
   // stale and every store's cache reads again (TDD_18 §3)
