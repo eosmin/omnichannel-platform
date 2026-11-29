@@ -11,7 +11,7 @@ import {
   sellerDocumentHash
 } from '@platform/core/compliance'
 import { CredentialCipher } from '@platform/core/crypto'
-import { PrismaService } from '@platform/core/database'
+import { isDatabaseGuardViolation, PrismaService } from '@platform/core/database'
 import {
   type CreateExcludedSubjectPurchaseBody,
   excludedSubjectAmountOf,
@@ -20,6 +20,7 @@ import {
   FiscalDocumentStatus,
   type VoidExcludedSubjectPurchaseBody,
   ExcludedSubjectConflicts,
+  ExcludedSubjectDatabaseGuards,
   ExcludedSubjectProblems,
   ExcludedSubjectResourceTypes,
   maskReceiverName,
@@ -355,10 +356,20 @@ export class ExcludedSubjectPurchasesService {
         }
         await assertRectifier(tx, organizationId, actor.userId)
       }
-      await tx.excludedSubjectPurchaseVoid.create({
-        data: { organizationId, purchaseId: id, reason: body.reason, voidedBy: actor.userId },
-        select: { id: true }
-      })
+      try {
+        await tx.excludedSubjectPurchaseVoid.create({
+          data: { organizationId, purchaseId: id, reason: body.reason, voidedBy: actor.userId },
+          select: { id: true }
+        })
+      } catch (error) {
+        // The database holds the same rule as the check above (a trigger): the same answer, never a 500
+        if (isDatabaseGuardViolation(error, ExcludedSubjectDatabaseGuards.VOID_LIVE_INVOICE)) {
+          throw resourceConflict('the invoice of the record is invalidated first', {
+            conflict: ExcludedSubjectConflicts.HAS_LIVE_INVOICE
+          })
+        }
+        throw error
+      }
       const row = await tx.excludedSubjectPurchase.findFirstOrThrow({
         where: { id, organizationId },
         select: SELECT
