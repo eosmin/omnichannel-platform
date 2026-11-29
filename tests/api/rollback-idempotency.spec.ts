@@ -1046,8 +1046,16 @@ describe('Rollbacks that are safe to run twice', () => {
     })
 
     // A settle in flight holds the marks and waits for the history: the rollback takes the marks FIRST (it waits for the settle to end), never the
-    // history first (a deadlock). A connection that holds the marks makes the rollback wait, which only the lock of the marks does
+    // history first (a deadlock). Only the guard block is run (cut out of the script): the later `DROP TABLE` would also wait for a holder of the
+    // marks (dropping the foreign key takes a lock on the referenced table), so the whole script would hide a missing lock. With the lock line
+    // of the marks gone the block ends and nothing times out
     it('waits for a holder of the marks before it takes the history (the order of the settle)', async () => {
+      const start = sql.indexOf('DO $guard$')
+      const guard = sql.slice(
+        start,
+        sql.indexOf('$guard$;', start + 'DO $guard$'.length) + '$guard$;'.length
+      )
+      expect(start).toBeGreaterThan(-1)
       const holder = new pg.Client({ connectionString: connectionUrls().owner })
       await holder.connect()
       try {
@@ -1056,7 +1064,7 @@ describe('Rollbacks that are safe to run twice', () => {
         await client.query('BEGIN')
         try {
           await client.query("SET LOCAL lock_timeout = '300ms'")
-          await expect(client.query(sql)).rejects.toMatchObject({ code: '55P03' })
+          await expect(client.query(guard)).rejects.toMatchObject({ code: '55P03' })
         } finally {
           await client.query('ROLLBACK')
         }
