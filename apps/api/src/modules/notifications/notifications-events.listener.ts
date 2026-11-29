@@ -21,6 +21,7 @@ import {
   ConversationStatus,
   ConversationStatusReasons,
   CountResourceTypes,
+  DsrSellerResourceTypes,
   FinanceResourceTypes,
   FiscalContingencyAlertKind,
   FinancePostingKey,
@@ -69,6 +70,7 @@ import {
   type FiscalRetransmitDeadlinePayload,
   type FiscalDeliveryNotSentPayload,
   type FiscalEntryMismatchPayload,
+  type SellerIndexUnreadablePayload,
   type InventoryLowPayload,
   type MessageChangedPayload,
   type MessageMentionPayload,
@@ -710,6 +712,19 @@ export class NotificationsEventsListener {
       payload.organizationId,
       payload.documentId,
       NotificationTypes.FISCAL_ENTRY_MISMATCH
+    )
+  }
+
+  // The nightly index of the sellers has unreadable ones nobody has settled (DSR-seller PR 2a). Told once a day for the organization (the claim is
+  // in the database); the text names no seller and no purchase: the screen of the data requests of sellers lists them by id.
+  @OnEvent(Events.FISCAL_SELLER_INDEX_UNREADABLE)
+  @InEventOrganization()
+  async onSellerIndexUnreadable(payload: SellerIndexUnreadablePayload): Promise<void> {
+    await this.tellFiscalManagers(
+      payload.organizationId,
+      payload.organizationId,
+      NotificationTypes.FISCAL_SELLER_INDEX_UNREADABLE,
+      DsrSellerResourceTypes.SELLER_INDEX_MARK
     )
   }
 

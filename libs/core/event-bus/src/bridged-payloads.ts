@@ -297,6 +297,11 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     documentId: id,
     count: z.number().int().min(1)
   }),
+  // The sellers the nightly index cannot read and nobody has settled: the organization and how many, never who
+  [Events.FISCAL_SELLER_INDEX_UNREADABLE]: z.object({
+    organizationId: id,
+    count: z.number().int().min(1)
+  }),
   // A contingency needs a person: the organization, the contingency and what happened
   [Events.FISCAL_CONTINGENCY_ALERT]: z.object({
     organizationId: id,

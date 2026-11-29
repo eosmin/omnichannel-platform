@@ -141,7 +141,9 @@ export const SECRET_EXACT_NAMES: readonly string[] = [
   'economicActivity',
   'certificate',
   // The blind index of the identity document of the seller of a purchase from an excluded subject (a natural person): never in a log
-  'sellerDocumentHash'
+  'sellerDocumentHash',
+  // The index key a decision about an unreadable seller was taken under: derived, not a secret, but it names the key of the blind index
+  'settledKeyId'
 ]
 
 // A snake or kebab name that ends in `_key` or `-key` (idempotency_key, x-signing-key). The camel spelling

@@ -13,7 +13,9 @@ export const SealedTargetIds = {
   PLUGIN_COMMAND_SECRET_PREVIOUS: 'plugin-command-secret-previous',
   INVITATION_OUTBOX: 'invitation-outbox',
   DSR_NOTIFY_ADDRESS: 'dsr-notify-address',
-  DSR_EXPORT_PASSWORD: 'dsr-export-password'
+  DSR_EXPORT_PASSWORD: 'dsr-export-password',
+  // The proof of identity a reviewer wrote when opening the request of a seller's data (DSR-seller PR 2a); it lives as long as the request is open
+  DSR_SELLER_PROOF: 'dsr-seller-proof'
 } as const
 export type SealedTargetId = (typeof SealedTargetIds)[keyof typeof SealedTargetIds]
 

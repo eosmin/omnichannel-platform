@@ -360,7 +360,11 @@ export const DsrResourceTypes = {
 } as const
 // Who opened the file of an export, for the audit entry: the person with the link of their mail (a reviewer's own request has no such mark)
 export const DsrExportDownloadVia = { PERSON_LINK: 'person_link' } as const
-export const DsrSubjectTypes = { CUSTOMER: 'customer' } as const
+export const DsrSubjectTypes = {
+  CUSTOMER: 'customer',
+  // A person who is neither a customer nor a user: the seller of a purchase from an excluded subject
+  EXCLUDED_SUBJECT_SELLER: 'excluded_subject_seller'
+} as const
 export const DsrRejectionReasons = {
   VERIFICATION_MAIL_NOT_QUEUED: 'verification_mail_not_queued',
   // The link of the mail was never used before it expired

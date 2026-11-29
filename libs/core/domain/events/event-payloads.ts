@@ -451,6 +451,12 @@ export interface FiscalRemissionVoidDeadlinePayload {
 
 // The daily check found sale documents that disagree with their entry (Step 4B.8b-2b): the organization, the first of them and how many,
 // never an amount or the receiver's data
+// The sellers the nightly index could not read and that nobody has settled: how many, never who
+export interface SellerIndexUnreadablePayload {
+  organizationId: string
+  count: number
+}
+
 export interface FiscalEntryMismatchPayload {
   organizationId: string
   documentId: string
@@ -773,6 +779,7 @@ export interface DomainEventPayloads {
   [Events.FISCAL_VOID_RETRANSMIT_DEADLINE]: FiscalRetransmitDeadlinePayload
   [Events.FISCAL_REMISSION_VOID_DEADLINE]: FiscalRemissionVoidDeadlinePayload
   [Events.FISCAL_ENTRY_MISMATCH]: FiscalEntryMismatchPayload
+  [Events.FISCAL_SELLER_INDEX_UNREADABLE]: SellerIndexUnreadablePayload
   [Events.FISCAL_CONTINGENCY_ALERT]: FiscalContingencyAlertPayload
   [Events.FINANCE_PERIOD_CLOSED]: FinancePeriodPayload
   [Events.FINANCE_PERIOD_REOPENED]: FinancePeriodPayload

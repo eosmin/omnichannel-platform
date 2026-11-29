@@ -752,6 +752,8 @@ describe('Rollbacks that are safe to run twice', () => {
       // The items of the annex 5 constancia (20270226100000) point at the table too: its rollback goes first as well (with no constancia here, as above)
       // The voids of the records (20270227100000) point at the table too: its rollback goes first as well (with none here)
       // The codes the records hold (20270227100000) point at the table too, and so do the voids: that rollback goes first (none here)
+      // The marks of the sellers the index could not read (20270228100000) point at it too: that rollback goes first (none decided here)
+      await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_marks')
       await client.query('DROP TABLE IF EXISTS excluded_subject_document_codes')
       await client.query('DROP TABLE IF EXISTS excluded_subject_purchase_voids')
       await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
@@ -815,6 +817,131 @@ describe('Rollbacks that are safe to run twice', () => {
     } finally {
       await client.query('ROLLBACK')
     }
+  })
+
+  // The rollback of the seller's data request (DSR-seller PR 2a): it REFUSES while any request of the seller kind exists (closed ones are the evidence
+  // of what was kept) or any mark was decided by a person, and changes nothing then; without them the table of marks, the three functions, the
+  // columns and the checks go, a customer's request stays, and the second run finds it done
+  describe('20270228100000_dsr_excluded_subject_seller_request.rollback.sql', () => {
+    const sql = body('20270228100000_dsr_excluded_subject_seller_request.rollback.sql')
+    const count = async (query: string): Promise<number> =>
+      (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
+    const columns = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'data_subject_requests' AND column_name LIKE 'seller\\_%'`
+      )
+    const functions = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('fiscal_flag_unreadable_seller', 'fiscal_settle_unreadable_seller', 'fiscal_claim_seller_index_alert', 'guard_seller_index_mark')`
+      )
+    // The guard of the rollback reads the real rows of the table, and this suite deletes nothing it does not own (the cleanup of the suites is by
+    // id, owner or prefix): so a row of a seller request or a decided mark that another suite left makes these cases wrong. Say so, instead of
+    // failing later with a message about the migration.
+    beforeAll(async () => {
+      const left = await count(
+        `SELECT ((SELECT count(*) FROM data_subject_requests WHERE type = 'excluded_subject_seller')
+               + (SELECT count(*) FROM excluded_subject_seller_index_marks WHERE settled_at IS NOT NULL))::int AS n`
+      )
+      if (left !== 0) {
+        throw new Error(
+          `${left} seller request(s) or decided mark(s) of another suite are in the database: they must be cleaned up by that suite`
+        )
+      }
+    })
+    const request = (id: string, status: string, hashLetter: string): Promise<unknown> =>
+      client.query(
+        `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
+         VALUES ($1, 'o', NULL, 'excluded_subject_seller', $2, 'excluded_subject_seller', now(), 's12345678:' || repeat($3, 64))`,
+        [id, status, hashLetter]
+      )
+
+    it.each(['manual_review', 'in_progress', 'completed', 'rejected'])(
+      'refuses, and changes nothing, while a seller request is %s',
+      async status => {
+        await client.query('BEGIN')
+        try {
+          await client.query('SET LOCAL session_replication_role = replica')
+          await request('rb-dsr-seller', status, 'a')
+          await client.query('SAVEPOINT refused')
+          await expect(client.query(sql)).rejects.toThrow(/archive it/)
+          await client.query('ROLLBACK TO SAVEPOINT refused')
+          expect(await columns()).toBe(4)
+          expect(await functions()).toBe(4)
+          expect(
+            await count(
+              `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-seller'`
+            )
+          ).toBe(1)
+        } finally {
+          await client.query('ROLLBACK')
+        }
+      }
+    )
+
+    it('refuses, and changes nothing, while a decision about an unreadable seller exists', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
+           VALUES ('o', 'rb-p', 'key_mismatch', 'someone', now(), 'key_lost', 's12345678')`
+        )
+        await client.query('SAVEPOINT refused')
+        await expect(client.query(sql)).rejects.toThrow(/archive it/)
+        await client.query('ROLLBACK TO SAVEPOINT refused')
+        expect(await functions()).toBe(4)
+        expect(
+          await count(`SELECT count(*)::int AS n FROM excluded_subject_seller_index_marks`)
+        ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('drops the marks, the functions, the columns and the checks with rows that are not evidence, and runs a second time', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at)
+           VALUES ('rb-dsr-customer', 'o', 's', 'erasure', 'manual_review', 'customer', now())`
+        )
+        // A mark nobody decided is derived (the nightly sweep makes it again)
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code) VALUES ('o', 'rb-p', 'key_mismatch')`
+        )
+        expect(await columns()).toBe(4)
+        expect(await functions()).toBe(4)
+        await client.query(sql)
+        expect(await columns()).toBe(0)
+        expect(await functions()).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE 'chk_dsr_seller%'`
+          )
+        ).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'uq_dsr_seller_open'`
+          )
+        ).toBe(0)
+        expect(
+          await count(
+            `SELECT (to_regclass('excluded_subject_seller_index_marks') IS NOT NULL)::int AS n`
+          )
+        ).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-customer'`
+          )
+        ).toBe(1)
+        await client.query(sql)
+        expect(await columns()).toBe(0)
+        expect(await functions()).toBe(0)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
   })
 
   // The rollback of the kinds of evidence of an invalidation: with no file of the new kinds the check goes back to the five kinds and the

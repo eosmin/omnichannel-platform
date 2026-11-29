@@ -660,6 +660,15 @@ export const ApiRoutes = {
     dsrExport: (id: string) => `/compliance/dsr/${id}/export`, // The signed link to the file of a finished access or portability request
     dsrVerify: '/compliance/dsr/verify', // Public, token in body
     dsrExportDownload: '/compliance/dsr/export/download', // Public, token in body: the person trades the link of the mail for a short signed link to the file
+    // The seller's data request (DSR-seller PR 2a): organization scope, every route asks for the permission of the purchases AND the one of the reviewers
+    dsrSeller: '/compliance/dsr-seller',
+    dsrSellerById: (id: string) => `/compliance/dsr-seller/${id}`,
+    dsrSellerApprove: (id: string) => `/compliance/dsr-seller/${id}/approve`,
+    dsrSellerReject: (id: string) => `/compliance/dsr-seller/${id}/reject`,
+    dsrSellerClose: (id: string) => `/compliance/dsr-seller/${id}/close`,
+    dsrSellerIndex: '/compliance/dsr-seller-index', // GET: how many sellers are still to index and the unreadable ones, by id
+    dsrSellerIndexSettle: (purchaseId: string) =>
+      `/compliance/dsr-seller-index/${purchaseId}/settle`,
     dsrForm: '/compliance/dsr-form', // The public form of the store: its key and whether it is on (customers:dsr_manage_form)
     dsrFormKey: '/compliance/dsr-form/key', // POST makes the first key or replaces the one the screen showed
     dsrFormKeyRevoke: '/compliance/dsr-form/key/revoke', // POST switches the form off

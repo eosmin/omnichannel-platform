@@ -320,6 +320,13 @@ export const ErrorCodes = {
   DSR_EXECUTOR_UNAVAILABLE: 'DSR_EXECUTOR_UNAVAILABLE',
   // The request is not in a state that takes this decision
   DSR_NOT_REVIEWABLE: 'DSR_NOT_REVIEWABLE',
+  // The blind index of the sellers is not complete (rows still to index, or unreadable and not settled): a request for a seller's data is refused,
+  // because a partial index would say "nothing found" about a person who may be there (DSR-seller PR 2a)
+  SELLER_INDEX_INCOMPLETE: 'SELLER_INDEX_INCOMPLETE',
+  // No purchase of that seller in this organization (only for a caller that holds the permissions of the route)
+  DSR_SELLER_NOT_FOUND: 'DSR_SELLER_NOT_FOUND',
+  // An open request for that seller already exists
+  DSR_SELLER_REQUEST_OPEN: 'DSR_SELLER_REQUEST_OPEN',
 
   // External
   EXTERNAL_SERVICE_ERROR: 'EXTERNAL_SERVICE_ERROR',

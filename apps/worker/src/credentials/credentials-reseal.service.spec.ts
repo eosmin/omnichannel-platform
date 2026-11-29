@@ -363,9 +363,9 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       const prisma = prismaWith([], 1)
       await make(prisma, new CredentialCipher(newKey)).run('org-1', unit, bindOnly)
       expect(prisma.findMany).toHaveBeenCalled()
-      // the channel and carrier connections, the plugin installations, the invitations and the requests are bound too (only the address of the
-      // closing mail of a request is not yet)
-      expect(prisma.empty.findMany).toHaveBeenCalledTimes(8)
+      // the channel and carrier connections, the plugin installations, the invitations and the requests (the export password and the proof of a
+      // seller) are bound too (only the address of the closing mail of a request is not yet)
+      expect(prisma.empty.findMany).toHaveBeenCalledTimes(9)
     })
 
     it('leaves a value that opens with no key as it was, counts it as pending, and writes no line per value', async () => {

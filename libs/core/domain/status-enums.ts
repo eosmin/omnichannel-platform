@@ -202,7 +202,9 @@ export enum DsrType {
   RECTIFICATION = 'rectification',
   ERASURE = 'erasure',
   RESTRICTION = 'restriction',
-  OBJECTION = 'objection'
+  OBJECTION = 'objection',
+  // The data of the seller of a purchase from an excluded subject: belongs to the organization (no store), opened by a person of it (DSR-seller PR 2a)
+  EXCLUDED_SUBJECT_SELLER = 'excluded_subject_seller'
 }
 
 export enum DsrStatus {

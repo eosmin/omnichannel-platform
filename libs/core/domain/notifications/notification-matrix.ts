@@ -97,6 +97,10 @@ export const NotificationDefaults: Record<NotificationType, NotificationDefault>
     channels: [IN_APP, EMAIL]
   },
   [NotificationTypes.FISCAL_ENTRY_MISMATCH]: { severity: ERROR, channels: [IN_APP, EMAIL] },
+  [NotificationTypes.FISCAL_SELLER_INDEX_UNREADABLE]: {
+    severity: WARNING,
+    channels: [IN_APP, EMAIL]
+  },
   [NotificationTypes.FISCAL_CONTINGENCY_OPENED]: { severity: ERROR, channels: [IN_APP, EMAIL] },
   [NotificationTypes.FISCAL_CONTINGENCY_REPORT_FAILED]: {
     severity: ERROR,
@@ -201,6 +205,7 @@ export const NotificationGroupTypes: Record<NotificationGroup, readonly Notifica
     NotificationTypes.FISCAL_VOID_RETRANSMIT_DEADLINE,
     NotificationTypes.FISCAL_REMISSION_VOID_DEADLINE,
     NotificationTypes.FISCAL_ENTRY_MISMATCH,
+    NotificationTypes.FISCAL_SELLER_INDEX_UNREADABLE,
     NotificationTypes.FISCAL_CONTINGENCY_OPENED,
     NotificationTypes.FISCAL_CONTINGENCY_REPORT_FAILED,
     NotificationTypes.FISCAL_CONTINGENCY_WINDOW_CLOSING,

@@ -296,6 +296,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
       OR EXISTS (SELECT 1 FROM suppliers WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM purchase_orders WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM excluded_subject_purchases WHERE organization_id = ANY(${organizationIds}))
+      OR EXISTS (SELECT 1 FROM excluded_subject_seller_index_marks WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM fiscal_documents WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM fiscal_issuers WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM fiscal_sequences WHERE organization_id = ANY(${organizationIds}))
@@ -328,6 +329,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
       'purchase_receipt_lines',
       'excluded_subject_purchases',
       'excluded_subject_purchase_lines',
+      'excluded_subject_seller_index_marks',
       'excluded_subject_purchase_voids',
       'fiscal_annex_export_purchase_items',
       'fiscal_annex_export_items',
@@ -367,6 +369,8 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
     await tx.supplierPayment.deleteMany({ where })
     // The items of the constancia of the annex 5 name the records: they go first
     await tx.fiscalAnnexExportPurchaseItem.deleteMany({ where })
+    // The marks of the sellers the index could not read name their purchase: they go first
+    await tx.excludedSubjectSellerIndexMark.deleteMany({ where })
     // The codes the records hold name the records: they go first
     await tx.excludedSubjectDocumentCode.deleteMany({ where })
     // The void of a record names the record: it goes before it

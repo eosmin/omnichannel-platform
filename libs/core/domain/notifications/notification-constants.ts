@@ -66,6 +66,8 @@ export const NotificationTypes = {
   FISCAL_REMISSION_VOID_DEADLINE: 'fiscal.remission_void_deadline',
   // A sale document disagrees with its entry of the books: only a person can say which one is right (TDD_18 §11, Step 4B.8b-2b)
   FISCAL_ENTRY_MISMATCH: 'fiscal.entry_mismatch',
+  // The nightly index of the sellers of the purchases from an excluded subject has sellers it cannot read and nobody has settled (DSR-seller PR 2a)
+  FISCAL_SELLER_INDEX_UNREADABLE: 'fiscal.seller_index_unreadable',
   // A contingency of the issuer: opened by the lifecycle, its event not accepted, its window closing (Step 4B.7c-7)
   FISCAL_CONTINGENCY_OPENED: 'fiscal.contingency_opened',
   FISCAL_CONTINGENCY_REPORT_FAILED: 'fiscal.contingency_report_failed',

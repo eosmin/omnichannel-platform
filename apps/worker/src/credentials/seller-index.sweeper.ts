@@ -7,14 +7,24 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher, DecryptionError, failureOf } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  DecryptionError,
+  DecryptionFailure,
+  failureOf
+} from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   SELLER_INDEX_UNREADABLE,
   SellerIndexOutcome,
   SellerIndexSweep
 } from '@platform/core/domain'
+import { errorName } from '@platform/core/errors'
+import { DomainEvents } from '@platform/core/event-bus'
+import { Events } from '@platform/core/events'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
+
+const MARK_FAILED = 'mark_failed'
 
 // What one run of one organization did. Counts only: never a document, never a hash, never a fragment of one.
 export interface SellerIndexReport {
@@ -46,6 +56,7 @@ export class SellerIndexSweeper {
     private readonly prisma: PrismaService,
     private readonly jobContext: JobContext,
     private readonly cipher: CredentialCipher,
+    private readonly events: DomainEvents,
     @Inject(SELLER_INDEX_KEY) private readonly indexKey: SellerIndexKey,
     private readonly logger: PinoLogger
   ) {
@@ -119,6 +130,15 @@ export class SellerIndexSweeper {
           const code = failureCodeOf(error)
           if (code === null) throw error
           report.failed[code] = (report.failed[code] ?? 0) + 1
+          // The mark is what lets a person of the organization see the row and decide it (the index stays incomplete until they do)
+          // A mark that cannot be written does not hide the failure of the row: it is counted below and logged by code, and the run goes on
+          await this.flag(organizationId, row.id, code).catch((flagError: unknown) => {
+            report.failed[MARK_FAILED] = (report.failed[MARK_FAILED] ?? 0) + 1
+            this.logger.error(
+              { organizationId, rowId: row.id, errorName: errorName(flagError) },
+              'the mark of an unreadable seller was not written'
+            )
+          })
           if (logged < SellerIndexSweep.MAX_LOGGED_FAILURES) {
             logged += 1
             // The id of the row and the code: never the seller, the document or the hash
@@ -137,13 +157,55 @@ export class SellerIndexSweeper {
   // The job of one organization: runs the sweep and fails when a row could not be done, so the queue retries and the log tells the operator
   async reconcile(organizationId: string): Promise<void> {
     const report = await this.run(organizationId)
-    const failed = Object.values(report.failed).reduce((sum, n) => sum + n, 0)
+    // A mark that could not be written is the same row failing twice: it is not a second seller
+    const failed = Object.entries(report.failed).reduce(
+      (sum, [code, n]) => (code === MARK_FAILED ? sum : sum + n),
+      0
+    )
     if (report.scanned > 0) {
       this.logger.info({ organizationId, ...report }, 'the index of the sellers was checked')
     }
     if (failed > 0) {
+      // The alert is a courtesy to the people: its failure must not replace the error that tells the operator which rows failed
+      await this.alert(organizationId).catch((alertError: unknown) => {
+        this.logger.error(
+          { organizationId, errorName: errorName(alertError) },
+          'the alert of the unreadable sellers was not raised'
+        )
+      })
       throw new Error(`${failed} sellers were not indexed (see the log by code)`)
     }
+  }
+
+  // The row cannot be indexed: a durable mark by the function of the database (the table takes no write from the application)
+  private flag(organizationId: string, purchaseId: string, code: string): Promise<void> {
+    return this.unit(organizationId, async () => {
+      await this.prisma.client
+        .$executeRaw`SELECT fiscal_flag_unreadable_seller(${organizationId}, ${purchaseId}, ${code})`
+    })
+  }
+
+  // ONE alert per organization and UTC day, however many times the job is retried: the claim is in the database. The event carries a count.
+  private alert(organizationId: string): Promise<void> {
+    return this.unit(organizationId, async () => {
+      const claimed = await this.prisma.transaction(async tx => {
+        const answer = await tx.$queryRaw<{ n: number }[]>`
+          SELECT fiscal_claim_seller_index_alert(${organizationId}, ${this.indexKey.id}) AS n`
+        const n = answer[0]?.n ?? 0
+        if (n > 0)
+          this.events.publish(tx, Events.FISCAL_SELLER_INDEX_UNREADABLE, {
+            organizationId,
+            count: n
+          })
+        return n
+      })
+      if (claimed > 0) {
+        this.logger.warn(
+          { organizationId, count: claimed },
+          'unreadable sellers wait for a decision'
+        )
+      }
+    })
   }
 
   private async index(organizationId: string, row: Row): Promise<SellerIndexOutcome> {
@@ -172,6 +234,11 @@ class SellerUnreadableError extends Error {
 // The code of a failure: the one of the cipher for a seal that does not open, ours for the rest (never the message)
 function failureCodeOf(error: unknown): string | null {
   if (error instanceof SellerUnreadableError) return SELLER_INDEX_UNREADABLE
-  if (error instanceof DecryptionError) return failureOf(error)
+  // A key that is not there is the configuration's fault, not the row's: the job stops (a mark would let a person give up sellers that fixing the key
+  // would have made readable)
+  if (error instanceof DecryptionError) {
+    const failure = failureOf(error)
+    return failure === DecryptionFailure.KEY_MISSING ? null : failure
+  }
   return null
 }
