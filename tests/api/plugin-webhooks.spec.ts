@@ -10,7 +10,7 @@ import { API_PREFIX, ApiRoutes, PluginApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
 import { CacheKeys } from '@platform/core/cache'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, pluginWebhookSecretAad } from '@platform/core/crypto'
 import { PrismaService, JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -247,7 +247,14 @@ describe('The webhooks of an integration plugin and its revocation', () => {
       expect(Buffer.from(row.webhookSecret ?? []).toString('utf8')).not.toContain(
         setup.webhookSecret as string
       )
-      expect(cipher.open(row.webhookSecret as Uint8Array)['secret']).toBe(setup.webhookSecret)
+      // The switch of the binding is on in the suites: bound to its store and installation (format 2)
+      expect((row.webhookSecret as Uint8Array)[0]).toBe(2)
+      expect(
+        cipher.open(
+          row.webhookSecret as Uint8Array,
+          pluginWebhookSecretAad(ctx.storeA.id, setup.installationId)
+        )['secret']
+      ).toBe(setup.webhookSecret)
       expect(row).toMatchObject({
         webhookEndpoint: 'https://hooks.acme.com/platform',
         webhookConsecutiveFailures: 0,
@@ -1037,6 +1044,40 @@ describe('The webhooks of an integration plugin and its revocation', () => {
 
       await callWithKey(setup.apiKey).expect(OK)
       expect(pluginJobs()).toHaveLength(0)
+    })
+  })
+
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED, Step 7.3-S18): the secret is written as it always was (format 1), so a replica of the
+  // build before can open it, and the deliverer of this build still signs with it
+  describe('with the switch of the binding off', () => {
+    let onApp: INestApplication
+
+    beforeAll(async () => {
+      onApp = app
+      app = await createTestApp(
+        [],
+        onWorkerDatabase(builder =>
+          builder
+            .overrideProvider(PluginChallengeService)
+            .useValue({ run: jest.fn() })
+            .overrideProvider(CredentialCipher)
+            .useValue(new CredentialCipher(Buffer.alloc(32, 7)))
+        )
+      )
+    })
+    afterAll(async () => {
+      await app.close()
+      app = onApp
+    })
+
+    it('writes the secret that signs without data (format 1) when the plugin sets itself up', async () => {
+      const { setup } = await setUp()
+      const row = await owner.pluginInstallation.findUniqueOrThrow({
+        where: { id: setup.installationId }
+      })
+      expect((row.webhookSecret as Uint8Array)[0]).toBe(1)
+      const offCipher = app.get(CredentialCipher)
+      expect(offCipher.open(row.webhookSecret as Uint8Array)['secret']).toBe(setup.webhookSecret)
     })
   })
 })

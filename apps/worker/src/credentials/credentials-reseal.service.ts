@@ -12,6 +12,10 @@ import {
   DecryptionError,
   failureOf,
   isBoundSealed,
+  carrierCredentialsAad,
+  carrierWebhookSecretAad,
+  pluginCommandSecretAad,
+  pluginWebhookSecretAad,
   SealedPurposes,
   sealedAad,
   SealedWith,
@@ -321,17 +325,21 @@ export class CredentialsResealService {
         id: SealedTargetIds.CARRIER_CREDENTIALS,
         resourceType: SealedResourceTypes.CARRIER_CONNECTION,
         format: SealedFormats.JSON,
-        bound: false,
-        switched: false,
+        bound: true,
+        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().carrierConnection.findMany({
               where: { store: { organizationId }, credentials: { not: null }, ...after(cursor) },
-              select: { id: true, credentials: true },
+              select: { id: true, storeId: true, credentials: true },
               orderBy: { id: 'asc' },
               take
             })
-          ).flatMap(r => (r.credentials === null ? [] : [{ id: r.id, sealed: r.credentials }])),
+          ).flatMap(r =>
+            r.credentials === null
+              ? []
+              : [{ id: r.id, sealed: r.credentials, aad: carrierCredentialsAad(r.storeId, r.id) }]
+          ),
         swap: async (organizationId, row, next) =>
           (
             await client().carrierConnection.updateMany({
@@ -344,17 +352,27 @@ export class CredentialsResealService {
         id: SealedTargetIds.CARRIER_WEBHOOK_SECRET,
         resourceType: SealedResourceTypes.CARRIER_CONNECTION,
         format: SealedFormats.JSON,
-        bound: false,
-        switched: false,
+        bound: true,
+        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().carrierConnection.findMany({
               where: { store: { organizationId }, webhookSecret: { not: null }, ...after(cursor) },
-              select: { id: true, webhookSecret: true },
+              select: { id: true, storeId: true, webhookSecret: true },
               orderBy: { id: 'asc' },
               take
             })
-          ).flatMap(r => (r.webhookSecret === null ? [] : [{ id: r.id, sealed: r.webhookSecret }])),
+          ).flatMap(r =>
+            r.webhookSecret === null
+              ? []
+              : [
+                  {
+                    id: r.id,
+                    sealed: r.webhookSecret,
+                    aad: carrierWebhookSecretAad(r.storeId, r.id)
+                  }
+                ]
+          ),
         swap: async (organizationId, row, next) =>
           (
             await client().carrierConnection.updateMany({
@@ -499,8 +517,8 @@ export class CredentialsResealService {
       id,
       resourceType: SealedResourceTypes.PLUGIN_INSTALLATION,
       format: SealedFormats.JSON,
-      bound: false,
-      switched: false,
+      bound: true,
+      switched: true,
       read: async (organizationId, cursor, take) => {
         const rows = await client().pluginInstallation.findMany({
           where: {
@@ -512,6 +530,7 @@ export class CredentialsResealService {
           },
           select: {
             id: true,
+            storeId: true,
             webhookSecret: true,
             commandSecret: true,
             commandSecretPrevious: true
@@ -521,7 +540,12 @@ export class CredentialsResealService {
         })
         return rows.flatMap(r => {
           const sealed = r[column]
-          return sealed === null ? [] : [{ id: r.id, sealed }]
+          // The two command secrets share one purpose: a rotation copies the bytes of the first to the second
+          const aad =
+            column === 'webhookSecret'
+              ? pluginWebhookSecretAad(r.storeId, r.id)
+              : pluginCommandSecretAad(r.storeId, r.id)
+          return sealed === null ? [] : [{ id: r.id, sealed, aad }]
         })
       },
       swap: async (organizationId, row, next) =>

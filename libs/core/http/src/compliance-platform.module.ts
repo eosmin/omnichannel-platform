@@ -45,6 +45,7 @@ import { env } from '@platform/core/config/env'
         enabled: env.DSR_PUBLIC_INTAKE_ENABLED && dsrPublicFlowReady(),
         hashKey: dsrHashKeyOf(env.JWT_SECRET),
         encryptionKeyHex: env.CREDENTIALS_ENCRYPTION_KEY,
+        bindSealed: env.SEALED_BINDING_ENABLED,
         ...(env.CREDENTIALS_ENCRYPTION_KEY_PREVIOUS === undefined
           ? {}
           : { previousEncryptionKeyHex: env.CREDENTIALS_ENCRYPTION_KEY_PREVIOUS })

@@ -5,6 +5,7 @@ import type { PinoLogger } from 'nestjs-pino'
 import {
   CredentialCipher,
   DecryptionFailure,
+  pluginWebhookSecretAad,
   SealedPurposes,
   sealedAad,
   SealedWith
@@ -180,6 +181,7 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
                 .slice(0, CredentialsReseal.PAGE_SIZE)
                 .map(r => ({
                   id: r.id,
+                  storeId: STORE,
                   webhookSecret: r.secret,
                   commandSecret: null,
                   commandSecretPrevious: null
@@ -208,7 +210,11 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
     expect(report.truncated).toBe(true)
     // The installations (after the capped webhooks) were sealed again in full, past their first page
     expect(
-      installs.every(r => cipher.openRotating(r.secret).sealedWith === SealedWith.CURRENT)
+      installs.every(
+        r =>
+          cipher.openRotating(r.secret, pluginWebhookSecretAad(STORE, r.id)).sealedWith ===
+          SealedWith.CURRENT
+      )
     ).toBe(true)
     // and the capped webhooks that were sealed again are bound to their rows
     expect(
@@ -357,8 +363,9 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       const prisma = prismaWith([], 1)
       await make(prisma, new CredentialCipher(newKey)).run('org-1', unit, bindOnly)
       expect(prisma.findMany).toHaveBeenCalled()
-      // the channel connections, the invitations and the requests are bound too; the carriers and the plugins are not yet
-      expect(prisma.empty.findMany).toHaveBeenCalledTimes(3)
+      // the channel and carrier connections, the plugin installations, the invitations and the requests are bound too (only the address of the
+      // closing mail of a request is not yet)
+      expect(prisma.empty.findMany).toHaveBeenCalledTimes(8)
     })
 
     it('leaves a value that opens with no key as it was, counts it as pending, and writes no line per value', async () => {
