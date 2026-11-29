@@ -7991,7 +7991,7 @@
           "excluded_subject_key_reused": "Este envío ya se usó para otra compra distinta. Edita el formulario de nuevo y envíalo otra vez.",
           "excluded_subject_generation_code_in_use": "Esa factura electrónica ya está registrada en otra compra. No se puede declarar dos veces.",
           "purchase_record_voided": "Esta compra ya se anuló y no se puede anular ni facturar otra vez. Para corregirla, registra la compra de nuevo con un envío nuevo.",
-          "purchase_has_live_invoice": "Esta compra todavía tiene una factura que no está anulada. Anula primero la factura y luego la compra.",
+          "purchase_has_live_invoice": "Esta compra tiene una factura de sujeto excluido que no está anulada. Si la factura ya se emitió, anúlala primero y luego la compra. Si fue rechazada, no hay forma de desistir de ella desde aquí: consulta con soporte o con el contador.",
           "purchase_record_exported": "Un anexo mensual ya declaró esta compra. Anularla necesita una rectificación, que solo puede hacer quien administra los documentos fiscales de todas las tiendas."
         },
         "rules": {
@@ -8004,6 +8004,48 @@
           "operation_type_invalid": "El tipo de operación no se acepta.",
           "classification_invalid": "La clase, el sector y el tipo de costo no van juntos. Revisa los tres códigos."
         },
+        "void": {
+          "title": "Anular la compra",
+          "description": "Compra del {day}. Elige por qué se anula.",
+          "effectTitle": "Qué pasa al anular",
+          "effect": {
+            "final": "La anulación es definitiva: no se puede deshacer ni cambiar el motivo.",
+            "invoice": "Si la compra tiene una factura de sujeto excluido, esa factura se invalida primero.",
+            "newKey": "Para corregirla, registra la compra de nuevo con un envío nuevo: repetir el mismo envío devuelve la compra anulada."
+          },
+          "reason": {
+            "label": "Motivo de la anulación",
+            "none": "Elige un motivo",
+            "required": "Elige el motivo de la anulación."
+          },
+          "reasons": {
+            "data_entry_error": "Error de captura",
+            "supplier_correction": "El vendedor corrigió el documento",
+            "accountant_instruction": "Indicación del contador",
+            "correction": "Se anula para registrarla de nuevo correctamente",
+            "operation_rescinded": "La operación se rescindió"
+          },
+          "rectify": {
+            "notice": "Esta compra ya estaba en el anexo exportado de {months}. Anularla requiere una rectificación.",
+            "who": "Solo puede rectificar quien administra los documentos fiscales de todas las tiendas.",
+            "effect": "Esos meses se exportan de nuevo sin esta compra, y el siguiente export de cada uno dirá que cambió desde que se exportó.",
+            "reason": {
+              "label": "Motivo de la rectificación",
+              "none": "Elige un motivo",
+              "required": "Elige el motivo de la rectificación."
+            },
+            "reasons": {
+              "data_entry_error": "Error de captura",
+              "supplier_correction": "El vendedor corrigió el documento",
+              "accountant_instruction": "Indicación del contador"
+            },
+            "submit": "Rectificar y anular"
+          },
+          "submit": "Anular la compra",
+          "cancel": "Cancelar",
+          "done": "La compra quedó anulada.",
+          "forbidden": "No tienes permiso para anular esta compra."
+        },
         "list": {
           "title": "Compras registradas",
           "loading": "Cargando las compras…",
@@ -8015,6 +8057,8 @@
           "incomeTax": "Renta",
           "vat": "IVA",
           "refreshFailed": "No se pudo actualizar la lista. Inténtalo de nuevo en un momento.",
+          "voided": "Anulado: {reason} ({date})",
+          "voidAction": "Anular",
           "loadMore": "Cargar más"
         }
       }
@@ -8595,6 +8639,21 @@
         },
         "providersError": "No se pudieron leer los datos del proveedor.",
         "retry": "Reintentar",
+        "rectify": {
+          "notice": "La compra de esta factura ya estaba en el anexo exportado de {months}. Invalidar la factura requiere una rectificación.",
+          "who": "Solo puede rectificar quien administra los documentos fiscales de todas las tiendas.",
+          "effect": "Esos meses se exportan de nuevo, y el siguiente export de cada uno dirá que el documento cambió desde que se exportó.",
+          "reason": {
+            "label": "Motivo de la rectificación",
+            "none": "Elige un motivo",
+            "required": "Elige el motivo de la rectificación."
+          },
+          "reasons": {
+            "data_entry_error": "Error de captura",
+            "supplier_correction": "El vendedor corrigió el documento",
+            "accountant_instruction": "Indicación del contador"
+          }
+        },
         "refusals": {
           "void_deadline_passed": "Ya pasó el plazo para invalidar este documento.",
           "void_not_allowed": "Este tipo de documento no se puede invalidar.",
@@ -8895,7 +8954,7 @@
           "annex_excluded_subject_amounts": "{count, plural, one {# compra a un sujeto excluido de este mes tiene un monto o un IVA retenido que el archivo no puede contener.} other {# compras a sujetos excluidos de este mes tienen un monto o un IVA retenido que el archivo no puede contener.}}",
           "annex_excluded_subject_classification": "{count, plural, one {# compra a un sujeto excluido de este mes tiene un tipo de operación, clasificación, sector o tipo de costo que el cargador no acepta juntos.} other {# compras a sujetos excluidos de este mes tienen un tipo de operación, clasificación, sector o tipo de costo que el cargador no acepta juntos.}}",
           "oneAtATime": "El archivo señala una causa a la vez: al corregir esta, puede aparecer otra.",
-          "whatToDoExcludedSubject": "Abre las compras a sujetos excluidos y busca estas por id. Una compra de esa lista aún no se puede cambiar ni anular desde aquí: entrega estos id a quien da soporte a la plataforma y vuelve a pedir el archivo cuando esté corregida.",
+          "whatToDoExcludedSubject": "Abre las compras a sujetos excluidos y busca estas por id. Una compra de esa lista no se edita: si está mal, anúlala desde ahí (es definitivo) y regístrala de nuevo con un envío nuevo. Después vuelve a pedir el archivo.",
           "excludedSubjectLink": "Ir a las compras a sujetos excluidos",
           "firstIds": "Los primeros {shown} recibos, por id:",
           "whatToDo": "Abre las compras, completa el documento de cada uno de estos recibos (o márcalo como fuera del anexo si no da crédito de impuesto) y vuelve a pedir el archivo.",
