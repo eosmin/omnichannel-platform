@@ -185,4 +185,146 @@ describe('the alert of the data requests that are close to their deadline', () =
 
     for (const id of ids) expect(alertsOf(id)).toHaveLength(1)
   })
+
+  // The requests of a seller of a purchase from an excluded subject belong to the ORGANIZATION: no store, so the check by store never sees them
+  describe('a request of the organization (a seller)', () => {
+    async function sellerRequest(input: {
+      organizationId?: string
+      status: string
+      ageDays: number
+      alerted?: boolean
+    }): Promise<string> {
+      const requestedAt = new Date(Date.now() - input.ageDays * DAY_MS)
+      const row = await owner.dataSubjectRequest.create({
+        data: {
+          organizationId: input.organizationId ?? ctx.orgA.id,
+          storeId: null,
+          type: DsrType.EXCLUDED_SUBJECT_SELLER,
+          status: input.status,
+          subjectType: DsrType.EXCLUDED_SUBJECT_SELLER,
+          requestedAt,
+          verifiedAt: requestedAt,
+          deadlineAt: new Date(
+            requestedAt.getTime() + ComplianceConfig.DSR_RESPONSE_DEADLINE_DAYS * DAY_MS
+          ),
+          sellerDocumentHash: `s00000001:${randomUUID().replaceAll('-', '').padEnd(64, '0')}`,
+          ...(input.alerted === true ? { deadlineAlertSentAt: new Date() } : {})
+        },
+        select: { id: true }
+      })
+      return row.id
+    }
+    const sellerAlertsOf = (id: string) =>
+      published.filter(
+        item =>
+          item.event === Events.DSR_SELLER_DEADLINE_APPROACHING &&
+          (item.payload as unknown as { requestId: string }).requestId === id
+      )
+
+    it('alerts once for an open request that reached day 25, naming the organization and no store', async () => {
+      const id = await sellerRequest({
+        status: DsrStatus.MANUAL_REVIEW,
+        ageDays: ALERT_AFTER_DAYS + 0.1
+      })
+
+      await checker.run()
+      await checker.run()
+
+      expect(sellerAlertsOf(id)).toHaveLength(1)
+      expect(sellerAlertsOf(id)[0]?.payload).toEqual({
+        organizationId: ctx.orgA.id,
+        requestId: id,
+        daysLeft: expect.any(Number)
+      })
+      expect(
+        published.find(item => item.event === Events.DSR_DEADLINE_APPROACHING) as unknown
+      ).toBeUndefined()
+      expect(
+        (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })).deadlineAlertSentAt
+      ).not.toBeNull()
+      expect(
+        await owner.auditLog.count({
+          where: {
+            action: AuditAction.DSR_DEADLINE_ALERTED,
+            resourceId: id,
+            organizationId: ctx.orgA.id
+          }
+        })
+      ).toBe(1)
+      expect(JSON.stringify([...published, ...audit.log.mock.calls])).not.toMatch(/hash|@/)
+    })
+
+    it('also alerts for an approved one, and not before day 25, after it ended, or twice', async () => {
+      const approved = await sellerRequest({ status: DsrStatus.IN_PROGRESS, ageDays: 27 })
+      const early = await sellerRequest({
+        status: DsrStatus.MANUAL_REVIEW,
+        ageDays: ALERT_AFTER_DAYS - 2
+      })
+      const ended = await sellerRequest({ status: DsrStatus.COMPLETED, ageDays: 28 })
+      const already = await sellerRequest({
+        status: DsrStatus.MANUAL_REVIEW,
+        ageDays: 28,
+        alerted: true
+      })
+
+      await checker.run()
+
+      expect(sellerAlertsOf(approved)).toHaveLength(1)
+      for (const id of [early, ended, already]) expect(sellerAlertsOf(id)).toHaveLength(0)
+    })
+
+    it('each organization is alerted for its own requests', async () => {
+      const mine = await sellerRequest({ status: DsrStatus.MANUAL_REVIEW, ageDays: 28 })
+      const other = await sellerRequest({
+        organizationId: ctx.orgB.id,
+        status: DsrStatus.MANUAL_REVIEW,
+        ageDays: 28
+      })
+
+      await checker.run()
+
+      expect(
+        (sellerAlertsOf(mine)[0]?.payload as unknown as { organizationId: string }).organizationId
+      ).toBe(ctx.orgA.id)
+      expect(
+        (sellerAlertsOf(other)[0]?.payload as unknown as { organizationId: string }).organizationId
+      ).toBe(ctx.orgB.id)
+    })
+
+    it('two runs at the same time raise one alert', async () => {
+      const id = await sellerRequest({ status: DsrStatus.MANUAL_REVIEW, ageDays: 28 })
+
+      await Promise.all([checker.run(), checker.run()])
+
+      expect(sellerAlertsOf(id)).toHaveLength(1)
+    })
+
+    it('an organization that fails does not stop the next one, and the failure is counted', async () => {
+      const id = await sellerRequest({
+        organizationId: ctx.orgB.id,
+        status: DsrStatus.MANUAL_REVIEW,
+        ageDays: 28
+      })
+      const internals = checker as unknown as {
+        checkOrganization: (
+          organizationId: string,
+          now: Date
+        ) => Promise<{ alerted: number; failed: number }>
+      }
+      const real = internals.checkOrganization.bind(checker)
+      const spy = jest
+        .spyOn(internals, 'checkOrganization')
+        .mockImplementation((organizationId, now) =>
+          organizationId === ctx.orgA.id
+            ? Promise.reject(new Error('boom'))
+            : real(organizationId, now)
+        )
+
+      const report = await checker.run()
+      spy.mockRestore()
+
+      expect(report.failed).toBeGreaterThanOrEqual(1)
+      expect(sellerAlertsOf(id)).toHaveLength(1)
+    })
+  })
 })
