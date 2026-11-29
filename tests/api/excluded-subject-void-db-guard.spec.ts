@@ -302,6 +302,111 @@ describe('A void and a live invoice of one record never coexist (the database)',
     })
   })
 
+  describe('another organization', () => {
+    // The two functions look at the organization of the row too. The id of a record is unique on its own, so no real row of another organization
+    // can carry the same record id: the rows of B below are written with the foreign keys and the triggers off (replica role, in a transaction
+    // that is never committed) with the id of a record of A, and then the triggers are back on for the statement under test.
+    const withRowsOfB = async (
+      seed: (owner: pg.Client) => Promise<void>,
+      statement: (owner: pg.Client) => Promise<unknown>
+    ): Promise<{ code?: string; message: string } | undefined> => {
+      const client = new pg.Client({ connectionString: connectionUrls().owner })
+      await client.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query("SET LOCAL session_replication_role = 'replica'")
+        await seed(client)
+        await client.query("SET LOCAL session_replication_role = 'origin'")
+        // The triggers are back on for the statement under test: a green result must not come from triggers that stayed off
+        const role = await client.query<{ role: string }>(
+          "SELECT current_setting('session_replication_role') AS role"
+        )
+        expect(role.rows[0]?.role).toBe('origin')
+        try {
+          await statement(client)
+          return undefined
+        } catch (error) {
+          return error as { code?: string; message: string }
+        }
+      } finally {
+        await client.query('ROLLBACK')
+        await client.end()
+      }
+    }
+
+    it('does not let a live invoice of B stand in the way of the void of a record of A with the same id', async () => {
+      const id = await record()
+      const refused = await withRowsOfB(
+        async client => {
+          await client.query(invoiceInsert, [
+            randomUUID(),
+            ctx.orgB.id,
+            ctx.storeB.id,
+            id,
+            5_000_000 + (nextSequence += 1),
+            SIMULATOR_PROVIDER_ID,
+            Buffer.from('fixture')
+          ])
+        },
+        client =>
+          client.query(
+            `INSERT INTO excluded_subject_purchase_voids (id, organization_id, purchase_id, reason, voided_by)
+             VALUES ($1, $2, $3, 'correction', 'fixture-user')`,
+            [randomUUID(), ctx.orgA.id, id]
+          )
+      )
+      expect(refused).toBeUndefined()
+    })
+
+    it('does not let a void of B stand in the way of the invoice of a record of A with the same id', async () => {
+      const id = await record()
+      const refused = await withRowsOfB(
+        async client => {
+          await client.query(
+            `INSERT INTO excluded_subject_purchase_voids (id, organization_id, purchase_id, reason, voided_by)
+             VALUES ($1, $2, $3, 'correction', 'fixture-user')`,
+            [randomUUID(), ctx.orgB.id, id]
+          )
+        },
+        client =>
+          client.query(invoiceInsert, [
+            randomUUID(),
+            ctx.orgA.id,
+            ctx.storeA.id,
+            id,
+            5_000_000 + (nextSequence += 1),
+            SIMULATOR_PROVIDER_ID,
+            Buffer.from('fixture')
+          ])
+      )
+      expect(refused).toBeUndefined()
+    })
+
+    it('still refuses inside the organization with the rows of B around (the control of the two cases above)', async () => {
+      const id = await record()
+      const refused = await withRowsOfB(
+        async client => {
+          await client.query(invoiceInsert, [
+            randomUUID(),
+            ctx.orgA.id,
+            ctx.storeA.id,
+            id,
+            5_000_000 + (nextSequence += 1),
+            SIMULATOR_PROVIDER_ID,
+            Buffer.from('fixture')
+          ])
+        },
+        client =>
+          client.query(
+            `INSERT INTO excluded_subject_purchase_voids (id, organization_id, purchase_id, reason, voided_by)
+             VALUES ($1, $2, $3, 'correction', 'fixture-user')`,
+            [randomUUID(), ctx.orgA.id, id]
+          )
+      )
+      expect(refused?.message).toMatch(VOID_GUARD)
+    })
+  })
+
   describe('the functions', () => {
     const names = [
       'guard_excluded_subject_void_live_invoice',
