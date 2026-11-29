@@ -51,6 +51,16 @@ signature, no blind index and no fingerprint. The hash keys are their own: the k
 `JWT_SECRET`, `CONSENT_HASH_KEY` and `UNSUBSCRIBE_TOKEN_KEY` (the signature of the unsubscribe link) are their own, tokens are plain SHA-256 of a random value. A rotation of `CREDENTIALS_ENCRYPTION_KEY` therefore
 invalidates nothing derived. (Rotating `JWT_SECRET`, `CONSENT_HASH_KEY` or `UNSUBSCRIBE_TOKEN_KEY` is another procedure, not covered here. To rotate `UNSUBSCRIBE_TOKEN_KEY` once unsubscribe links are being sent: set the NEW value in `UNSUBSCRIBE_TOKEN_KEY` and move the OLD value to `UNSUBSCRIBE_TOKEN_KEY_PREVIOUS` in the same deploy of the api and the worker. The previous key only VERIFIES (links already in a mailbox keep working) and never signs; new emails carry links under the new key. Remove `UNSUBSCRIBE_TOKEN_KEY_PREVIOUS` when the old links are no longer worth keeping (the links do not expire, so that is the owner's call). Where `UNSUBSCRIBE_TOKEN_KEY` is not set (a laptop, a test run) the signing key is derived from `JWT_SECRET`, so rotating `JWT_SECRET` ends every link already sent and cannot be covered by the previous key: a deployed environment always sets its own key, which is why it is required there. The env refuses a previous key equal to the current one or to another secret of the platform, and never prints the value; see part 2 of B6b-3b2b in `IMPLEMENTATION_PLAN.md`, Step 3.5 review debts.)
 
+**The index of the seller of a purchase from an excluded subject (`SELLER_INDEX_KEY`).** `excluded_subject_purchases.seller_document_hash` is a keyed
+hash of the seller's document, made with `SELLER_INDEX_KEY` (its own key, required in a deployed environment; never `CREDENTIALS_ENCRYPTION_KEY`, so
+the rotation described here does not touch it). Each stored value names its key (`<id>:<hex>`, the id is derived from the key). To rotate it: set the
+NEW value in the api and the worker in one deploy. Nothing else is needed: the nightly sweep of the worker (`JobNames.SELLER_INDEX_SWEEP`) opens
+the sealed seller of each row whose hash is missing or names another key and makes it again under the new one (compare-and-swap, one short unit per
+row, a page per run). Until it has finished, the requests for a seller's data are REFUSED with `seller_index_incomplete` (a partial index would find
+a person's rows in part and say nothing), and the number of rows still to do is a count by the name of the key, with nothing opened. Rotating
+`JWT_SECRET` where `SELLER_INDEX_KEY` is not set is the same event (the derived key changes), which is why a deployed environment is refused without
+its own key.
+
 **Never sealed with this key:** the secrets that the plugins hold and the carriers hold on their side; the keys of the fiscal provider
 kept in the environment.
 

@@ -1,10 +1,15 @@
 import { randomUUID } from 'node:crypto'
 
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
+import {
+  SELLER_INDEX_KEY,
+  type SellerIndexKey,
+  sellerDocumentHash
+} from '@platform/core/compliance'
 import { CredentialCipher } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import {
@@ -124,6 +129,7 @@ export class ExcludedSubjectPurchasesService {
     private readonly audit: AuditService,
     private readonly documents: FiscalPurchaseDocumentService,
     private readonly cipher: CredentialCipher,
+    @Inject(SELLER_INDEX_KEY) private readonly sellerIndexKey: SellerIndexKey,
     private readonly logger: PinoLogger
   ) {
     this.logger.setContext(ExcludedSubjectPurchasesService.name)
@@ -215,6 +221,12 @@ export class ExcludedSubjectPurchasesService {
           sellerDocumentType: body.seller.documentType,
           sellerEncrypted: new Uint8Array(
             this.cipher.seal({ documentNumber: body.seller.documentNumber, name: body.seller.name })
+          ),
+          // The blind index of the document, made with the key of its own (never logged, never returned): what finds this seller in a request for data
+          sellerDocumentHash: sellerDocumentHash(
+            body.seller.documentType,
+            body.seller.documentNumber,
+            this.sellerIndexKey
           ),
           documentSeries: body.documentSeries ?? null,
           generationCode: code,

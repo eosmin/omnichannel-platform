@@ -153,6 +153,15 @@ export const envSchema = z
       value => (value === '' ? undefined : value),
       z.string().min(32).optional()
     ),
+    // The key of the blind index of the seller of a purchase from an excluded subject (`excluded_subject_purchases.seller_document_hash`, Step
+    // 7.2): its own secret, never the key of the credentials (that one rotates and the index would stop finding anyone). A deployed environment
+    // must set it (not JWT_SECRET, CREDENTIALS_ENCRYPTION_KEY, CONSENT_HASH_KEY or UNSUBSCRIBE_TOKEN_KEY, not the placeholder): a key derived
+    // from JWT_SECRET would stop finding every seller, silently, the day that secret rotates. A laptop or a test run may leave it out (an empty
+    // value counts as left out). Rotating it is setting a new value: the nightly sweep makes the hashes again (docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md).
+    SELLER_INDEX_KEY: z.preprocess(
+      value => (value === '' ? undefined : value),
+      z.string().min(32).optional()
+    ),
     // The bearer token a scraper of `GET /metrics` must carry (B5). A deployed environment that sets none answers 404 on that route (closed
     // by default: the figures name routes, queues and processes); a laptop or a test run may leave it out and the route stays open there.
     // At least 32 characters, a value of its own (checked below, and the value is never printed). Generate with `openssl rand -hex 32`.
@@ -518,6 +527,23 @@ export const envSchema = z
         input: undefined
       })
     }
+    if (
+      env.SELLER_INDEX_KEY === undefined ||
+      env.SELLER_INDEX_KEY === env.JWT_SECRET ||
+      env.SELLER_INDEX_KEY === env.CREDENTIALS_ENCRYPTION_KEY ||
+      env.SELLER_INDEX_KEY === env.CONSENT_HASH_KEY ||
+      env.SELLER_INDEX_KEY === env.UNSUBSCRIBE_TOKEN_KEY ||
+      env.SELLER_INDEX_KEY.startsWith(PLACEHOLDER_JWT_SECRET_PREFIX)
+    ) {
+      ctx.issues.push({
+        code: 'custom',
+        message:
+          'a deployed environment needs its own SELLER_INDEX_KEY (at least 32 characters, not JWT_SECRET, CREDENTIALS_ENCRYPTION_KEY, CONSENT_HASH_KEY or UNSUBSCRIBE_TOKEN_KEY, not the placeholder)',
+        path: ['SELLER_INDEX_KEY'],
+        // Never the value: it is a secret, and an issue travels in error objects and ends in logs
+        input: undefined
+      })
+    }
     if (env.JWT_SECRET.startsWith(PLACEHOLDER_JWT_SECRET_PREFIX)) {
       ctx.issues.push({
         code: 'custom',
@@ -534,6 +560,7 @@ export const envSchema = z
           env.CREDENTIALS_ENCRYPTION_KEY,
           env.CREDENTIALS_ENCRYPTION_KEY_PREVIOUS,
           env.CONSENT_HASH_KEY,
+          env.SELLER_INDEX_KEY,
           env.UNSUBSCRIBE_TOKEN_KEY,
           env.UNSUBSCRIBE_TOKEN_KEY_PREVIOUS
         ].some(

@@ -94,6 +94,8 @@ export const JobNames = {
   WARN_FISCAL_DEADLINES: 'warn-fiscal-deadlines',
   // The nightly re-seal of the sealed credentials of one organization with the current key, while a previous key is held (Step 7.3-S11c)
   RESEAL_CREDENTIALS: 'reseal-credentials',
+  // The nightly making of the blind index of the sellers of the purchases from an excluded subject of one organization (Step 7.2)
+  SELLER_INDEX_SWEEP: 'seller-index-sweep',
   // The weekly check of the hash chain of the journal of one organization (TDD_18 §11): read only, it opens or clears an incident
   VERIFY_LEDGER_CHAIN: 'verify-ledger-chain',
   // Builds, signs and submits the fiscal document of a sale through the provider of the issuer (TDD_18 §8.3)
@@ -183,6 +185,10 @@ export const warnFiscalDeadlinesJobId = (organizationId: string, hour: string): 
 // One re-seal of the credentials per organization and UTC day: asked twice, it is one job
 export const resealCredentialsJobId = (organizationId: string, day: string): string =>
   `${JobNames.RESEAL_CREDENTIALS}-${organizationId}-${day}`
+
+// One sweep of the seller index per organization and UTC day: asked twice, it is one job
+export const sellerIndexSweepJobId = (organizationId: string, day: string): string =>
+  `${JobNames.SELLER_INDEX_SWEEP}-${organizationId}-${day}`
 
 // One check of the chain per organization and UTC day (the schedule fires on one day a week): asked twice, it is one job
 export const verifyLedgerChainJobId = (organizationId: string, day: string): string =>
