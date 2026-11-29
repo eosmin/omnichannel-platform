@@ -18,7 +18,10 @@ const UNREACHABLE_NAMES: ReadonlySet<string> = new Set([
 // an error that carries text a user typed into a retryable answer that is not reported
 const UNREACHABLE_MESSAGES: ReadonlySet<string> = new Set([
   'Command timed out',
-  'Connection is closed.'
+  'Connection is closed.',
+  // A queue of the api with the offline queue off (see QueuesModule `producerOnly`): a command sent while the connection is
+  // down fails at once with this text instead of waiting for Redis to come back
+  "Stream isn't writeable and enableOfflineQueue options is false"
 ])
 
 // Whether an error is the client of Redis saying that the server cannot be reached (or did not answer in time). Looked
