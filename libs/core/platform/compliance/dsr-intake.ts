@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
   DecryptionFailure,
   decrypt,
+  dsrIntakeJobAad,
   encrypt,
   failureOf,
   parseEncryptionKey
@@ -40,8 +41,14 @@ export const dsrIntakeSchema = z.object({
 })
 export type DsrIntake = z.infer<typeof dsrIntakeSchema>
 
-export function sealDsrIntake(intake: DsrIntake, encryptionKeyHex: string): string {
-  return encrypt(JSON.stringify(intake), parseEncryptionKey(encryptionKeyHex)).toString('base64')
+// `bind` is the switch of the binding (`DsrConfig.bindSealed`): with it on the job carries the associated data of its purpose; off, it is sealed as it
+// always was, so a worker of the build before can open it. The open takes either.
+export function sealDsrIntake(intake: DsrIntake, encryptionKeyHex: string, bind: boolean): string {
+  return encrypt(
+    JSON.stringify(intake),
+    parseEncryptionKey(encryptionKeyHex),
+    bind ? dsrIntakeJobAad() : undefined
+  ).toString('base64')
 }
 
 // Opens with the current key, and while a rotation is on (a previous key is held) with the previous one: a job or a column sealed before the
@@ -49,10 +56,11 @@ export function sealDsrIntake(intake: DsrIntake, encryptionKeyHex: string): stri
 function decryptRotating(
   sealed: Uint8Array,
   encryptionKeyHex: string,
-  previousEncryptionKeyHex: string | undefined
+  previousEncryptionKeyHex: string | undefined,
+  aad?: string
 ): string {
   try {
-    return decrypt(sealed, parseEncryptionKey(encryptionKeyHex))
+    return decrypt(sealed, parseEncryptionKey(encryptionKeyHex), aad)
   } catch (error) {
     // The same rule as the cipher: only a failed tag can mean "another key"; a value that is damaged is damaged under any key
     if (
@@ -62,7 +70,7 @@ function decryptRotating(
       throw error
     }
     try {
-      return decrypt(sealed, parseEncryptionKey(previousEncryptionKeyHex))
+      return decrypt(sealed, parseEncryptionKey(previousEncryptionKeyHex), aad)
     } catch {
       throw error
     }
@@ -80,7 +88,8 @@ export function openDsrIntake(
     const text = decryptRotating(
       Buffer.from(sealed, 'base64'),
       encryptionKeyHex,
-      previousEncryptionKeyHex
+      previousEncryptionKeyHex,
+      dsrIntakeJobAad()
     )
     const parsed = dsrIntakeSchema.safeParse(JSON.parse(text))
     return parsed.success ? parsed.data : null

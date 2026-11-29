@@ -1,12 +1,19 @@
 'use client'
 
+import { TriangleAlert } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { type FormEvent, type ReactElement, useEffect, useMemo, useRef, useState } from 'react'
 
 import { ApiError, type FiscalDocumentView } from '@platform/api-client'
-import { FiscalDocumentStatus, FiscalLimits } from '@platform/core/domain'
+import {
+  FiscalDocumentStatus,
+  FiscalLimits,
+  PURCHASE_RECTIFICATION_REASONS
+} from '@platform/core/domain'
 
+import { rectificationReasonOf } from '../../lib/finance/purchase-rectification'
 import { useMoney } from '../../lib/finance/use-money'
+import { useMonthsText } from '../../lib/finance/use-months-text'
 import {
   useFiscalDocuments,
   useFiscalProviders,
@@ -15,6 +22,7 @@ import {
 import { useFiscalErrorText } from '../../lib/fiscal/use-fiscal-error-text'
 import {
   EMPTY_VOID_PARTY,
+  invoiceExportedMonthsOf,
   replacementCandidates,
   voidBodyOf,
   voidFormProblems,
@@ -36,6 +44,8 @@ import {
   DialogTitle,
   stickyDialogActionsClass
 } from '../ui/dialog'
+
+const RECTIFICATION_FIELD = 'void-rectification-reason'
 
 // Voids an accepted fiscal document (TDD_18 §8.3, HIGH tier). The effect is shown before anything is sent, the reason is written, and the
 // action asks to be confirmed again: the invalidation goes to the authority through the provider and cannot be taken back.
@@ -101,6 +111,20 @@ function VoidForm({
   const [problems, setProblems] = useState<readonly VoidFormProblem[]>([])
   const [refusal, setRefusal] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
+  // The record of an invoice of an excluded subject was in an exported annex: the invalidation is a rectification, asked only once the api
+  // says so (never in advance). The reason lives in this state only and goes with the form
+  const monthsText = useMonthsText()
+  const [exported, setExported] = useState<readonly string[] | null>(null)
+  // The focus moves once, when the rectification appears: a second refusal with other months does not take it back
+  const held = exported !== null
+  const [rectification, setRectification] = useState('')
+  const [rectificationProblem, setRectificationProblem] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (held) {
+      form.current?.querySelector<HTMLElement>(`[data-field="${RECTIFICATION_FIELD}"]`)?.focus()
+    }
+  }, [held])
   const identityCatalog = inputs?.identityCatalog
   const identities =
     identityCatalog === undefined
@@ -173,11 +197,27 @@ function VoidForm({
     setRefusal(null)
     setPending(true)
     try {
-      await voiding.mutateAsync({ id: document.id, body: voidBodyOf(draft, inputs) })
+      const rectified = rectificationReasonOf(rectification)
+      await voiding.mutateAsync({
+        id: document.id,
+        body: {
+          ...voidBodyOf(draft, inputs),
+          ...(exported !== null && rectified !== undefined
+            ? { rectification: { reason: rectified } }
+            : {})
+        }
+      })
       toast.success(t('done'))
       onDone()
     } catch (error) {
-      setRefusal(refusalText(error))
+      const months = invoiceExportedMonthsOf(error)
+      if (months !== null) {
+        setExported(months)
+        setRectificationProblem(false)
+        setRefusal(null)
+      } else {
+        setRefusal(refusalText(error))
+      }
     } finally {
       setPending(false)
       guard.leave()
@@ -197,6 +237,11 @@ function VoidForm({
       setProblems(found)
       return
     }
+    if (exported !== null && rectificationReasonOf(rectification) === undefined) {
+      setRectificationProblem(true)
+      form.current?.querySelector<HTMLElement>(`[data-field="${RECTIFICATION_FIELD}"]`)?.focus()
+      return
+    }
     run('VOID_FISCAL_DOCUMENT', {
       title: t('confirmTitle', { number: document.sequenceNumber }),
       description: t('confirmDescription'),
@@ -206,7 +251,13 @@ function VoidForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3" aria-label={t('formLabel')}>
+    <form
+      ref={form}
+      onSubmit={submit}
+      noValidate
+      className="flex flex-col gap-3"
+      aria-label={t('formLabel')}
+    >
       <div
         className="bg-muted/50 flex flex-col gap-1 rounded-md border p-3 text-sm"
         data-testid="fiscal-void-effect"
@@ -300,6 +351,35 @@ function VoidForm({
             </>
           ) : null}
         </>
+      )}
+      {exported === null ? null : (
+        <div className="flex flex-col gap-3 rounded-md border p-3">
+          <p role="alert" className="flex gap-2 text-sm">
+            <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>{t('rectify.notice', { months: monthsText(exported) })}</span>
+          </p>
+          <p className="text-muted-foreground text-sm">{t('rectify.who')}</p>
+          <p className="text-muted-foreground text-sm">{t('rectify.effect')}</p>
+          <SelectField
+            label={t('rectify.reason.label')}
+            value={rectification}
+            fieldName={RECTIFICATION_FIELD}
+            disabled={pending}
+            problem={rectificationProblem ? t('rectify.reason.required') : null}
+            onChange={value => {
+              setRectification(value)
+              setRectificationProblem(false)
+              setRefusal(null)
+            }}
+          >
+            <option value="">{t('rectify.reason.none')}</option>
+            {PURCHASE_RECTIFICATION_REASONS.map(known => (
+              <option key={known} value={known}>
+                {t(`rectify.reasons.${known}`)}
+              </option>
+            ))}
+          </SelectField>
+        </div>
       )}
       {refusal === null ? null : (
         <p role="alert" className="text-destructive text-sm">

@@ -1,6 +1,6 @@
 import type { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher, parseEncryptionKey } from '@platform/core/crypto'
+import { CredentialCipher, parseEncryptionKey, pluginCommandSecretAad } from '@platform/core/crypto'
 import {
   JobContextError,
   JobContextGoneError,
@@ -15,8 +15,14 @@ import { RemoteChannelSync } from './remote-channel-sync.service'
 import { COMMAND_SECRET_FIELD } from './remote-command-secret'
 
 const KEY = parseEncryptionKey('ab'.repeat(32))
-const cipher = new CredentialCipher(KEY)
-const seal = (secret: string): Uint8Array => cipher.seal({ [COMMAND_SECRET_FIELD]: secret })
+const cipher = new CredentialCipher(KEY, undefined, { bindStored: true })
+// The command secrets are bound to the store and the installation that hold them (Step 7.3-S18): sealed here as the writers do
+const INSTALLATION = 'inst-1'
+const seal = (secret: string, storeId = 's1', installationId = INSTALLATION): Uint8Array =>
+  cipher.sealBindable(
+    { [COMMAND_SECRET_FIELD]: secret },
+    pluginCommandSecretAad(storeId, installationId)
+  )
 
 const errorLog = jest.fn()
 const logger = {
@@ -52,6 +58,7 @@ function setup(initial: Row[] = []) {
   const state = {
     rows: initial,
     installation: null as null | {
+      id: string
       commandSecret: Uint8Array | null
       commandSecretPrevious: Uint8Array | null
       commandSecretRotatedAt: Date | null
@@ -312,6 +319,7 @@ describe('RemoteChannelSync: the registry of remote plugins', () => {
   it('does not keep in the cache an answer that a change overtook while it was read', async () => {
     const { sync, state } = setup()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: seal('old'),
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
@@ -325,6 +333,7 @@ describe('RemoteChannelSync: the registry of remote plugins', () => {
     })
     await sync.secretsOf('s1', 'acme_chat')
     state.installation = {
+      id: INSTALLATION,
       commandSecret: seal('new'),
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
@@ -335,6 +344,7 @@ describe('RemoteChannelSync: the registry of remote plugins', () => {
   it('reads the secrets of a revoked installation only for the disconnect', async () => {
     const { sync, state } = setup()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: seal('a'),
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
@@ -353,6 +363,7 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
     const { sync, state } = setup()
     const rotatedAt = new Date()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: seal('new'),
       commandSecretPrevious: seal('old'),
       commandSecretRotatedAt: rotatedAt
@@ -369,12 +380,14 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
     state.installation = null
     await expect(sync.secretsOf('s1', 'acme_chat')).resolves.toBeNull()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: null,
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
     }
     await expect(sync.secretsOf('s2', 'acme_chat')).resolves.toBeNull()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: new CredentialCipher(parseEncryptionKey('cd'.repeat(32))).seal({
         [COMMAND_SECRET_FIELD]: 'x'
       }),
@@ -385,9 +398,36 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
     await expect(sync.secretsOf('s3', 'acme_chat')).rejects.toMatchObject({ retryable: true })
   })
 
+  it('does not open a secret that was sealed for another installation or for another store: it cannot be read, and the send is tried again', async () => {
+    const { sync, state } = setup()
+    state.installation = {
+      id: INSTALLATION,
+      commandSecret: seal('x', 's1', 'another-installation'),
+      commandSecretPrevious: null,
+      commandSecretRotatedAt: null
+    }
+    await expect(sync.secretsOf('s1', 'acme_chat')).rejects.toMatchObject({ retryable: true })
+    state.installation = { ...state.installation, commandSecret: seal('x', 'another-store') }
+    await expect(sync.secretsOf('s1', 'acme_chat2')).rejects.toMatchObject({ retryable: true })
+  })
+
+  it('opens a secret that was sealed before the binding (format 1)', async () => {
+    const { sync, state } = setup()
+    state.installation = {
+      id: INSTALLATION,
+      commandSecret: cipher.seal({ [COMMAND_SECRET_FIELD]: 'old-format' }),
+      commandSecretPrevious: null,
+      commandSecretRotatedAt: null
+    }
+    await expect(sync.secretsOf('s1', 'acme_chat')).resolves.toMatchObject({
+      current: 'old-format'
+    })
+  })
+
   it('reads through a cache of 60 seconds that a new read of the plugins clears', async () => {
     const { sync, state } = setup()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: seal('a'),
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
@@ -395,9 +435,11 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
     await sync.secretsOf('s1', 'acme_chat')
     await sync.secretsOf('s1', 'acme_chat')
     expect(state.secretReads).toBe(1)
+    state.installation = { ...state.installation, commandSecret: seal('a', 's2') }
     await sync.secretsOf('s2', 'acme_chat')
     expect(state.secretReads).toBe(2)
     await sync.refresh()
+    state.installation = { ...state.installation, commandSecret: seal('a') }
     await sync.secretsOf('s1', 'acme_chat')
     expect(state.secretReads).toBe(3)
   })
@@ -430,13 +472,16 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
   it('reads the secrets of a store in the context of THAT store, and answers null when the store is gone', async () => {
     const { sync, state } = setup()
     state.installation = {
+      id: INSTALLATION,
       commandSecret: seal('s3cret'),
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
     }
+    state.installation = { ...state.installation, commandSecret: seal('s3cret', 'store-b') }
     await expect(sync.secretsOf('store-b', 'acme_chat')).resolves.toMatchObject({
       current: 's3cret'
     })
+    state.installation = { ...state.installation, commandSecret: seal('s3cret', 'store-c') }
     await expect(sync.secretsForDisconnect('store-c', 'acme_chat')).resolves.toMatchObject({
       current: 's3cret'
     })

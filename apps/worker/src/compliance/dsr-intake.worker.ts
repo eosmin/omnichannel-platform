@@ -66,7 +66,12 @@ export class DsrIntakeWorker {
       this.config.encryptionKeyHex,
       this.config.previousEncryptionKeyHex
     )
-    if (intake === null) return 'dropped'
+    if (intake === null) {
+      // A job that does not open is dropped without a retry: said once in the log (no payload), so a job lost to a replica of another build or to a
+      // key that changed during the roll-out of the binding is not silent
+      this.logger.warn('a data request job does not open and was dropped')
+      return 'dropped'
+    }
     const store = await resolveDsrStore(this.prisma.client, intake.storeKey)
     if (store === null) return 'dropped'
 

@@ -76,7 +76,7 @@ export class DsrIntakeService {
     // is sealed and the job is gone after an hour, done or not.
     await this.queue.add(
       JobNames.DSR_INTAKE,
-      { sealed: sealDsrIntake(body, this.config.encryptionKeyHex) },
+      { sealed: sealDsrIntake(body, this.config.encryptionKeyHex, this.config.bindSealed) },
       {
         removeOnComplete: true,
         removeOnFail: { age: ComplianceConfig.DSR_INTAKE_JOB_TTL_MS / 1000 },

@@ -55,6 +55,7 @@ const row = {
   sector: '3',
   costType: '4',
   createdAt: '2026-11-20T10:00:00.000Z',
+  void: null,
   lines: [{ lineNo: 1, description: 'work', kind: 'service', amountCents: 10000 }]
 }
 
@@ -92,6 +93,37 @@ beforeEach(() => {
   permissions = [ClientPermissions.FINANCE_MANAGE_PURCHASES]
   mockFetchPage.mockResolvedValue({ data: [row], nextCursor: null, hasMore: false })
   mockCreate.mockResolvedValue(row)
+})
+
+describe('voiding from the list', () => {
+  const voided = {
+    ...row,
+    id: 'p2',
+    void: { reason: 'correction', voidedAt: '2026-11-21T10:00:00.000Z' }
+  }
+
+  it('offers to void a live record and opens the dialog without the seller in it', async () => {
+    mockFetchPage.mockResolvedValue({
+      data: [{ ...row, void: null }],
+      nextCursor: null,
+      hasMore: false
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'voidAction' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByLabelText('void.reason.label')).toBeTruthy()
+    expect(dialog.textContent).not.toContain('J*** P***')
+    expect(dialog.textContent).not.toContain('*****6789')
+  })
+
+  it('marks a voided record with words, with no button and no change to the seller shown', async () => {
+    mockFetchPage.mockResolvedValue({ data: [voided], nextCursor: null, hasMore: false })
+    renderPage()
+    const mark = await screen.findByTestId('xs-purchase-voided')
+    expect(mark.textContent).toContain('voided')
+    expect(mark.textContent).toContain('reasons.correction')
+    expect(screen.queryByRole('button', { name: 'voidAction' })).toBeNull()
+  })
 })
 
 describe('the purchases from an excluded subject page', () => {

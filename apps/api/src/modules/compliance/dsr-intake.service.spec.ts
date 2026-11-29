@@ -16,7 +16,8 @@ const argOf = <T>(mock: jest.Mock, call: number, arg: number): T =>
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64)
+  encryptionKeyHex: 'a'.repeat(64),
+  bindSealed: false
 }
 const body: DsrIntakeBody = {
   storeKey: 'k'.repeat(24),
@@ -59,6 +60,20 @@ describe('DsrIntakeService', () => {
     expect(options).not.toHaveProperty('jobId')
     expect(openDsrIntake(data.sealed, CONFIG.encryptionKeyHex, undefined)).toEqual(body)
   })
+
+  it.each([
+    [true, 2],
+    [false, 1]
+  ])(
+    'queues the job bound to its purpose (format 2) when the switch of the binding is on and as it always was (format 1) when it is off: %s',
+    async (bindSealed, format) => {
+      const { service, add } = build({ ...CONFIG, bindSealed })
+      await service.submit(body)
+      const data = argOf<DsrIntakeJob>(add, 0, 1)
+      expect(Buffer.from(data.sealed, 'base64')[0]).toBe(format)
+      expect(openDsrIntake(data.sealed, CONFIG.encryptionKeyHex, undefined)).toEqual(body)
+    }
+  )
 
   it('counts every request, so the limit answers the same for an address with or without a customer', async () => {
     const { service, eval_ } = build(CONFIG)

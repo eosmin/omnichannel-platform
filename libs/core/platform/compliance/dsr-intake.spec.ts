@@ -41,7 +41,7 @@ describe('sealDsrIntake and openDsrIntake', () => {
   it('opens what it sealed, with the address in the form the customers are compared in (trimmed, lower case)', () => {
     // The envelope is never shown: the search of the customers and the hash of the duplicate check read this form, and the address that
     // a reviewer sees is the one of the customer row
-    expect(openDsrIntake(sealDsrIntake(intake, KEY), KEY, undefined)).toEqual({
+    expect(openDsrIntake(sealDsrIntake(intake, KEY, false), KEY, undefined)).toEqual({
       ...intake,
       email: 'ana.perez@example.com'
     })
@@ -49,12 +49,12 @@ describe('sealDsrIntake and openDsrIntake', () => {
 
   it('opens the same identity whatever the case or the spaces the person typed', () => {
     const typed = (email: string) =>
-      openDsrIntake(sealDsrIntake({ ...intake, email }, KEY), KEY, undefined)
+      openDsrIntake(sealDsrIntake({ ...intake, email }, KEY, false), KEY, undefined)
     expect(typed(' ANA.PEREZ@EXAMPLE.COM ')).toEqual(typed('ana.perez@example.com'))
   })
 
   it('never holds the address, the key of the store or the kind of request in the clear', () => {
-    const sealed = sealDsrIntake(intake, KEY)
+    const sealed = sealDsrIntake(intake, KEY, false)
     const text = Buffer.from(sealed, 'base64').toString('latin1')
     for (const secret of ['ana.perez', 'example.com', intake.storeKey, 'erasure']) {
       expect(sealed.toLowerCase()).not.toContain(secret)
@@ -63,7 +63,7 @@ describe('sealDsrIntake and openDsrIntake', () => {
   })
 
   it('refuses a payload sealed with another key, a tampered one and a malformed one', () => {
-    const sealed = sealDsrIntake(intake, KEY)
+    const sealed = sealDsrIntake(intake, KEY, false)
     expect(openDsrIntake(sealed, 'b'.repeat(64), undefined)).toBeNull()
     const bytes = Buffer.from(sealed, 'base64')
     bytes[bytes.length - 20] = (bytes[bytes.length - 20] ?? 0) ^ 1
@@ -72,7 +72,7 @@ describe('sealDsrIntake and openDsrIntake', () => {
   })
 
   it('refuses a payload that opens but does not fit (a language the store does not speak)', () => {
-    const odd = sealDsrIntake({ ...intake, locale: 'xx' as DsrIntake['locale'] }, KEY)
+    const odd = sealDsrIntake({ ...intake, locale: 'xx' as DsrIntake['locale'] }, KEY, false)
     expect(openDsrIntake(odd, KEY, undefined)).toBeNull()
   })
 })
@@ -110,7 +110,7 @@ describe('the intake and the notify address with a previous key', () => {
   const NEW = 'd'.repeat(64)
 
   it('opens a job and an address sealed with the previous key, and only while it is held', () => {
-    const job = sealDsrIntake(intake, OLD)
+    const job = sealDsrIntake(intake, OLD, false)
     expect(openDsrIntake(job, NEW, OLD)).toMatchObject({ type: 'erasure' })
     expect(openDsrIntake(job, NEW, undefined)).toBeNull()
     const column = encrypt('ana@example.com', parseEncryptionKey(OLD))
@@ -125,5 +125,43 @@ describe('the intake and the notify address with a previous key', () => {
     expect(
       openDsrNotifyAddress(encrypt('a@b.co', parseEncryptionKey('e'.repeat(64))), NEW, OLD)
     ).toBeNull()
+  })
+
+  describe('the binding of the job to its purpose (Step 7.3-S18)', () => {
+    it('seals with the associated data when the switch is on (format 2) and without them when it is off (format 1), and opens either', () => {
+      const on = Buffer.from(sealDsrIntake(intake, KEY, true), 'base64')
+      const off = Buffer.from(sealDsrIntake(intake, KEY, false), 'base64')
+      expect(on[0]).toBe(2)
+      expect(off[0]).toBe(1)
+      const opened = openDsrIntake(off.toString('base64'), KEY, undefined)
+      expect(opened).not.toBeNull()
+      expect(openDsrIntake(on.toString('base64'), KEY, undefined)).toEqual(opened)
+    })
+
+    it('opens with the previous key a job of format 2 sealed with it during a rotation (the data are given with the previous key too)', () => {
+      const OLD_KEY = 'b'.repeat(64)
+      const job = sealDsrIntake(intake, OLD_KEY, true)
+      expect(Buffer.from(job, 'base64')[0]).toBe(2)
+      expect(openDsrIntake(job, KEY, OLD_KEY)).not.toBeNull()
+      // without the previous key it does not open
+      expect(openDsrIntake(job, KEY, undefined)).toBeNull()
+    })
+
+    it('does not open a job sealed with the wrong data, with the current key nor with the previous one', () => {
+      const OLD_KEY = 'b'.repeat(64)
+      for (const key of [KEY, OLD_KEY]) {
+        const wrong = encrypt(JSON.stringify(intake), parseEncryptionKey(key), 'dsr_intake.other')
+        expect(openDsrIntake(wrong.toString('base64'), KEY, OLD_KEY)).toBeNull()
+      }
+    })
+
+    it('does not open as a job what was sealed for another purpose (a sealed address of a column)', () => {
+      const other = encrypt(
+        JSON.stringify(intake),
+        parseEncryptionKey(KEY),
+        'data_subject_request.notify_address'
+      )
+      expect(openDsrIntake(other.toString('base64'), KEY, undefined)).toBeNull()
+    })
   })
 })
