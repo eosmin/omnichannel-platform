@@ -1,4 +1,5 @@
 import type {
+  FiscalAnnexInvoiceState,
   FiscalAuthorityProbeOutcome,
   FiscalBatchConsultState,
   FiscalBatchSendOutcome,
@@ -593,6 +594,16 @@ export interface FiscalAnnexPurchase {
 // What a purchase from an excluded subject gives the annex 5 (D20b-2): the seller as the sealed copy was OPENED (the number of the document and
 // the name: personal data that only the file carries), the day, the amounts and the codes as the person wrote them. Core only reads it; which month
 // it belongs to and which column holds what is the provider's.
+// The invoice `14` of a purchase as the annex 5 needs it (D20c-2): only the seal and the code of generation, picked by the provider from what
+// the document kept. Nothing else of the document goes here: the document holds the seller, and this travels to a pure function
+export interface FiscalAnnexExcludedSubjectInvoice {
+  readonly state: FiscalAnnexInvoiceState
+  readonly seal: string | null
+  readonly generationCode: string | null
+  // When the document was issued (the column the document keeps in the clear, never read from its sealed copy); null when it has none
+  readonly issuedAt: Date | null
+}
+
 export interface FiscalAnnexExcludedSubjectPurchase {
   readonly purchaseId: string
   // The day of the purchase (YYYY-MM-DD), a plain calendar day
@@ -602,6 +613,8 @@ export interface FiscalAnnexExcludedSubjectPurchase {
   readonly sellerName: string
   readonly documentSeries: string | null
   readonly generationCode: string | null
+  // The live invoice `14` made from the record, if any: the source of the seal and the code when the person typed none
+  readonly invoice: FiscalAnnexExcludedSubjectInvoice
   readonly amountCents: number
   readonly vatWithheldCents: number
   readonly operationType: string
@@ -694,6 +707,13 @@ export interface FiscalAnnexExporter {
     period: FiscalAnnexPeriod,
     purchases: readonly FiscalAnnexExcludedSubjectPurchase[]
   ): FiscalAnnexFile | null
+  // Pure, optional: the seal of reception and the code of generation of an ACCEPTED invoice of an excluded subject, picked from what the
+  // document kept (`providerData`, which may hold the signed document and so the seller: only the two values leave) and the stable id core
+  // gave it (`documentUuid`). A value it cannot read or that disagrees is null, and the annex refuses the month by the purchase.
+  excludedSubjectInvoiceReference?(
+    providerData: Readonly<Record<string, unknown>> | null,
+    documentUuid: string
+  ): { readonly seal: string | null; readonly generationCode: string | null }
 }
 
 export interface FiscalDocumentProvider {
