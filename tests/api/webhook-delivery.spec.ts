@@ -6,7 +6,7 @@ import type { PinoLogger } from 'nestjs-pino'
 
 import { ApiRoutes } from '@platform/core/api'
 import { Permissions } from '@platform/core/auth'
-import { CredentialCipher, generateToken } from '@platform/core/crypto'
+import { CredentialCipher, generateToken, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import { PrismaService, JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -117,15 +117,23 @@ describe('The delivery of a webhook', () => {
       failures?: number
       status?: string
       url?: string
+      // Sealed as before the binding (format 1, no data to check): what a row written by the previous release holds
+      unbound?: boolean
     } = {}
   ) {
     const secret = over.secret ?? secretOf()
+    const id = randomUUID()
+    const storeId = over.storeId ?? ctx.storeA.id
     const row = await owner.webhook.create({
       data: {
-        storeId: over.storeId ?? ctx.storeA.id,
+        id,
+        storeId,
         url: over.url ?? 'https://hooks.example.com/in',
         events: [Events.ORDER_CREATED],
-        secret: cipher.seal({ secret }),
+        secret:
+          over.unbound === true
+            ? cipher.seal({ secret })
+            : cipher.seal({ secret }, sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, id)),
         createdBy: ctx.adminA.id,
         consecutiveFailures: over.failures ?? 0,
         status: over.status ?? WebhookStatus.ACTIVE
@@ -279,6 +287,36 @@ describe('The delivery of a webhook', () => {
       statusCode: null,
       error: 'address_not_allowed'
     })
+  })
+
+  it('still signs with a secret sealed before the binding (format 1): the sweep of the night binds it, nothing waits for it', async () => {
+    const row = await webhook({ unbound: true })
+    const post = answers(200)
+
+    const outcome = await deliverer.deliver(jobFor(row), 1, { post })
+
+    expect(outcome).toBe(WebhookOutcome.DELIVERED)
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not sign with a secret copied from the row of another webhook, of this store or of another: it is unreadable', async () => {
+    const mine = await webhook()
+    const fresh = (): string => `https://hooks.example.com/${randomUUID()}`
+    for (const donor of [
+      await webhook({ url: fresh() }),
+      await webhook({ url: fresh(), storeId: ctx.storeB.id })
+    ]) {
+      const stolen = await owner.webhook.findUniqueOrThrow({ where: { id: donor.id } })
+      await owner.webhook.update({ where: { id: mine.id }, data: { secret: stolen.secret } })
+      const post = answers(200)
+
+      const outcome = await deliverer.deliver(jobFor(mine), 1, { post })
+
+      expect(outcome).toBe(WebhookOutcome.FAILED_FOR_GOOD)
+      expect(post).not.toHaveBeenCalled()
+      const [entry] = await logOf(mine.id)
+      expect(entry).toMatchObject({ success: false, error: 'secret_unreadable' })
+    }
   })
 
   it('writes down a secret that cannot be opened, counts it, and does not ask again', async () => {

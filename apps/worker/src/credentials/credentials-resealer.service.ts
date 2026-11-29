@@ -43,4 +43,39 @@ export class CredentialsResealer {
       throw new Error(`${failed} sealed values were not sealed again (see the log by code)`)
     }
   }
+
+  // The nightly sweep of the binding (Step 7.3-S18): runs with or without a previous key. ONE line for the whole run of the organization: an
+  // error with the failures by code when any value could not be bound, else an info with the counts and what is still unbound by column. It
+  // does not throw, so the queue does not ask again and write the same line twice; tomorrow's run tries the rest.
+  async bind(organizationId: string): Promise<void> {
+    const report = await this.reseal.run(
+      organizationId,
+      work =>
+        this.jobContext.inOrganization(organizationId, work, {
+          maxWait: CredentialsReseal.CONTEXT_MAX_WAIT_MS,
+          timeout: CredentialsReseal.CONTEXT_TIMEOUT_MS
+        }),
+      { bindingOnly: true }
+    )
+    // The switch is off (a job queued before it was turned off): nothing was read
+    if (!report.enabled) return
+    const failed = Object.values(report.failed).reduce((sum, n) => sum + n, 0)
+    const line = {
+      organizationId,
+      scanned: report.scanned,
+      bound: report.resealed,
+      conflicts: report.conflicts,
+      failed: report.failed,
+      pendingBinding: report.pendingBinding,
+      truncated: report.truncated
+    }
+    if (failed > 0 || report.truncated) {
+      this.logger.error(
+        line,
+        'sealed values are still not bound to their rows (see the counts by code)'
+      )
+    } else {
+      this.logger.info(line, 'the sealed values were bound to their rows')
+    }
+  }
 }

@@ -203,6 +203,10 @@ export interface WarnFiscalDeadlinesJob extends BaseJob {
 export interface ResealCredentialsJob extends BaseJob {
   organizationId: string
 }
+// The nightly binding of the sealed values of one organization to their rows (Step 7.3-S18): ids only, never a secret
+export interface BindSealedValuesJob extends BaseJob {
+  organizationId: string
+}
 // The nightly making of the blind index of the sellers of one organization (Step 7.2): ids only
 export interface SellerIndexSweepJob extends BaseJob {
   organizationId: string
