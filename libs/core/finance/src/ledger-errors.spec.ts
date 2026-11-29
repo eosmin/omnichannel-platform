@@ -35,6 +35,7 @@ describe('triggerRefusal', () => {
     ['FINANCE_ACCOUNT_NOT_POSTABLE', ErrorCodes.FINANCE_ACCOUNT_NOT_POSTABLE],
     ['FINANCE_ACCOUNT_INACTIVE', ErrorCodes.FINANCE_ACCOUNT_INACTIVE],
     ['FINANCE_SETUP_REQUIRED', ErrorCodes.FINANCE_SETUP_REQUIRED],
+    ['FINANCE_OPENING_BALANCE_EXISTS', ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS],
     ['FINANCE_ENTRY_UNBALANCED', ErrorCodes.FINANCE_ENTRY_UNBALANCED]
   ])('gives %s its typed answer', (prefix, code) => {
     expect(triggerRefusal(raised(prefix))?.code).toBe(code)

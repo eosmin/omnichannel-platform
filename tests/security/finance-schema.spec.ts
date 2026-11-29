@@ -828,6 +828,167 @@ describe('The tables of the ledger', () => {
     })
   })
 
+  describe('the opening balance', () => {
+    let org: { id: string }
+    let other: { id: string }
+    let f: FinanceFixture
+    let g: FinanceFixture
+    const opening = (fixture: FinanceFixture) =>
+      simpleEntry(fixture, 700, { type: JournalEntryType.OPENING_BALANCE })
+
+    beforeAll(async () => {
+      org = await owner.organization.create({
+        data: { name: `${prefix}-open`, slug: `${prefix}-open` }
+      })
+      other = await owner.organization.create({
+        data: { name: `${prefix}-open2`, slug: `${prefix}-open2` }
+      })
+      f = await createFinanceFixture(owner, org.id)
+      g = await createFinanceFixture(owner, other.id)
+    })
+
+    it('is refused a second time while the first one stands, and each organization has its own', async () => {
+      const first = await postTestEntry(owner, opening(f))
+      await refused(postTestEntry(owner, opening(f)), 'FINANCE_OPENING_BALANCE_EXISTS')
+      await expect(postTestEntry(owner, opening(g))).resolves.toMatchObject({
+        type: JournalEntryType.OPENING_BALANCE
+      })
+      // Any other kind of entry is not touched by the rule
+      await expect(postTestEntry(owner, simpleEntry(f, 5))).resolves.toBeDefined()
+      expect(first.type).toBe(JournalEntryType.OPENING_BALANCE)
+    })
+
+    it('never commits two openings written at the same time, even by a writer that does not lock the settings first', async () => {
+      const raced = await owner.organization.create({
+        data: { name: `${prefix}-open3`, slug: `${prefix}-open3` }
+      })
+      const r = await createFinanceFixture(owner, raced.id)
+      const count = async (sql: Promise<{ n: bigint }[]>): Promise<number> =>
+        Number((await sql)[0]?.n ?? 0)
+      const until = async (check: () => Promise<boolean>): Promise<void> => {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          if (await check()) return
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        throw new Error('the writers never reached the state the case waits for')
+      }
+      let release: () => void = () => undefined
+      const gate = new Promise<void>(resolve => {
+        release = resolve
+      })
+      // The first one inserts its opening and stays open (not committed) until the gate opens
+      const first = postTestEntry(owner, { ...opening(r), withoutSettingsLock: true, hold: gate })
+      try {
+        await until(
+          async () =>
+            (await count(
+              owner.$queryRaw`SELECT count(*) AS n FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE c.relname = 'journal_entries' AND l.mode = 'RowExclusiveLock' AND l.granted AND l.pid <> pg_backend_pid()`
+            )) >= 1
+        )
+        const second = postTestEntry(owner, { ...opening(r), withoutSettingsLock: true })
+        // It waits behind the first one (on the settings row its trigger moved), it does not slip past it
+        await until(
+          async () =>
+            (await count(
+              owner.$queryRaw`SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`
+            )) >= 1
+        )
+        release()
+        await first
+        await refused(second, /FINANCE_ENTRY_NUMBER|FINANCE_OPENING_BALANCE_EXISTS/)
+      } finally {
+        release()
+        await first.catch(() => undefined)
+      }
+      expect(
+        await owner.journalEntry.count({
+          where: { organizationId: raced.id, type: JournalEntryType.OPENING_BALANCE }
+        })
+      ).toBe(1)
+    })
+
+    it('holds for the role of the api inside the context of its organization, and counts no opening of another one', async () => {
+      const app = createAppClient(connectionUrls().app, {
+        storeIds: [],
+        organizationIds: [org.id, other.id]
+      })
+      try {
+        // Both organizations hold an opening by now (the cases above); the role sees its own and refuses a second
+        await refused(postTestEntry(app, opening(g)), 'FINANCE_OPENING_BALANCE_EXISTS')
+      } finally {
+        await app.$disconnect()
+      }
+      // An organization with no opening of its own is not blocked by the opening of another one
+      const fresh = await owner.organization.create({
+        data: { name: `${prefix}-open4`, slug: `${prefix}-open4` }
+      })
+      const h = await createFinanceFixture(owner, fresh.id)
+      const own = createAppClient(connectionUrls().app, {
+        storeIds: [],
+        organizationIds: [fresh.id]
+      })
+      try {
+        await expect(postTestEntry(own, opening(h))).resolves.toMatchObject({
+          type: JournalEntryType.OPENING_BALANCE
+        })
+      } finally {
+        await own.$disconnect()
+      }
+    })
+
+    it('can be entered again once the one that stands was reversed', async () => {
+      // Its own opening, so the case does not depend on the order of the cases
+      const standing =
+        (await owner.journalEntry.findFirst({
+          where: { organizationId: org.id, type: JournalEntryType.OPENING_BALANCE }
+        })) ?? (await postTestEntry(owner, opening(f)))
+      await postTestEntry(owner, {
+        organizationId: org.id,
+        periodId: f.periodId,
+        type: JournalEntryType.REVERSAL,
+        reversesEntryId: standing.id,
+        lines: [
+          { accountId: f.accounts.expense, creditCents: 700 },
+          { accountId: f.accounts.cash, debitCents: 700 }
+        ]
+      })
+      await expect(postTestEntry(owner, opening(f))).resolves.toMatchObject({
+        type: JournalEntryType.OPENING_BALANCE
+      })
+      // ... and that one is the one that stands now
+      await refused(postTestEntry(owner, opening(f)), 'FINANCE_OPENING_BALANCE_EXISTS')
+    })
+
+    it('counts an opening as standing again when its reversal was reversed (a writer that skips the service)', async () => {
+      const again = await owner.organization.create({
+        data: { name: `${prefix}-open5`, slug: `${prefix}-open5` }
+      })
+      const k = await createFinanceFixture(owner, again.id)
+      const first = await postTestEntry(owner, opening(k))
+      const undo = await postTestEntry(owner, {
+        organizationId: again.id,
+        periodId: k.periodId,
+        type: JournalEntryType.REVERSAL,
+        reversesEntryId: first.id,
+        lines: [
+          { accountId: k.accounts.expense, creditCents: 700 },
+          { accountId: k.accounts.cash, debitCents: 700 }
+        ]
+      })
+      await postTestEntry(owner, {
+        organizationId: again.id,
+        periodId: k.periodId,
+        type: JournalEntryType.REVERSAL,
+        reversesEntryId: undo.id,
+        lines: [
+          { accountId: k.accounts.expense, debitCents: 700 },
+          { accountId: k.accounts.cash, creditCents: 700 }
+        ]
+      })
+      await refused(postTestEntry(owner, opening(k)), 'FINANCE_OPENING_BALANCE_EXISTS')
+    })
+  })
+
   describe('the number and the chain', () => {
     it('refuse a number that skips, repeats or goes back', async () => {
       const head = await headOf(orgA.id)

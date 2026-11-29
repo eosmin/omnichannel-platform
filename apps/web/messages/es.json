@@ -753,6 +753,7 @@
     "FINANCE_ENTRY_RECONCILED": "Este asiento está conciliado con un extracto bancario: deshaz primero la conciliación",
     "FINANCE_ENTRY_ALREADY_REVERSED": "Este asiento ya fue reversado",
     "FINANCE_REOPEN_NOT_LATEST": "Solo se puede reabrir el último periodo cerrado",
+    "FINANCE_OPENING_BALANCE_EXISTS": "La contabilidad ya tiene un saldo de apertura: reviértelo antes de registrar otro",
     "FINANCE_CLOSE_CHAIN_BROKEN": "La revisión de los libros encontró el diario alterado: no se puede cerrar hasta que la cadena verifique de nuevo",
     "FINANCE_CLOSE_PENDING_POSTINGS": "Hay asientos pendientes o fallidos: reintenta o corrige los fallidos en la lista de asientos automáticos; los pendientes los registra solo el barrido diario y puedes volver a cerrar después",
     "FINANCE_CLOSE_PREVIOUS_OPEN": "El periodo anterior sigue abierto: cierra los periodos en orden",

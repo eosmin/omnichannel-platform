@@ -100,6 +100,29 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('ROLLBACK')
     }
   })
+  // The rollback of the single opening balance drops the trigger and its function and touches no row of the journal (entries written with
+  // it stay), and the second run finds the first one's work done
+  it('20270311100000_single_opening_balance.rollback.sql drops the trigger and the function, twice, and keeps the journal', async () => {
+    const sql = body('20270311100000_single_opening_balance.rollback.sql')
+    const count = async (query: string): Promise<number> =>
+      (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
+    const triggers = `SELECT count(*)::int AS n FROM pg_trigger WHERE tgname = 'trg_journal_entries_single_opening' AND NOT tgisinternal`
+    const functions = `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'check_single_opening_balance' AND pronamespace = 'public'::regnamespace`
+    const entries = `SELECT count(*)::int AS n FROM journal_entries`
+    await client.query('BEGIN')
+    try {
+      expect(await count(triggers)).toBe(1)
+      expect(await count(functions)).toBe(1)
+      const before = await count(entries)
+      await client.query(sql)
+      expect(await count(triggers)).toBe(0)
+      expect(await count(functions)).toBe(0)
+      await client.query(sql)
+      expect(await count(entries)).toBe(before)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
   // The rollback of the mode of the credit of a replacement drops the column and its check and keeps every order: a replacement keeps its
   // link to the order it replaces, a plain order is untouched, and the second run finds nothing to do. Rows are written with the foreign
   // keys off for the transaction, never committed.

@@ -1139,6 +1139,21 @@ describe('The books of an organization', () => {
       expect(logged[0]).toMatchObject({ userId: ctx.adminA.id, metadata: { totalCents: 12_345 } })
     })
 
+    it('takes one opening balance at a time: a second answers 409 with its code, and the same request again answers the first one', async () => {
+      const first = entryBody(RENT, CASH, 5_000, { type: JournalEntryType.OPENING_BALANCE })
+      const opened = await postEntry(first)
+      expect(opened.type).toBe(JournalEntryType.OPENING_BALANCE)
+      const second = await asAdminA()
+        .post(ApiRoutes.finance.entries.manual)
+        .send(entryBody(RENT, CASH, 6_000, { type: JournalEntryType.OPENING_BALANCE }))
+      expect(second.status).toBe(CONFLICT)
+      expect(errorOf(second).code).toBe(ErrorCodes.FINANCE_OPENING_BALANCE_EXISTS)
+      // The same request (same key) is a replay of the first, not a second opening
+      const replay = await asAdminA().post(ApiRoutes.finance.entries.manual).send(first)
+      expect(replay.status).toBe(CREATED)
+      expect((replay.body as EntryBody).id).toBe(opened.id)
+    })
+
     it('chains the entries: gapless numbers, and each one points at the hash of the one before', async () => {
       await postEntry(entryBody(MARKETING, BANK, 100))
       await postEntry(entryBody(MARKETING, BANK, 200))
