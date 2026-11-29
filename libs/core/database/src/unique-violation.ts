@@ -38,3 +38,15 @@ export function isForeignKeyViolation(error: unknown): boolean {
     error.code === FOREIGN_KEY_FAILED
   )
 }
+
+// A rule that a trigger of the database holds, by the stable marker its message starts with (the trigger raises `<MARKER>: ...`). The message
+// of the error carries it, and so do the details the driver adds. Any other failure is not this rule.
+export function isDatabaseGuardViolation(error: unknown, marker: string): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if (error instanceof Error && error.message.includes(`${marker}:`)) return true
+  try {
+    return JSON.stringify({ ...error }).includes(`${marker}:`)
+  } catch {
+    return false
+  }
+}

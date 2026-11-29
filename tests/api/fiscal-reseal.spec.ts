@@ -732,12 +732,15 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     const MENTIONING = `SELECT p.proname AS name FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'public' AND p.prosecdef AND replace(p.prosrc, '"', '') ~* 'fiscal_(documents|contingencies)'
        ORDER BY p.proname`
-    // The three that write, and none that only read exist today
+    // The ones that write (the first four) and one that only reads: `guard_excluded_subject_void_live_invoice` (a trigger on the voids of the
+    // records of the purchases from an excluded subject) names `fiscal_documents` to look for an invoice `14` that is not voided, reading
+    // only `kind`, `status` and `purchase_id`; it never writes in it, and it holds no `UPDATE` of its own to give to the door
     const EXPECTED = [
       'fiscal_mask_document',
       'fiscal_reseal_contingency',
       'fiscal_reseal_document',
-      'fiscal_reseal_void_event'
+      'fiscal_reseal_void_event',
+      'guard_excluded_subject_void_live_invoice'
     ]
 
     it.each([
