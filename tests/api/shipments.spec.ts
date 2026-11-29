@@ -29,6 +29,7 @@ import {
   buildFakeCarrier,
   createCarrierConnection,
   createOrder,
+  FAKE_TRACKING_HOST,
   FakeCarrierBehaviors,
   type FakeCarrier
 } from '../builders'
@@ -132,6 +133,7 @@ describe('Shipments: the engine that makes guides (TDD_17 §4.5, §4.8)', () => 
       fake.state.create = FakeCarrierBehaviors.OK
       fake.state.cancel = FakeCarrierBehaviors.OK
       fake.state.rejectReferences.clear()
+      fake.state.trackingBase = `https://${FAKE_TRACKING_HOST}`
     }
   })
 
@@ -282,6 +284,16 @@ describe('Shipments: the engine that makes guides (TDD_17 §4.5, §4.8)', () => 
   })
 
   describe('a carrier that makes the guide', () => {
+    it('keeps the tracking link of a subdomain of its host and drops a link to any other host', async () => {
+      standalone.state.trackingBase = `https://eu.${FAKE_TRACKING_HOST}`
+      const kept = (await ship((await confirmed()).id, forzaId)).body as ShipmentBody
+      expect(kept.trackingUrl).toBe(`https://eu.${FAKE_TRACKING_HOST}/${kept.guideNumber}`)
+      standalone.state.trackingBase = 'https://elsewhere.invalid'
+      const dropped = (await ship((await confirmed()).id, forzaId)).body as ShipmentBody
+      // The guide is made all the same, with no link
+      expect(dropped).toMatchObject({ status: ShipmentStatus.LABEL_CREATED, trackingUrl: null })
+    })
+
     it('stores the guide, its tracking link, its cost and its label, and asks the scan of the label', async () => {
       const order = await confirmed()
       const jobs = scans.jobs.length
@@ -293,7 +305,7 @@ describe('Shipments: the engine that makes guides (TDD_17 §4.5, §4.8)', () => 
         hasLabel: true,
         carrierCostCents: 350
       })
-      expect(body.trackingUrl).toBe(`https://tracking.fake.invalid/${body.guideNumber}`)
+      expect(body.trackingUrl).toBe(`https://${FAKE_TRACKING_HOST}/${body.guideNumber}`)
       const sent = standalone.callsTo('createShipment')[0]?.args as {
         reference: string
         idempotencyKey: string

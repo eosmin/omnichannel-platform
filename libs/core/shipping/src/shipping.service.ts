@@ -77,7 +77,8 @@ import {
   failureReasonOf,
   isShipmentTransitionAllowed,
   isUsableGuideNumber,
-  nextPickupDate
+  nextPickupDate,
+  trackingUrlOf
 } from './shipment-rules'
 import { type ShipmentIdentity, ShipmentWrites } from './shipment-writes'
 
@@ -108,15 +109,6 @@ export interface ShipmentChange {
 // A row that is still CREATING after this long was not left by a call in flight (a call gives up after the deadline times
 // the attempts, and a pickup batch records its entries one after another): an agent may settle it
 const CREATING_STALE_MS = 30 * 60 * 1000
-function safeTrackingUrl(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 500) return null
-  try {
-    return new URL(value).protocol === 'https:' ? value : null
-  } catch {
-    return null
-  }
-}
-
 function moneyText(cents: number, currency: string, locale: string): string {
   try {
     return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100)
@@ -543,6 +535,14 @@ export class ShippingService {
         typeof result.providerShipmentId === 'string' && result.providerShipmentId.length <= 200
           ? result.providerShipmentId
           : null
+      const trackingUrl = trackingUrlOf(result.trackingUrl, prepared.plugin.trackingHosts)
+      if (result.trackingUrl !== undefined && trackingUrl === null) {
+        // The guide is kept without its link: said in the log so a carrier that links to a host it did not declare is seen
+        this.logger.warn(
+          { shipmentId: identity.shipmentId },
+          'a carrier answered a tracking link outside its declared hosts'
+        )
+      }
       const recorded = stored
       await this.jobContext.forStoreOrJoin(storeId, () =>
         this.prisma.transaction(async tx => {
@@ -558,7 +558,7 @@ export class ShippingService {
             {
               guideNumber,
               providerShipmentId,
-              trackingUrl: safeTrackingUrl(result.trackingUrl),
+              trackingUrl,
               carrierCostCents: keepsCost ? cost.amountCents : null,
               labelMediaId: recorded?.mediaId ?? null,
               ...(label !== undefined && recorded === null

@@ -294,3 +294,29 @@ export function rateServiceOf(
     return null
   }
 }
+
+// ---------------------------------------------------------------- the tracking link of a guide
+
+const TRACKING_URL_MAX_LENGTH = 500
+
+// The link a carrier answered, only when it is https, carries no credentials or port, and its host is one the plugin declared
+// (or a subdomain of one). A hostile or compromised answer cannot aim the link a customer receives at another site.
+export function trackingUrlOf(
+  value: unknown,
+  declaredHosts: readonly string[] | undefined
+): string | null {
+  if (typeof value !== 'string' || value.length > TRACKING_URL_MAX_LENGTH) return null
+  if (declaredHosts === undefined || declaredHosts.length === 0) return null
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '')
+      return null
+    const host = url.hostname.toLowerCase()
+    // The normalized form: the parser already dropped the spaces and line breaks around and inside the text
+    return declaredHosts.some(allowed => host === allowed || host.endsWith(`.${allowed}`))
+      ? url.href
+      : null
+  } catch {
+    return null
+  }
+}
