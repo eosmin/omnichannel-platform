@@ -40,6 +40,17 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
   const { reset } = creating
   // Whatever the mutation holds is forgotten with the form
   useEffect(() => reset, [reset])
+  // A page that is left (or kept by the browser to come back to with the back button) keeps nothing of what was typed
+  useEffect(() => {
+    const leave = (): void => {
+      setDocumentType('')
+      setDocumentNumber('')
+      setIdentityProof('')
+      reset()
+    }
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [reset])
 
   const wipe = (): void => {
     setDocumentType('')
@@ -85,7 +96,11 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
             : errorText(error)
         )
       },
-      onSettled: guard.leave
+      // The mutation (and the variables it holds: the number and the proof) is dropped from the cache the moment it ends, mounted or not
+      onSettled: () => {
+        guard.leave()
+        reset()
+      }
     })
   }
 
@@ -145,12 +160,18 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
         }
         onChange={setIdentityProof}
       />
-      <p className="text-muted-foreground text-sm" aria-live="polite">
+      <p className="text-muted-foreground text-sm">
         {t('identityProof.count', {
           count: identityProof.length,
           max: DsrSellerLimits.IDENTITY_PROOF_MAX_LENGTH
         })}
       </p>
+      {/* Said once, when the limit is reached: not on every key */}
+      {identityProof.length >= DsrSellerLimits.IDENTITY_PROOF_MAX_LENGTH ? (
+        <p role="status" className="sr-only">
+          {t('identityProof.limit')}
+        </p>
+      ) : null}
       {refusal === null ? null : (
         <p role="alert" className="text-destructive text-sm">
           {refusal}

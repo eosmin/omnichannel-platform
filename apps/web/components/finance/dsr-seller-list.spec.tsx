@@ -26,7 +26,8 @@ jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.f
 jest.mock('next-intl', () => ({
   useFormatter: () => ({
     dateTime: (date: Date, options?: { timeZone?: string }) =>
-      `${date.toISOString().slice(0, 10)}${options?.timeZone === undefined ? '' : '@utc'}`
+      // The whole instant: a date read without its `T00:00:00Z` is an invalid date here, and the zone is part of what is drawn
+      `${date.toISOString()}${options?.timeZone === undefined ? '' : `@${options.timeZone}`}`
   }),
   useTranslations: () =>
     Object.assign(
@@ -96,7 +97,7 @@ describe('the list of the requests of the sellers', () => {
     // The name of a button tells two requests apart without naming the seller
     expect(screen.getByRole('button', { name: /actions\.approve.*aaaaaaaa/ })).toBeTruthy()
     // A rejection says why, in the words of the closed list
-    expect(screen.getByText(/rejectedFor/).textContent).toContain('not_applicable')
+    expect(screen.getByText(/decisionReason/).textContent).toContain('not_applicable')
     expect(document.body.textContent).not.toContain('reviewer_decision')
   })
 
@@ -116,7 +117,9 @@ describe('the list of the requests of the sellers', () => {
     renderList()
     expect((await screen.findByText(/^indexGaps/)).textContent).toContain('"count":2')
     // A calendar day of the api is drawn in UTC, never moved by the time zone of the browser
-    expect(screen.getByText(/^retained/).textContent).toContain('"day":"2037-03-01@utc"')
+    expect(screen.getByText(/^retained/).textContent).toContain(
+      '"day":"2037-03-01T00:00:00.000Z@UTC"'
+    )
     expect(screen.getByText(/inference/)).toBeTruthy()
   })
 
@@ -149,6 +152,25 @@ describe('the list of the requests of the sellers', () => {
       'aaaaaaaa-1',
       { confirm: true, reason: 'identity_verified' }
     ])
+  })
+
+  it('moves the focus to the field that is wrong, and ties the box to its error', async () => {
+    serve(request('aaaaaaaa-1', DsrStatus.MANUAL_REVIEW))
+    renderList()
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.approve/ }))
+    const reason = await screen.findByLabelText('reason.label')
+    expect(document.activeElement).toBe(reason)
+    screen.getByRole('button', { name: 'approve.submit' }).focus()
+    fireEvent.click(screen.getByRole('button', { name: 'approve.submit' }))
+    expect(document.activeElement).toBe(reason)
+    expect(reason.getAttribute('aria-invalid')).toBe('true')
+    fireEvent.change(reason, { target: { value: 'identity_verified' } })
+    fireEvent.click(screen.getByRole('button', { name: 'approve.submit' }))
+    const box = screen.getByRole('checkbox')
+    expect(document.activeElement).toBe(box)
+    expect(box.getAttribute('aria-invalid')).toBe('true')
+    const error = screen.getByText('approve.confirmRequired')
+    expect(box.getAttribute('aria-describedby')).toBe(error.getAttribute('id'))
   })
 
   it('rejects with the reason alone and shows a refusal of the api without closing the dialog', async () => {

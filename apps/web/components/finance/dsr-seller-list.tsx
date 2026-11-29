@@ -181,7 +181,7 @@ function Row({
         ) : null}
         {reasonText === null ? null : (
           <span className="text-muted-foreground block">
-            {t('rejectedFor', { reason: reasonText })}
+            {t('decisionReason', { reason: reasonText })}
           </span>
         )}
         {retained === null || retainedDay === null ? null : (

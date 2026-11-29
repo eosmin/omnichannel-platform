@@ -9091,7 +9091,8 @@
           "label": "Constancia de identidad verificada",
           "hint": "Cómo se comprobó la identidad de la persona, entre {min} y {max} caracteres. No se muestra después.",
           "invalid": "Escribe entre {min} y {max} caracteres.",
-          "count": "{count} de {max} caracteres"
+          "count": "{count} de {max} caracteres",
+          "limit": "Llegaste al máximo de caracteres."
         },
         "submit": "Abrir solicitud",
         "submitting": "Abriendo…",
@@ -9119,7 +9120,6 @@
           "cancelled": "Cancelada"
         },
         "indexGaps": "Hay {count, plural, one {# registro} other {# registros}} que el índice no pudo cubrir.",
-        "rejectedFor": "Motivo: {reason}",
         "retained": "Se conservan {purchases, plural, one {# compra} other {# compras}} y {documents, plural, one {# documento fiscal} other {# documentos fiscales}} hasta el {day}.",
         "inference": "La base legal y el fin de la retención son una inferencia del proyecto, pendiente de confirmar por una persona de derecho.",
         "more": "Cargar más",
@@ -9129,7 +9129,8 @@
           "reject": "Rechazar"
         },
         "moreFailed": "No se pudo cargar más.",
-        "retry": "Reintentar"
+        "retry": "Reintentar",
+        "decisionReason": "Motivo: {reason}"
       },
       "decision": {
         "reason": {

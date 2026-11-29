@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { ApiError } from '@platform/api-client'
 import { DsrSellerLimits } from '@platform/core/domain'
@@ -30,14 +30,17 @@ jest.mock('next-intl', () => ({
 const NUMBER = '012345678-9'
 const PROOF = 'DUI shown at the counter and compared'
 
-function renderForm(): ReturnType<typeof render> {
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+// A client as the app builds it, where a mutation would retry by itself unless the hook says it must not
+let client: QueryClient
+function renderForm(storeId = 's1'): ReturnType<typeof render> {
+  client = new QueryClient({ defaultOptions: { mutations: { retry: 3, retryDelay: 0 } } })
   return render(
     <QueryClientProvider client={client}>
-      <DsrSellerOpenForm storeId="s1" />
+      <DsrSellerOpenForm key={storeId} storeId={storeId} />
     </QueryClientProvider>
   )
 }
+const cached = (): number => client.getMutationCache().getAll().length
 const type = (label: string, value: string): void => {
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
 }
@@ -148,5 +151,95 @@ describe('the form that opens a request of a seller', () => {
         `identityProof.count:${JSON.stringify({ count: PROOF.length, max: DsrSellerLimits.IDENTITY_PROOF_MAX_LENGTH })}`
       )
     ).toBeTruthy()
+  })
+
+  it('keeps nothing of the request in the mutation cache after it succeeds, after it fails, and after the form goes', async () => {
+    mockCreate.mockResolvedValueOnce({ id: 'r1' })
+    const first = renderForm()
+    fill()
+    open()
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(cached()).toBe(0))
+    first.unmount()
+    mockCreate.mockRejectedValueOnce(new ApiError(409, 'SELLER_INDEX_INCOMPLETE', 'x', null, {}))
+    const second = renderForm()
+    fill()
+    open()
+    await screen.findByRole('alert')
+    await waitFor(() => expect(cached()).toBe(0))
+    second.unmount()
+    await waitFor(() => expect(cached()).toBe(0))
+  })
+
+  it('does not hold the request in the cache when the form goes while it is still on its way', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    mockCreate.mockReturnValueOnce(
+      new Promise(resolve => {
+        finish = resolve
+      })
+    )
+    const view = renderForm()
+    fill()
+    open()
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1))
+    view.unmount()
+    finish({ id: 'r1' })
+    await waitFor(() => expect(cached()).toBe(0))
+  })
+
+  it('asks the api once for a refusal, even where a mutation would retry by itself', async () => {
+    mockCreate.mockRejectedValue(new ApiError(429, 'RATE_LIMITED', 'x', null, {}))
+    renderForm()
+    fill()
+    open()
+    await screen.findByRole('alert')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('wipes the fields and the cache when the page is left (pagehide), the way the back button would find it', () => {
+    renderForm()
+    fill()
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    for (const label of ['documentType.label', 'documentNumber.label', 'identityProof.label']) {
+      expect(screen.getByLabelText<HTMLInputElement>(label).value).toBe('')
+    }
+  })
+
+  it('starts empty for another store: nothing typed for one is kept for the next', () => {
+    const view = renderForm('s1')
+    fill()
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <DsrSellerOpenForm key="s2" storeId="s2" />
+      </QueryClientProvider>
+    )
+    expect(screen.getByLabelText<HTMLInputElement>('documentNumber.label').value).toBe('')
+    expect(screen.getByLabelText<HTMLInputElement>('identityProof.label').value).toBe('')
+  })
+
+  it('never writes the document or the proof to storage or to the address when the api refuses it either', async () => {
+    const local = jest.spyOn(Storage.prototype, 'setItem')
+    const replace = jest.spyOn(window.history, 'replaceState')
+    const push = jest.spyOn(window.history, 'pushState')
+    mockCreate.mockRejectedValueOnce(new ApiError(409, 'SELLER_INDEX_INCOMPLETE', 'x', null, {}))
+    renderForm()
+    fill()
+    open()
+    await screen.findByRole('alert')
+    expect(local).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(window.location.href).not.toContain(NUMBER)
+  })
+
+  it('says the limit of the proof once, when it is reached, and not on every key', () => {
+    renderForm()
+    expect(screen.queryByRole('status')).toBeNull()
+    type('identityProof.label', 'x'.repeat(DsrSellerLimits.IDENTITY_PROOF_MAX_LENGTH))
+    expect(screen.getByRole('status').textContent).toBe('identityProof.limit')
+    expect(document.querySelector('[aria-live]')).toBeNull()
   })
 })

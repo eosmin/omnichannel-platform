@@ -9091,7 +9091,8 @@
           "label": "Verified proof of identity",
           "hint": "How the person's identity was checked, between {min} and {max} characters. It is not shown afterwards.",
           "invalid": "Enter between {min} and {max} characters.",
-          "count": "{count} of {max} characters"
+          "count": "{count} of {max} characters",
+          "limit": "You reached the maximum number of characters."
         },
         "submit": "Open request",
         "submitting": "Opening…",
@@ -9119,7 +9120,6 @@
           "cancelled": "Cancelled"
         },
         "indexGaps": "{count, plural, one {# record} other {# records}} could not be covered by the index.",
-        "rejectedFor": "Reason: {reason}",
         "retained": "{purchases, plural, one {# purchase} other {# purchases}} and {documents, plural, one {# fiscal document} other {# fiscal documents}} are kept until {day}.",
         "inference": "The legal basis and the end of the retention are an inference of the project, still to be confirmed by a lawyer.",
         "more": "Load more",
@@ -9129,7 +9129,8 @@
           "reject": "Reject"
         },
         "moreFailed": "More could not be loaded.",
-        "retry": "Retry"
+        "retry": "Retry",
+        "decisionReason": "Reason: {reason}"
       },
       "decision": {
         "reason": {

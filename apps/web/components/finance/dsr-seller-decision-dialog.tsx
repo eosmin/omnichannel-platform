@@ -77,6 +77,7 @@ function DecisionForm({
   const [problem, setProblem] = useState<'reason' | 'confirm' | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
+  const checkbox = useRef<HTMLInputElement>(null)
   const { reset } = deciding
   useEffect(() => reset, [reset])
   useEffect(() => {
@@ -88,10 +89,12 @@ function DecisionForm({
     const chosen = dsrSellerReasonOf(reason)
     if (chosen === undefined) {
       setProblem('reason')
+      form.current?.querySelector<HTMLElement>(`[data-field="${REASON_FIELD}"]`)?.focus()
       return
     }
     if (kind === DsrSellerDecisions.APPROVE && !confirmed) {
       setProblem('confirm')
+      checkbox.current?.focus()
       return
     }
     if (!guard.enter()) return
@@ -145,11 +148,13 @@ function DecisionForm({
           <label htmlFor={confirmId} className="flex items-start gap-2 text-sm">
             <input
               id={confirmId}
+              ref={checkbox}
               type="checkbox"
               className="mt-1"
               checked={confirmed}
               disabled={deciding.isPending}
               aria-invalid={problem === 'confirm'}
+              aria-describedby={problem === 'confirm' ? `${confirmId}-error` : undefined}
               onChange={event => {
                 setConfirmed(event.target.checked)
                 setProblem(null)
@@ -158,7 +163,7 @@ function DecisionForm({
             <span>{t('approve.confirm')}</span>
           </label>
           {problem === 'confirm' ? (
-            <p role="alert" className="text-destructive text-sm">
+            <p id={`${confirmId}-error`} role="alert" className="text-destructive text-sm">
               {t('approve.confirmRequired')}
             </p>
           ) : null}
