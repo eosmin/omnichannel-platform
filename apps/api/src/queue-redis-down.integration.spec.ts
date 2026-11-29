@@ -55,12 +55,16 @@ class RedisDoor {
 // The errors each queue emitted: a refused reconnection is the sign that its client noticed that Redis is gone
 const errorsOf = new WeakMap<Queue, number>()
 
-// Waits for the queue to report its first error after Redis went down, not a fixed pause. A command that was already sent when the
-// connection drops is the one a request in flight at that instant has: it is kept for when Redis comes back (a limit, written in the plan);
-// the ones that come after are what this test is about.
-async function clientNoticed(queue: Queue): Promise<void> {
+// Shuts the door and waits for the queue to report a NEW error (the count is taken before the cut: an earlier one does not count), not a
+// fixed pause. If none comes the test fails here, saying why, and not later as a hang. A command that was already sent when the connection
+// drops is the one a request in flight at that instant has: it is kept for when Redis comes back (a limit, written in the plan); the ones
+// that come after are what this test is about.
+async function cutRedis(door: RedisDoor, queue: Queue): Promise<void> {
+  const before = errorsOf.get(queue) ?? 0
+  await door.kill()
   const start = Date.now()
-  while ((errorsOf.get(queue) ?? 0) === 0 && Date.now() - start < 5000) {
+  while ((errorsOf.get(queue) ?? 0) <= before) {
+    if (Date.now() - start >= 5000) throw new Error('the client never noticed that Redis went down')
     await new Promise(resolve => setTimeout(resolve, 10))
   }
 }
@@ -110,8 +114,7 @@ describe('queue.add when Redis goes down after the api started', () => {
     const queue = queueBehind(door, true)
     await queue.add('probe', { n: 1 })
 
-    await door.kill()
-    await clientNoticed(queue)
+    await cutRedis(door, queue)
     const started = Date.now()
     const outcome = await watch(queue.add('probe', { n: 2 }), FAST_ENOUGH_MS)
 
@@ -126,8 +129,7 @@ describe('queue.add when Redis goes down after the api started', () => {
     const queue = queueBehind(door, false)
     await queue.add('probe', { n: 1 })
 
-    await door.kill()
-    await clientNoticed(queue)
+    await cutRedis(door, queue)
     const outcome = await watch(queue.add('probe', { n: 2 }), HANG_WATCH_MS)
 
     expect(outcome).toBe(hung)

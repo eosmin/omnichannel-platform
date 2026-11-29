@@ -23,10 +23,14 @@ describe('producerOnlyFor', () => {
 // markers of the listeners of events are. Removing the line (the api hangs again) or deciding it by hand (the worker loses its offline
 // queue) fails here.
 describe('QueuesPlatformModule', () => {
-  const source = readFileSync(join(__dirname, 'queues-platform.module.ts'), 'utf8')
+  // Whitespace normalised: Prettier may split the line
+  const source = readFileSync(join(__dirname, 'queues-platform.module.ts'), 'utf8').replace(
+    /\s+/g,
+    ' '
+  )
 
   it('decides producerOnly with producerOnlyFor and the role of the env', () => {
-    expect(source).toMatch(/producerOnly:\s*producerOnlyFor\(env\.APP_ROLE\)/)
+    expect(source).toMatch(/producerOnly:\s*producerOnlyFor\(\s*env\.APP_ROLE\s*\)/)
   })
 
   it('does not compare the role by hand', () => {
