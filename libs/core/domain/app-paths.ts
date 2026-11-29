@@ -115,6 +115,7 @@ export const AppPaths = {
     purchases: '/finance/purchases',
     purchase: (id: string): string => `/finance/purchases/${id}`,
     excludedSubjectPurchases: '/finance/purchases/excluded-subject',
+    dsrSeller: '/finance/dsr-seller',
     payables: '/finance/payables',
     reconciliation: '/finance/reconciliation',
     fiscal: '/finance/fiscal',

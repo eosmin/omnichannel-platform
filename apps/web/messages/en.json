@@ -3294,7 +3294,8 @@
         "fiscalAnnexes": "Annexes of the return",
         "fiscalIssuer": "Fiscal issuer",
         "vat": "VAT",
-        "margin": "Margin"
+        "margin": "Margin",
+        "dsrSeller": "Sellers' data"
       }
     },
     "store": {
@@ -9071,6 +9072,107 @@
       "seen": "{checked, plural, one {# entry checked} other {# entries checked}}. First seen {first}, last seen {last}.",
       "whatToDo": "Tell an administrator: the journal must be looked at before anything else is closed.",
       "unreadable": "The state of the weekly check of the books could not be read. A close may still be refused if it found a problem."
+    },
+    "dsrSeller": {
+      "title": "Sellers' data requests",
+      "description": "The seller of a purchase from an excluded subject may ask for their data. Here their request is opened with the document they present, then approved, rejected or closed.",
+      "open": {
+        "title": "Open a request",
+        "description": "The type and number of the document are used only to find their purchases: they are not kept or shown again. The proof of identity is sealed and never shown again.",
+        "documentType": {
+          "label": "Document type",
+          "hint": "The two-digit code the fiscal provider uses for the document.",
+          "invalid": "Enter the code of one or two digits."
+        },
+        "documentNumber": {
+          "label": "Document number",
+          "invalid": "Enter the document number without symbols."
+        },
+        "identityProof": {
+          "label": "Verified proof of identity",
+          "hint": "How the person's identity was checked, between {min} and {max} characters. It is not shown afterwards.",
+          "invalid": "Enter between {min} and {max} characters.",
+          "count": "{count} of {max} characters",
+          "limit": "You reached the maximum number of characters."
+        },
+        "submit": "Open request",
+        "submitting": "Opening…",
+        "done": "Request opened.",
+        "tooMany": "Too many searches in a row. Wait a few minutes and try again."
+      },
+      "list": {
+        "loading": "Loading requests…",
+        "title": "Requests",
+        "empty": "There are no sellers' requests yet.",
+        "caption": "Sellers' data requests, newest first",
+        "columns": {
+          "requested": "Requested",
+          "status": "Status",
+          "deadline": "Deadline",
+          "purchases": "Purchases",
+          "actions": "Actions"
+        },
+        "status": {
+          "pending_verification": "Pending verification",
+          "in_progress": "Approved, to be closed",
+          "manual_review": "Under review",
+          "completed": "Closed",
+          "rejected": "Rejected",
+          "cancelled": "Cancelled"
+        },
+        "indexGaps": "{count, plural, one {# record} other {# records}} could not be covered by the index.",
+        "retained": "{purchases, plural, one {# purchase} other {# purchases}} and {documents, plural, one {# fiscal document} other {# fiscal documents}} are kept until {day}.",
+        "inference": "The legal basis and the end of the retention are an inference of the project, still to be confirmed by a lawyer.",
+        "more": "Load more",
+        "actions": {
+          "approve": "Approve",
+          "close": "Close",
+          "reject": "Reject"
+        },
+        "moreFailed": "More could not be loaded.",
+        "retry": "Retry",
+        "decisionReason": "Reason: {reason}"
+      },
+      "decision": {
+        "reason": {
+          "label": "Reason",
+          "none": "Choose a reason",
+          "required": "Choose a reason from the list."
+        },
+        "reasons": {
+          "identity_verified": "Identity verified",
+          "identity_not_verified": "Identity not verified",
+          "request_withdrawn": "Request withdrawn",
+          "duplicate_request": "Duplicate request",
+          "not_applicable": "Not applicable",
+          "legal_retention": "Legal retention"
+        },
+        "cancel": "Cancel",
+        "submitting": "Saving…",
+        "approve": {
+          "title": "Approve the request",
+          "description": "Request of {day}.",
+          "effect": "The person who opened the request cannot approve it. Once approved, the request is ready to be closed.",
+          "confirm": "I confirm that I reviewed the proof of identity.",
+          "confirmRequired": "Tick the box to approve.",
+          "submit": "Approve",
+          "done": "Request approved."
+        },
+        "reject": {
+          "title": "Reject the request",
+          "description": "Request of {day}.",
+          "effect": "Rejecting ends the request and cannot be undone.",
+          "submit": "Reject",
+          "done": "Request rejected."
+        },
+        "close": {
+          "title": "Close the request",
+          "description": "Request of {day}.",
+          "effect": "Closing ends the request. Accepted fiscal documents are not deleted: the law requires keeping them, and the closing summarizes what is kept.",
+          "submit": "Close",
+          "done": "Request closed."
+        }
+      }
     }
   },
   "fiscalDelivery": {

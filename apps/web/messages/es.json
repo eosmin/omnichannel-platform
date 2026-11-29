@@ -3294,7 +3294,8 @@
         "fiscalAnnexes": "Anexos de la declaración",
         "fiscalIssuer": "Emisor fiscal",
         "vat": "IVA",
-        "margin": "Margen"
+        "margin": "Margen",
+        "dsrSeller": "Datos de vendedores"
       }
     },
     "store": {
@@ -9071,6 +9072,107 @@
       "seen": "{checked, plural, one {# asiento revisado} other {# asientos revisados}}. Visto por primera vez {first}, por última vez {last}.",
       "whatToDo": "Avisa a un administrador: hay que revisar el libro diario antes de cerrar cualquier otra cosa.",
       "unreadable": "No se pudo leer el estado de la revisión semanal de los libros. Un cierre aún puede ser rechazado si encontró un problema."
+    },
+    "dsrSeller": {
+      "title": "Solicitudes de datos de vendedores",
+      "description": "Un vendedor de una compra a un sujeto excluido puede pedir sus datos. Aquí se abre su solicitud con el documento que presenta, y se aprueba, rechaza o cierra.",
+      "open": {
+        "title": "Abrir una solicitud",
+        "description": "El tipo y el número del documento se usan solo para encontrar sus compras: no se guardan ni se muestran de nuevo. La constancia de identidad queda sellada y no se vuelve a mostrar.",
+        "documentType": {
+          "label": "Tipo de documento",
+          "hint": "Código de dos dígitos que el proveedor fiscal usa para el documento.",
+          "invalid": "Escribe el código de uno o dos dígitos."
+        },
+        "documentNumber": {
+          "label": "Número de documento",
+          "invalid": "Escribe el número de documento sin símbolos."
+        },
+        "identityProof": {
+          "label": "Constancia de identidad verificada",
+          "hint": "Cómo se comprobó la identidad de la persona, entre {min} y {max} caracteres. No se muestra después.",
+          "invalid": "Escribe entre {min} y {max} caracteres.",
+          "count": "{count} de {max} caracteres",
+          "limit": "Llegaste al máximo de caracteres."
+        },
+        "submit": "Abrir solicitud",
+        "submitting": "Abriendo…",
+        "done": "Solicitud abierta.",
+        "tooMany": "Demasiadas búsquedas seguidas. Espera unos minutos e inténtalo de nuevo."
+      },
+      "list": {
+        "loading": "Cargando solicitudes…",
+        "title": "Solicitudes",
+        "empty": "Aún no hay solicitudes de vendedores.",
+        "caption": "Solicitudes de datos de vendedores, de la más reciente a la más antigua",
+        "columns": {
+          "requested": "Solicitada",
+          "status": "Estado",
+          "deadline": "Plazo",
+          "purchases": "Compras",
+          "actions": "Acciones"
+        },
+        "status": {
+          "pending_verification": "Pendiente de verificación",
+          "in_progress": "Aprobada, por cerrar",
+          "manual_review": "En revisión",
+          "completed": "Cerrada",
+          "rejected": "Rechazada",
+          "cancelled": "Cancelada"
+        },
+        "indexGaps": "Hay {count, plural, one {# registro} other {# registros}} que el índice no pudo cubrir.",
+        "retained": "Se conservan {purchases, plural, one {# compra} other {# compras}} y {documents, plural, one {# documento fiscal} other {# documentos fiscales}} hasta el {day}.",
+        "inference": "La base legal y el fin de la retención son una inferencia del proyecto, pendiente de confirmar por una persona de derecho.",
+        "more": "Cargar más",
+        "actions": {
+          "approve": "Aprobar",
+          "close": "Cerrar",
+          "reject": "Rechazar"
+        },
+        "moreFailed": "No se pudo cargar más.",
+        "retry": "Reintentar",
+        "decisionReason": "Motivo: {reason}"
+      },
+      "decision": {
+        "reason": {
+          "label": "Motivo",
+          "none": "Elige un motivo",
+          "required": "Elige un motivo de la lista."
+        },
+        "reasons": {
+          "identity_verified": "Identidad verificada",
+          "identity_not_verified": "Identidad no verificada",
+          "request_withdrawn": "Solicitud retirada",
+          "duplicate_request": "Solicitud duplicada",
+          "not_applicable": "No aplica",
+          "legal_retention": "Retención legal"
+        },
+        "cancel": "Cancelar",
+        "submitting": "Guardando…",
+        "approve": {
+          "title": "Aprobar la solicitud",
+          "description": "Solicitud del {day}.",
+          "effect": "Quien abrió la solicitud no puede aprobarla. Al aprobar, la solicitud queda lista para cerrarse.",
+          "confirm": "Confirmo que revisé la constancia de identidad.",
+          "confirmRequired": "Marca la casilla para aprobar.",
+          "submit": "Aprobar",
+          "done": "Solicitud aprobada."
+        },
+        "reject": {
+          "title": "Rechazar la solicitud",
+          "description": "Solicitud del {day}.",
+          "effect": "Rechazar termina la solicitud y no se puede deshacer.",
+          "submit": "Rechazar",
+          "done": "Solicitud rechazada."
+        },
+        "close": {
+          "title": "Cerrar la solicitud",
+          "description": "Solicitud del {day}.",
+          "effect": "Cerrar termina la solicitud. Los documentos fiscales aceptados no se borran: la ley obliga a conservarlos, y el cierre resume lo que se conserva.",
+          "submit": "Cerrar",
+          "done": "Solicitud cerrada."
+        }
+      }
     }
   },
   "fiscalDelivery": {

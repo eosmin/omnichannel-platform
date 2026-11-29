@@ -80,6 +80,7 @@ export const PageTitles = {
     'finance.purchases.excludedSubject.title',
     'settings.nav.finance.title'
   ],
+  financeDsrSeller: ['finance.dsrSeller.title', 'settings.nav.finance.title'],
   financePurchase: ['finance.purchases.order.title', 'settings.nav.finance.title'],
   financePayables: ['settings.nav.finance.payables', 'settings.nav.finance.title'],
   financeStatements: ['settings.nav.finance.statements', 'settings.nav.finance.title'],
