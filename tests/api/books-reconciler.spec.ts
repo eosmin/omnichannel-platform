@@ -246,6 +246,7 @@ describe('The read-only checks of the books', () => {
       )
       // The row is born with its entry in the same transaction and the database binds its ids: the suite writes it as the owner with the
       // triggers off for this transaction only (session_replication_role), never on a shared table outside it
+      // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
       await owner.$transaction(async tx => {
         await tx.$executeRaw`SET LOCAL session_replication_role = replica`
         await tx.codRemittanceLineSettlement.create({
