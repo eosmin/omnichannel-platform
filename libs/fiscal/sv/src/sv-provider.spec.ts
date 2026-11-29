@@ -201,14 +201,27 @@ describe('the invalidation and the build refusals', () => {
       { code: '2', label: 'Gasto' }
     ])
     expect(catalogs?.['purchaseSectors']?.map(option => option.code)).toEqual(['1', '2', '3', '4'])
-    expect(catalogs?.['purchaseCostTypes']?.map(option => option.code)).toEqual([
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-      '6',
-      '7'
+    // One text per code, the same in every sector (p.29, section L): the sector only limits which codes go with it, which the provider checks
+    expect(catalogs?.['purchaseCostTypes']).toEqual([
+      { code: '1', label: 'Gastos de Venta sin Donación' },
+      { code: '2', label: 'Gastos de Administración sin Donación' },
+      { code: '3', label: 'Gastos Financieros sin Donación' },
+      { code: '4', label: 'Costo Artículos Producidos/Comprados Importaciones/Internaciones' },
+      { code: '5', label: 'Costo Artículos Producidos/Comprados Interno' },
+      { code: '6', label: 'Costos Indirectos de Fabricación' },
+      { code: '7', label: 'Mano de obra' }
+    ])
+    expect(catalogs?.['purchaseSectors']).toEqual([
+      { code: '1', label: 'Industria' },
+      { code: '2', label: 'Comercio' },
+      { code: '3', label: 'Agropecuaria' },
+      { code: '4', label: 'Servicios, Profesiones, Artes y Oficios' }
+    ])
+    expect(catalogs?.['purchaseOperationTypes']).toEqual([
+      { code: '1', label: 'Gravada' },
+      { code: '2', label: 'No Gravada' },
+      { code: '3', label: 'Excluido o no Constituye Renta' },
+      { code: '4', label: 'Mixta' }
     ])
     // Every option of every list is a code the provider itself takes for that field (the rest of the combination is the provider's to check)
     const valid = {
