@@ -27,6 +27,8 @@ export const EXTERNAL_IO_PURE_TYPES: readonly ExternalIoPureType[] = [
   { name: 'Queue', reason: INFRA },
   { name: 'CacheHooks', reason: INFRA },
   { name: 'CarrierTokenCache', reason: INFRA },
+  { name: 'LoginRefusalStore', reason: INFRA },
+  { name: 'LoginRefusalFingerprinter', reason: 'a keyed hash computed in memory' },
   { name: 'ThrottlerStorage', reason: INFRA },
   { name: 'EventEmitter2', reason: 'in-process events' },
   { name: 'Reflector', reason: 'reads decorator metadata' },

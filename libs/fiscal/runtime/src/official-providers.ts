@@ -1,4 +1,4 @@
-import { FiscalSimulatorEnvironments } from '@platform/core/domain'
+import { FiscalSimulatorEnvironments, type LoginRefusalMemory } from '@platform/core/domain'
 import type { FiscalDocumentProvider } from '@platform/fiscal/sdk'
 import { simulatorProvider } from '@platform/fiscal/simulator'
 import { officialSigner, SvTimeouts, svProvider } from '@platform/fiscal/sv'
@@ -6,6 +6,8 @@ import { officialSigner, SvTimeouts, svProvider } from '@platform/fiscal/sv'
 // What a deployment gives the providers: the address of the signing service some of them need (null when it has none)
 export interface FiscalProviderConfig {
   readonly signerUrl: string | null
+  // The refused logins the processes of the deployment share (null: each process remembers its own)
+  readonly loginRefusals?: LoginRefusalMemory | null
 }
 
 // The composition root of the providers (like `official-plugins.ts` of the plugins runtime): the one file that imports a provider
@@ -28,7 +30,10 @@ export function officialFiscalProviders(
           baseUrl: config.signerUrl,
           fetch: (url, init) => fetch(url, init),
           timeoutMs: SvTimeouts.SIGNER_MS
-        })
+        }),
+        ...(config.loginRefusals === undefined || config.loginRefusals === null
+          ? {}
+          : { refusals: config.loginRefusals })
       })
     )
   }
