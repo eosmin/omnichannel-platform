@@ -9086,8 +9086,10 @@
         "description": "El tipo y el número del documento se usan solo para encontrar sus compras: no se guardan ni se muestran de nuevo. La constancia de identidad queda sellada y no se vuelve a mostrar.",
         "documentType": {
           "label": "Tipo de documento",
-          "hint": "Código de dos dígitos que el proveedor fiscal usa para el documento.",
-          "invalid": "Escribe el código de uno o dos dígitos."
+          "hint": "El código del tipo de documento en la lista de tu proveedor fiscal, el mismo con que se registró la compra.",
+          "invalid": "Escribe el código de uno o dos dígitos.",
+          "choose": "Elige el tipo de documento",
+          "required": "Elige el tipo de documento de la lista."
         },
         "documentNumber": {
           "label": "Número de documento",

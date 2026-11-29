@@ -10,12 +10,16 @@ import { DsrSellerLimits } from '@platform/core/domain'
 import { DsrSellerOpenForm } from './dsr-seller-open-form'
 
 const mockCreate = jest.fn<Promise<unknown>, unknown[]>()
+let mockProvider: unknown
 
 jest.mock('@platform/api-client', () => ({
   ...jest.requireActual<object>('@platform/api-client'),
   createDsrSellerRequest: (...args: unknown[]): unknown => mockCreate(...args)
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
+jest.mock('../../lib/finance/use-purchase-provider', () => ({
+  usePurchaseProvider: (): unknown => mockProvider
+}))
 jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 jest.mock('next-intl', () => ({
@@ -55,6 +59,7 @@ const open = (): void => {
 
 beforeEach(() => {
   jest.clearAllMocks()
+  mockProvider = undefined
 })
 
 describe('the form that opens a request of a seller', () => {
@@ -241,5 +246,73 @@ describe('the form that opens a request of a seller', () => {
     type('identityProof.label', 'x'.repeat(DsrSellerLimits.IDENTITY_PROOF_MAX_LENGTH))
     expect(screen.getByRole('status').textContent).toBe('identityProof.limit')
     expect(document.querySelector('[aria-live]')).toBeNull()
+  })
+})
+
+describe('the kind of document, chosen from the list of the provider when it has one', () => {
+  const provider = {
+    id: 'prov',
+    manifest: {
+      catalogs: {
+        kinds: [
+          { code: '1', label: 'One' },
+          { code: '2', label: 'Two' }
+        ]
+      },
+      purchaseFieldCatalogs: { sellerDocumentType: 'kinds' }
+    }
+  }
+
+  it('draws a select with the words of the list and sends the code of the option', async () => {
+    mockProvider = provider
+    mockCreate.mockResolvedValue({})
+    renderForm()
+    const select = screen.getByLabelText<HTMLSelectElement>('documentType.label')
+    expect(select.tagName).toBe('SELECT')
+    expect(Array.from(select.options).map(option => option.textContent)).toEqual([
+      'documentType.choose',
+      'One',
+      'Two'
+    ])
+    fireEvent.change(select, { target: { value: '2' } })
+    type('documentNumber.label', NUMBER)
+    type('identityProof.label', PROOF)
+    open()
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1))
+    expect(mockCreate.mock.calls[0]?.[2]).toEqual({
+      documentType: '2',
+      documentNumber: NUMBER,
+      identityProof: PROOF
+    })
+  })
+
+  it('asks to choose when none is chosen, in its own words, and sends nothing', () => {
+    mockProvider = provider
+    renderForm()
+    type('documentNumber.label', NUMBER)
+    type('identityProof.label', PROOF)
+    open()
+    expect(mockCreate).not.toHaveBeenCalled()
+    expect(screen.getByText('documentType.required')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByLabelText('documentType.label'))
+  })
+
+  it('wipes the chosen kind with the rest when the request is made', async () => {
+    mockProvider = provider
+    mockCreate.mockResolvedValue({})
+    renderForm()
+    fireEvent.change(screen.getByLabelText('documentType.label'), { target: { value: '1' } })
+    type('documentNumber.label', NUMBER)
+    type('identityProof.label', PROOF)
+    open()
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLSelectElement>('documentType.label').value).toBe('')
+    )
+  })
+
+  it('types the code when the provider declares no list for it', () => {
+    mockProvider = { id: 'prov', manifest: { catalogs: {} } }
+    renderForm()
+    expect(screen.getByLabelText('documentType.label').tagName).toBe('INPUT')
   })
 })
