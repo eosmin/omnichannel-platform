@@ -515,6 +515,58 @@ describe('Rollbacks that are safe to run twice', () => {
     }
   })
 
+  // The rollback of the blind index of the sellers: the column, its check and index and the function go, the guard is the one of 20270215100000
+  // again, a row with a hash loses only the hash, and the second run finds it done
+  it('20270225100000_excluded_subject_seller_index.rollback.sql drops the hash and restores the guard, with a row, and runs a second time', async () => {
+    const sql = body('20270225100000_excluded_subject_seller_index.rollback.sql')
+    const column = async (): Promise<number> =>
+      (
+        await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'excluded_subject_purchases' AND column_name = 'seller_document_hash'`
+        )
+      ).rows[0]?.n ?? -1
+    const indexer = async (): Promise<number> =>
+      (
+        await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'fiscal_index_excluded_subject'`
+        )
+      ).rows[0]?.n ?? -1
+    const guardMentionsHash = async (): Promise<boolean> =>
+      (
+        await client.query<{ hit: boolean }>(
+          `SELECT position('seller_document_hash' in prosrc) > 0 AS hit FROM pg_proc WHERE proname = 'guard_excluded_subject_purchase'`
+        )
+      ).rows[0]?.hit === true
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+         VALUES ('rb-esh1', 'o', 'rb-hash-1', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 's12345678:' || repeat('a', 64), 5000, 0, 500, '1', '2', '2', '1', 'u')`
+      )
+      expect(await column()).toBe(1)
+      expect(await indexer()).toBe(1)
+      expect(await guardMentionsHash()).toBe(true)
+      await client.query(sql)
+      expect(await column()).toBe(0)
+      expect(await indexer()).toBe(0)
+      expect(await guardMentionsHash()).toBe(false)
+      // The row is still there, only without the hash
+      expect(
+        (
+          await client.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM excluded_subject_purchases WHERE id = 'rb-esh1'`
+          )
+        ).rows[0]?.n
+      ).toBe(1)
+      await client.query(sql)
+      expect(await column()).toBe(0)
+      expect(await guardMentionsHash()).toBe(false)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
   // The rollback of the kinds of evidence of an invalidation: with no file of the new kinds the check goes back to the five kinds and the
   // second run finds it done; with one, the first run FAILS and nothing changes (the files a receiver was owed are never deleted).
   describe('20270216100000_fiscal_void_evidence_kinds.rollback.sql', () => {

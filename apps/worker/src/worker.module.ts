@@ -78,6 +78,7 @@ import { PlatformCleanupScheduler } from './schedulers/platform-cleanup.schedule
 import { RemittanceCheckScheduler } from './schedulers/remittance-check.scheduler'
 import { ReportDispatchScheduler } from './schedulers/report-dispatch.scheduler'
 import { RetentionScheduler } from './schedulers/retention.scheduler'
+import { SellerIndexScheduler } from './schedulers/seller-index.scheduler'
 import { ShipmentPollScheduler } from './schedulers/shipment-poll.scheduler'
 import { SnoozeWakeScheduler } from './schedulers/snooze-wake.scheduler'
 import { TokenExpiryScheduler } from './schedulers/token-expiry.scheduler'
@@ -167,6 +168,7 @@ import { WebhooksWorkerModule } from './webhooks/webhooks.module'
     FinanceReconcileScheduler,
     FiscalDeadlinesScheduler,
     CredentialsResealScheduler,
+    SellerIndexScheduler,
     FinanceChainScheduler,
     AnalyticsRollupScheduler,
     ShipmentPollScheduler,

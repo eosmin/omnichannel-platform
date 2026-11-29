@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common'
 
 import { LedgerModule } from '@platform/core/finance-ledger'
-import { CryptoPlatformModule } from '@platform/core/http'
+import { CompliancePlatformModule, CryptoPlatformModule } from '@platform/core/http'
 import { InventoryModule as InventoryEngineModule } from '@platform/core/inventory'
 import { FiscalRuntimeModule } from '@platform/fiscal/runtime'
 
@@ -23,6 +23,7 @@ import { SuppliersService } from './suppliers.service'
 // global ones of the app.
 @Module({
   imports: [
+    CompliancePlatformModule,
     CryptoPlatformModule,
     FiscalRuntimeModule,
     InventoryEngineModule,

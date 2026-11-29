@@ -8,6 +8,7 @@ const validEnv: Record<string, string> = {
   // A deployed environment needs its own (the cases below take it away); the others do not
   CONSENT_HASH_KEY: 'h'.repeat(40),
   UNSUBSCRIBE_TOKEN_KEY: 'u'.repeat(40),
+  SELLER_INDEX_KEY: 'k'.repeat(40),
   CREDENTIALS_ENCRYPTION_KEY: 'a'.repeat(64),
   AWS_ACCESS_KEY_ID: 'key',
   AWS_SECRET_ACCESS_KEY: 'secret',
@@ -894,5 +895,81 @@ describe('METRICS_BEARER_TOKEN, the token of the scraper of /metrics (B5)', () =
         /METRICS_BEARER_TOKEN must be a value of its own/
       )
     }
+  })
+})
+
+describe('SELLER_INDEX_KEY, the key of the blind index of the seller of an excluded-subject purchase (Step 7.2)', () => {
+  const withoutKey: Record<string, string> = Object.fromEntries(
+    Object.entries(validEnv).filter(([name]) => name !== 'SELLER_INDEX_KEY')
+  )
+  const OWN_KEY = 'k'.repeat(40)
+  const deployedWithoutKey: Record<string, string> = {
+    ...withoutKey,
+    RESEND_API_KEY: 're_key',
+    FRONTEND_URL: 'https://app.example.com',
+    WIDGET_SCRIPT_URL: 'https://cdn.example.com/widget.js',
+    TRUST_PROXY_HOPS: '1'
+  }
+  const deployed: Record<string, string> = { ...deployedWithoutKey, SELLER_INDEX_KEY: OWN_KEY }
+
+  it('may be left out outside a deployed environment, and an empty value counts as left out', () => {
+    expect(parseEnv(withoutKey).SELLER_INDEX_KEY).toBeUndefined()
+    expect(parseEnv({ ...withoutKey, SELLER_INDEX_KEY: '' }).SELLER_INDEX_KEY).toBeUndefined()
+  })
+
+  it.each(['staging', 'production'])('is required in %s', nodeEnv => {
+    expect(() => parseEnv({ ...deployedWithoutKey, NODE_ENV: nodeEnv })).toThrow(/SELLER_INDEX_KEY/)
+    expect(() => parseEnv({ ...deployed, NODE_ENV: nodeEnv })).not.toThrow()
+  })
+
+  it('is refused in a deployed environment when it is another secret or the placeholder', () => {
+    for (const value of [
+      withoutKey['JWT_SECRET'] ?? '',
+      withoutKey['CREDENTIALS_ENCRYPTION_KEY'] ?? '',
+      withoutKey['CONSENT_HASH_KEY'] ?? '',
+      withoutKey['UNSUBSCRIBE_TOKEN_KEY'] ?? '',
+      'change-me-to-at-least-32-characters-long-value'
+    ]) {
+      expect(() =>
+        parseEnv({ ...deployed, NODE_ENV: 'production', SELLER_INDEX_KEY: value })
+      ).toThrow(/SELLER_INDEX_KEY/)
+    }
+  })
+
+  it('never puts the value of a refused key in the error', () => {
+    const value = withoutKey['JWT_SECRET'] ?? ''
+    let thrown: unknown
+    try {
+      parseEnv({ ...deployed, NODE_ENV: 'production', SELLER_INDEX_KEY: value })
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).toBeDefined()
+    expect(JSON.stringify(thrown, Object.getOwnPropertyNames(thrown as object))).not.toContain(
+      value
+    )
+  })
+
+  it('is refused when it is a previous key, or another key in another case', () => {
+    const previous = 'p'.repeat(64)
+    expect(() =>
+      parseEnv({
+        ...deployed,
+        NODE_ENV: 'production',
+        CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: previous,
+        SELLER_INDEX_KEY: previous
+      })
+    ).toThrow(/SELLER_INDEX_KEY/)
+    expect(() =>
+      parseEnv({
+        ...deployed,
+        NODE_ENV: 'production',
+        SELLER_INDEX_KEY: (withoutKey['CONSENT_HASH_KEY'] ?? '').toUpperCase()
+      })
+    ).toThrow(/SELLER_INDEX_KEY/)
+  })
+
+  it('takes at least 32 characters', () => {
+    expect(() => parseEnv({ ...validEnv, SELLER_INDEX_KEY: 'short' })).toThrow(/SELLER_INDEX_KEY/)
   })
 })

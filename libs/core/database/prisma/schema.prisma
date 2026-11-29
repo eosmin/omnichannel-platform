@@ -2977,6 +2977,7 @@ model ExcludedSubjectPurchase {
   purchasedOn            DateTime @map("purchased_on") @db.Date
   sellerDocumentType     String   @map("seller_document_type")
   sellerEncrypted        Bytes    @map("seller_encrypted") // the number of the identity document and the name, sealed with the platform key
+  sellerDocumentHash     String?  @map("seller_document_hash") // `<key id>:<HMAC>` of the document (the blind index of SELLER_INDEX_KEY); NULL until the sweep makes it
   documentSeries         String?  @map("document_series")
   generationCode         String?  @map("generation_code")
   amountCents            Int      @map("amount_cents")
@@ -2997,6 +2998,7 @@ model ExcludedSubjectPurchase {
   // The partial unique index on the code of generation and the index of the month are raw SQL of the migration
   @@unique([organizationId, id])
   @@unique([organizationId, clientKey])
+  @@index([organizationId, sellerDocumentHash], map: "excluded_subject_purchases_org_seller_hash_idx")
   @@map("excluded_subject_purchases")
 }
 

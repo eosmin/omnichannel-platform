@@ -323,6 +323,10 @@ export const CookieConsentLimits = {
 // derived from the signing secret where none is set. Made by `CompliancePlatformModule`; the token lives here so that what uses it imports no env.
 export const COOKIE_CONSENT_HASH_KEY = Symbol('COOKIE_CONSENT_HASH_KEY')
 
+// The key of the blind index of the seller of a purchase from an excluded subject (a `SellerIndexKey`, see `seller-index.ts`): `SELLER_INDEX_KEY`,
+// or one derived from the signing secret where none is set (a deployed environment is refused without it). Made by `CompliancePlatformModule`.
+export const SELLER_INDEX_KEY = Symbol('SELLER_INDEX_KEY')
+
 // Whether the daily cleanup deletes the old answers to the cookie banner (`COOKIE_CONSENT_RETENTION_ENABLED`, off by default): the sweep
 // destroys evidence of consent for good, so the owner decides the window and turns it on. Made by `CompliancePlatformModule`.
 export const COOKIE_CONSENT_RETENTION_ENABLED = Symbol('COOKIE_CONSENT_RETENTION_ENABLED')
