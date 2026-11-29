@@ -143,12 +143,13 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
       },
       takeTurn: (environment, user, password) => {
         const id = idOf(environment, user, password)
-        if (turns.has(id)) return Promise.resolve(false)
+        if (turns.has(id)) return Promise.resolve(null)
         turns.add(id)
-        return Promise.resolve(true)
+        return Promise.resolve(`token:${id}`)
       },
-      endTurn: (environment, user, password) => {
-        turns.delete(idOf(environment, user, password))
+      endTurn: (environment, user, password, token) => {
+        const id = idOf(environment, user, password)
+        if (token === `token:${id}`) turns.delete(id)
         return Promise.resolve()
       }
     }
@@ -174,7 +175,7 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
     return { auth, calls: () => calls }
   }
   const idle: Pick<LoginRefusalMemory, 'takeTurn' | 'endTurn'> = {
-    takeTurn: () => Promise.resolve(true),
+    takeTurn: () => Promise.resolve('token'),
     endTurn: () => Promise.resolve()
   }
 
@@ -235,7 +236,7 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
     const stuck: LoginRefusalMemory = {
       refusedFor: () => Promise.resolve(0),
       refuse: () => Promise.resolve(),
-      takeTurn: () => Promise.resolve(false),
+      takeTurn: () => Promise.resolve(null),
       endTurn: () => {
         freed += 1
         return Promise.resolve()
@@ -247,6 +248,27 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
       token: 'Bearer abc'
     })
     expect(freed).toBe(0)
+  })
+
+  it('reads the refusal once more after a wait with no turn, and never sends a password that was refused meanwhile', async () => {
+    let reads = 0
+    const lateRefusal: LoginRefusalMemory = {
+      // nothing is refused during the wait; the refusal is written in its last moments, and the last read finds it
+      refusedFor: () => {
+        reads += 1
+        return Promise.resolve(
+          reads > Math.ceil(2000 / SvAuthentication.TURN_POLL_MS) ? 600_000 : 0
+        )
+      },
+      refuse: () => Promise.resolve(),
+      takeTurn: () => Promise.resolve(null),
+      endTurn: () => Promise.resolve()
+    }
+    const only = node(ok, lateRefusal)
+    expect(await only.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)).toEqual({
+      kind: 'rejected'
+    })
+    expect(only.calls()).toBe(0)
   })
 
   it('keeps a refusal learned from others only for what is left of it', async () => {
@@ -328,7 +350,7 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
     const stuck: LoginRefusalMemory = {
       refusedFor: () => new Promise<number>(() => undefined),
       refuse: () => new Promise<void>(() => undefined),
-      takeTurn: () => new Promise<boolean>(() => undefined),
+      takeTurn: () => new Promise<string | null>(() => undefined),
       endTurn: () => new Promise<void>(() => undefined)
     }
     const only = node(ok, stuck)

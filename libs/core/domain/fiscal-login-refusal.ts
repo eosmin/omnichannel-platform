@@ -15,15 +15,22 @@ export interface LoginRefusalMemory {
     ttlMs: number
   ): Promise<void>
   // One process at a time sends a login of the same credentials: the authority counts every wrong one, and the refusal is known only after the
-  // answer. True when this process got the turn (it ends by itself after `ttlMs` if the process dies); false when another holds it. May reject.
+  // answer. The token of the turn when this process got it (it ends by itself after `ttlMs` if the process dies); null when another holds it.
+  // May reject.
   takeTurn(
     environment: FiscalEnvironment,
     user: string,
     password: string,
     ttlMs: number
-  ): Promise<boolean>
-  // Gives the turn back. May reject (the turn then ends by itself).
-  endTurn(environment: FiscalEnvironment, user: string, password: string): Promise<void>
+  ): Promise<string | null>
+  // Gives the turn back, only if it is still the one of this token: a call that outlived its turn must not free the turn of another process.
+  // May reject (the turn then ends by itself).
+  endTurn(
+    environment: FiscalEnvironment,
+    user: string,
+    password: string,
+    token: string
+  ): Promise<void>
 }
 
 export const FiscalLoginRefusal = {

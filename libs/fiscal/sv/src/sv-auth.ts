@@ -117,27 +117,40 @@ export class SvAuthenticator {
     const turnMs = this.options.timeoutMs + SvAuthentication.TURN_MARGIN_MS
     const asks = Math.ceil(turnMs / SvAuthentication.TURN_POLL_MS)
     const sleep = this.options.sleep ?? defaultSleep
-    let held = false
+    let token: string | null = null
+    let unknown = false
     for (let ask = 0; ask < asks; ask += 1) {
       const left = await this.refusedLeft(refusals, environment, nit, password)
-      if (left > 0) {
-        // Kept here for what is left of the shared entry, no longer: if the shared memory goes down within the window this process still never sends
-        // the refused password, and when the shared entry ends so does this copy
-        this.refused.set(key, this.options.now() + left)
-        return { kind: 'rejected' }
-      }
+      if (left > 0) return this.rejectedFor(key, left)
       const turn = await this.askTurn(refusals, environment, nit, password, turnMs)
-      if (turn !== 'busy') {
-        held = turn === 'taken'
+      if (turn.kind === 'unknown') {
+        unknown = true
+        break
+      }
+      if (turn.kind === 'taken') {
+        token = turn.token
         break
       }
       await sleep(SvAuthentication.TURN_POLL_MS)
     }
+    // The wait ended without a turn (the one that held it never freed it): its refusal may have been written in the last moments, so it is read
+    // once more before this process sends the login without a turn
+    if (token === null && !unknown) {
+      const left = await this.refusedLeft(refusals, environment, nit, password)
+      if (left > 0) return this.rejectedFor(key, left)
+    }
     try {
       return await this.request(key, environment, nit, password)
     } finally {
-      if (held) await this.giveTurnBack(refusals, environment, nit, password)
+      if (token !== null) await this.giveTurnBack(refusals, environment, nit, password, token)
     }
+  }
+
+  // Kept here for what is left of the shared entry, no longer: if the shared memory goes down within the window this process still never sends the
+  // refused password, and when the shared entry ends so does this copy
+  private rejectedFor(key: string, left: number): SvLogin {
+    this.refused.set(key, this.options.now() + left)
+    return { kind: 'rejected' }
   }
 
   private async refusedLeft(
@@ -160,13 +173,12 @@ export class SvAuthenticator {
     nit: string,
     password: string,
     turnMs: number
-  ): Promise<'taken' | 'busy' | 'unknown'> {
+  ): Promise<{ kind: 'taken'; token: string } | { kind: 'busy' } | { kind: 'unknown' }> {
     try {
-      return (await withinTime(refusals.takeTurn(environment, nit, password, turnMs)))
-        ? 'taken'
-        : 'busy'
+      const token = await withinTime(refusals.takeTurn(environment, nit, password, turnMs))
+      return token === null ? { kind: 'busy' } : { kind: 'taken', token }
     } catch {
-      return 'unknown'
+      return { kind: 'unknown' }
     }
   }
 
@@ -174,10 +186,11 @@ export class SvAuthenticator {
     refusals: LoginRefusalMemory,
     environment: FiscalEnvironment,
     nit: string,
-    password: string
+    password: string,
+    token: string
   ): Promise<void> {
     try {
-      await withinTime(refusals.endTurn(environment, nit, password))
+      await withinTime(refusals.endTurn(environment, nit, password, token))
     } catch {
       // The turn ends by itself
     }
