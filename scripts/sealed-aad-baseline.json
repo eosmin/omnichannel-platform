@@ -1,17 +1,5 @@
 {
-  "apps/api/src/modules/carriers/carrier-connections.service.ts": {
-    "code": 4,
-    "comment": 0
-  },
-  "apps/api/src/modules/plugins/plugin-setup-exchange.service.ts": {
-    "code": 1,
-    "comment": 0
-  },
   "apps/api/src/modules/purchases/excluded-subject-purchases.service.ts": {
-    "code": 1,
-    "comment": 0
-  },
-  "libs/channels/remote/src/remote-command-secret.ts": {
     "code": 1,
     "comment": 0
   },

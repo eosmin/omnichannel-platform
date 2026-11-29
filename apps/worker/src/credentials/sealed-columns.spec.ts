@@ -75,16 +75,16 @@ describe('the sealed columns of the schema', () => {
 const BOUND_COLUMNS = [
   'Webhook.secret',
   'ChannelConnection.credentials',
+  'CarrierConnection.credentials',
+  'CarrierConnection.webhookSecret',
+  'PluginInstallation.webhookSecret',
+  'PluginInstallation.commandSecret',
+  'PluginInstallation.commandSecretPrevious',
   'Invitation.emailOutbox',
   'DataSubjectRequest.resultPasswordSealed',
   'DataSubjectRequest.sellerIdentityProofSealed'
 ]
 const PENDING_BINDING: Record<string, string> = {
-  'CarrierConnection.credentials': 'S18-PR2b',
-  'CarrierConnection.webhookSecret': 'S18-PR2b',
-  'PluginInstallation.webhookSecret': 'S18-PR2b',
-  'PluginInstallation.commandSecret': 'S18-PR2b',
-  'PluginInstallation.commandSecretPrevious': 'S18-PR2b',
   'DataSubjectRequest.notifyToEncrypted': 'S18-PR2b',
   'CustomerFiscalData.dataEncrypted': 'S18-PR3',
   'FiscalIssuer.credentialsEncrypted': 'S18-PR3',

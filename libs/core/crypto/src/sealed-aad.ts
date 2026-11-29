@@ -15,6 +15,17 @@ export const SealedPurposes = {
   // The token a person got from a provider while a connection is being made, kept in the cache until the connection is finished (no row: the
   // row id is the id of the session)
   CHANNEL_OAUTH_SESSION: 'channel_oauth.session',
+  // The credentials, and the secret that signs the status pushes, of a connection of a carrier of a store (CarrierConnection)
+  CARRIER_CONNECTION_CREDENTIALS: 'carrier_connection.credentials',
+  CARRIER_CONNECTION_WEBHOOK_SECRET: 'carrier_connection.webhook_secret',
+  // The secret that signs what is sent to the endpoint of a plugin (PluginInstallation.webhookSecret)
+  PLUGIN_INSTALLATION_WEBHOOK_SECRET: 'plugin_installation.webhook_secret',
+  // The secret that signs the commands to a remote channel: ONE purpose for `commandSecret` and `commandSecretPrevious`, because a rotation copies the
+  // bytes of the first to the second inside the same row (`PluginCommandSecretService`). The two secrets of one installation are therefore not told
+  // apart from each other (only from every other row, store and column)
+  PLUGIN_INSTALLATION_COMMAND_SECRET: 'plugin_installation.command_secret',
+  // The request that the public form of the data requests queues for the worker (it lives in the queue only: no row, no tenant, so the purpose alone)
+  DSR_INTAKE_JOB: 'dsr_intake.job',
   // The proof of identity a reviewer wrote when opening the request for a seller's data (DataSubjectRequest.sellerIdentityProofSealed)
   DSR_SELLER_PROOF: 'dsr-seller.proof'
 } as const
@@ -38,3 +49,16 @@ export function sealedAad(purpose: SealedPurpose, scopeId: string, rowId: string
 export function channelCredentialsAad(storeId: string, connectionRowId: string): string {
   return sealedAad(SealedPurposes.CHANNEL_CONNECTION_CREDENTIALS, storeId, connectionRowId)
 }
+
+// The same for the other columns bound by the switch: one function each, so that no call site writes the purpose
+export const carrierCredentialsAad = (storeId: string, connectionId: string): string =>
+  sealedAad(SealedPurposes.CARRIER_CONNECTION_CREDENTIALS, storeId, connectionId)
+export const carrierWebhookSecretAad = (storeId: string, connectionId: string): string =>
+  sealedAad(SealedPurposes.CARRIER_CONNECTION_WEBHOOK_SECRET, storeId, connectionId)
+export const pluginWebhookSecretAad = (storeId: string, installationId: string): string =>
+  sealedAad(SealedPurposes.PLUGIN_INSTALLATION_WEBHOOK_SECRET, storeId, installationId)
+export const pluginCommandSecretAad = (storeId: string, installationId: string): string =>
+  sealedAad(SealedPurposes.PLUGIN_INSTALLATION_COMMAND_SECRET, storeId, installationId)
+// The job of the intake of a data request has no row and no tenant yet: it is bound to its purpose alone (a sealed address of a column does not pass
+// for a job, nor the other way round)
+export const dsrIntakeJobAad = (): string => SealedPurposes.DSR_INTAKE_JOB

@@ -9,7 +9,11 @@ import {
   DecryptionFailure,
   SealedPurposes,
   sealedAad,
-  channelCredentialsAad
+  carrierCredentialsAad,
+  carrierWebhookSecretAad,
+  channelCredentialsAad,
+  pluginCommandSecretAad,
+  pluginWebhookSecretAad
 } from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
@@ -75,6 +79,10 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
   let invitationAad = ''
   let webhookAad = ''
   let connectionAad = ''
+  let carrierAad = ''
+  let carrierWebhookAad = ''
+  let pluginWebhookAad = ''
+  let commandAad = ''
 
   beforeAll(async () => {
     owner = ownerClient()
@@ -95,6 +103,10 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     invitationAad = invitationOutboxAad(a, ids.invitation)
     webhookAad = sealedAad(SealedPurposes.WEBHOOK_SECRET, a, ids.webhook)
     connectionAad = channelCredentialsAad(a, ids.connection)
+    carrierAad = carrierCredentialsAad(a, ids.carrier)
+    carrierWebhookAad = carrierWebhookSecretAad(a, ids.carrier)
+    pluginWebhookAad = pluginWebhookSecretAad(a, ids.installation)
+    commandAad = pluginCommandSecretAad(a, ids.installation)
     const b = ctx.storeB.id
     ids.otherConnection = (
       await createChannelConnection(owner, { storeId: b, channelType: `${prefix}-chan-b` })
@@ -308,11 +320,11 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     expect(json('webhook', webhookAad)).toEqual({ secret: SECRET })
     expect(() => newCipher.open(rows['webhook'] as Uint8Array)).toThrow()
     expect(json('connection', connectionAad)).toEqual({ token: SECRET })
-    expect(json('carrier')).toEqual({ apiKey: SECRET })
-    expect(json('carrierWebhook')).toEqual({ secret: SECRET })
-    expect(json('pluginWebhook')).toEqual({ secret: SECRET })
-    expect(json('command')).toEqual({ secret: SECRET })
-    expect(json('commandPrevious')).toEqual({ secret: SECRET })
+    expect(json('carrier', carrierAad)).toEqual({ apiKey: SECRET })
+    expect(json('carrierWebhook', carrierWebhookAad)).toEqual({ secret: SECRET })
+    expect(json('pluginWebhook', pluginWebhookAad)).toEqual({ secret: SECRET })
+    expect(json('command', commandAad)).toEqual({ secret: SECRET })
+    expect(json('commandPrevious', commandAad)).toEqual({ secret: SECRET })
     expect(json('invitation', invitationAad)).toEqual({ template: 't', to: ADDRESS })
     expect(newCipher.openText(rows['request'] as Uint8Array)).toBe(ADDRESS)
     expect(

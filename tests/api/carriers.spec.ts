@@ -3,7 +3,11 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import {
+  carrierCredentialsAad,
+  carrierWebhookSecretAad,
+  CredentialCipher
+} from '@platform/core/crypto'
 import { PrismaService, type PrismaTransaction } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -635,9 +639,18 @@ describe('Settings → Carriers: the connections of a store', () => {
       // What the platform opens for a call is what was given
       const cipher = app.get(CredentialCipher, { strict: false })
       expect(buildCarrierContext(row, cipher).credentials).toEqual({ apiKey: FAKE_CARRIER_API_KEY })
-      expect(cipher.open(row.webhookSecret ?? new Uint8Array())).toEqual({
+      expect(
+        cipher.open(
+          row.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(row.storeId, row.id)
+        )
+      ).toEqual({
         secret: body.webhookSecret
       })
+      // The switch of the binding is on in the suites: both are bound to their store and row (format 2)
+      expect((row.credentials ?? new Uint8Array())[0]).toBe(2)
+      expect((row.webhookSecret ?? new Uint8Array())[0]).toBe(2)
+      expect(() => cipher.open(row.webhookSecret ?? new Uint8Array())).toThrow()
     })
 
     it('seeds the services of the catalog and the statuses the carrier documents', async () => {
@@ -1132,6 +1145,125 @@ describe('Settings → Carriers: the connections of a store', () => {
       const revoked = await asAdminB().post(ApiRoutes.plugins.revoke(installationId)).send({})
       expect(revoked.status).toBe(NOT_FOUND)
       expect((await read(mine.id)).status).toBe(CarrierConnectionStatus.ACTIVE)
+    })
+  })
+  describe('the binding of the secrets of a connection to its row (Step 7.3-S18)', () => {
+    const bytesOf = async (id: string) => {
+      const row = await owner.carrierConnection.findUniqueOrThrow({ where: { id } })
+      return { credentials: row.credentials?.[0], webhookSecret: row.webhookSecret?.[0] }
+    }
+
+    it('writes the credentials and the secret bound (format 2) on a connect, an update of the credentials and a new secret, when the switch is on', async () => {
+      const body = made(await external())
+      expect(await bytesOf(body.id)).toEqual({ credentials: 2, webhookSecret: 2 })
+      const updated = await asAdmin()
+        .patch(ApiRoutes.carriers.byId(body.id))
+        .send({ credentials: { apiKey: `${FAKE_CARRIER_API_KEY}-2` } })
+      expect(updated.status).toBe(OK)
+      expect(await bytesOf(body.id)).toEqual({ credentials: 2, webhookSecret: 2 })
+      const cipher = app.get(CredentialCipher, { strict: false })
+      // What the update wrote opens with the data of THIS row (store and id, in that order), and not with the data of another row
+      const afterUpdate = await owner.carrierConnection.findUniqueOrThrow({
+        where: { id: body.id }
+      })
+      expect(
+        cipher.open(
+          afterUpdate.credentials ?? new Uint8Array(),
+          carrierCredentialsAad(afterUpdate.storeId, afterUpdate.id)
+        )
+      ).toEqual({ apiKey: `${FAKE_CARRIER_API_KEY}-2` })
+      expect(() =>
+        cipher.open(
+          afterUpdate.credentials ?? new Uint8Array(),
+          carrierCredentialsAad(afterUpdate.id, afterUpdate.storeId)
+        )
+      ).toThrow()
+      const rotated = await asAdmin().post(ApiRoutes.carriers.webhookSecret(body.id))
+      expect(rotated.status).toBe(OK)
+      expect(await bytesOf(body.id)).toEqual({ credentials: 2, webhookSecret: 2 })
+      // The new secret opens with the data of this row, and it is the one that was handed out
+      const afterRotation = await owner.carrierConnection.findUniqueOrThrow({
+        where: { id: body.id }
+      })
+      expect(
+        cipher.open(
+          afterRotation.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(afterRotation.storeId, afterRotation.id)
+        )
+      ).toEqual({ secret: (rotated.body as { webhookSecret: string }).webhookSecret })
+      expect(() =>
+        cipher.open(
+          afterRotation.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(afterRotation.id, afterRotation.storeId)
+        )
+      ).toThrow()
+    })
+
+    it('does not open the credentials or the secret copied to the row of another connection', async () => {
+      const first = made(await external())
+      const second = made(await external())
+      const donor = await owner.carrierConnection.findUniqueOrThrow({ where: { id: first.id } })
+      const cipher = app.get(CredentialCipher, { strict: false })
+      const target = await owner.carrierConnection.findUniqueOrThrow({ where: { id: second.id } })
+      expect(() =>
+        buildCarrierContext({ ...target, credentials: donor.credentials }, cipher)
+      ).toThrow()
+      expect(() =>
+        cipher.open(
+          donor.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(target.storeId, target.id)
+        )
+      ).toThrow()
+    })
+  })
+
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1 with no data to check, so a
+  // replica of the build before can still open it. This app has a cipher of its own with the switch off.
+  describe('with the switch of the binding off', () => {
+    let onApp: INestApplication
+    let onFake: FakeCarrier
+    const offCipher = new CredentialCipher(Buffer.alloc(32, 7))
+
+    beforeAll(async () => {
+      onApp = app
+      onFake = fake
+      app = await createTestApp([], builder =>
+        builder.overrideProvider(CredentialCipher).useValue(offCipher)
+      )
+      fake = buildFakeCarrier({ id: CarrierId.FORZA, webhook: true, fetchStatus: true })
+      app.get(CarrierRegistry, { strict: false }).register(fake.plugin)
+    })
+    afterAll(async () => {
+      await app.close()
+      app = onApp
+      fake = onFake
+    })
+
+    it('writes the credentials and the secret without data (format 1) on a connect, an update and a new secret, and they open with the data or without it', async () => {
+      const body = made(await external())
+      const rowOf = () => owner.carrierConnection.findUniqueOrThrow({ where: { id: body.id } })
+      let row = await rowOf()
+      expect([row.credentials?.[0], row.webhookSecret?.[0]]).toEqual([1, 1])
+      expect(offCipher.open(row.webhookSecret ?? new Uint8Array())).toEqual({
+        secret: body.webhookSecret
+      })
+      expect(buildCarrierContext(row, offCipher).credentials).toEqual({
+        apiKey: FAKE_CARRIER_API_KEY
+      })
+
+      expect(
+        (
+          await asAdmin()
+            .patch(ApiRoutes.carriers.byId(body.id))
+            .send({ credentials: { apiKey: `${FAKE_CARRIER_API_KEY}-2` } })
+        ).status
+      ).toBe(OK)
+      row = await rowOf()
+      expect(row.credentials?.[0]).toBe(1)
+
+      expect((await asAdmin().post(ApiRoutes.carriers.webhookSecret(body.id))).status).toBe(OK)
+      row = await rowOf()
+      expect(row.webhookSecret?.[0]).toBe(1)
     })
   })
 })
