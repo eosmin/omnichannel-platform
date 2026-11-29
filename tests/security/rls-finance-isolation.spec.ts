@@ -717,3 +717,68 @@ describe('row-level security, the books of an organization (phase 4)', () => {
     })
   })
 })
+
+// What a role of the application can do with SQL of its own on what a remittance cleared (4B.8b-2c): read and add through the books, and nothing
+// else. The privileges are asked of the catalog and the statements are run as the application role itself (not as the owner, which the triggers also
+// stop), so a REVOKE that goes missing, or a trigger that is not bound, fails here.
+describe('the settlements of the lines of the remittances: what an application role can do', () => {
+  const urls = connectionUrls()
+  const TABLE = 'cod_remittance_line_settlements'
+  const clients: pg.Client[] = []
+  const connect = async (url: string): Promise<pg.Client> => {
+    const client = new pg.Client({ connectionString: url })
+    await client.connect()
+    clients.push(client)
+    return client
+  }
+  afterAll(async () => {
+    await Promise.all(clients.map(client => client.end()))
+  })
+
+  it('holds no privilege to change, remove or empty it, for the application and for the worker', async () => {
+    const owner = await connect(urls.owner)
+    for (const role of [DatabaseRoles.APP, DatabaseRoles.WORKER]) {
+      for (const privilege of ['UPDATE', 'DELETE', 'TRUNCATE']) {
+        const { rows } = await owner.query<{ held: boolean }>(
+          'SELECT has_table_privilege($1, $2, $3) AS held',
+          [role, TABLE, privilege]
+        )
+        expect({ role, privilege, held: rows[0]?.held }).toEqual({ role, privilege, held: false })
+      }
+    }
+  })
+
+  it('refuses a statement of the application role that changes, removes or empties it', async () => {
+    const app = await connect(urls.app)
+    for (const statement of [
+      `UPDATE ${TABLE} SET cleared_cents = 0`,
+      `DELETE FROM ${TABLE}`,
+      `TRUNCATE ${TABLE}`
+    ]) {
+      await app.query('BEGIN')
+      await expect(app.query(statement)).rejects.toMatchObject({ code: '42501' })
+      await app.query('ROLLBACK')
+    }
+  })
+
+  it('refuses a row the application role writes that is not the one of the confirmation of a line', async () => {
+    const app = await connect(urls.app)
+    await app.query('BEGIN')
+    await expect(
+      app.query(
+        `INSERT INTO ${TABLE} (id, organization_id, store_id, remittance_id, line_id, shipment_id, entry_id, reported_cents, deducted_cents, cleared_cents, kept_fee)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 1, 0, 1, false)`,
+        [
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+          randomUUID(),
+          randomUUID()
+        ]
+      )
+    ).rejects.toThrow(/COD_REMITTANCE_LINE_SETTLEMENT_UNBOUND/u)
+    await app.query('ROLLBACK')
+  })
+})

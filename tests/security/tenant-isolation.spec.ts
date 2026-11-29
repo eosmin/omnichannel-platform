@@ -1357,7 +1357,6 @@ const resources: IsolationResource[] = [
       remittanceOfLine.set(row.id, remittance.id)
       return { id: row.id }
     },
-    scope: 'organization',
     readPath: id => ApiRoutes.remittances.byId(remittanceOfLine.get(id) ?? id),
     untouched: async (owner, id) =>
       (await owner.codRemittanceLineSettlement.count({
