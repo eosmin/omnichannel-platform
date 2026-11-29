@@ -15,7 +15,9 @@ import {
   type ExcludedSubjectPurchasePageView,
   type ExcludedSubjectPurchaseView,
   fetchExcludedSubjectPurchasePage,
-  QueryKeys
+  QueryKeys,
+  voidExcludedSubjectPurchase,
+  type VoidExcludedSubjectPurchaseInput
 } from '@platform/api-client'
 
 import { apiClient } from '../api'
@@ -45,6 +47,26 @@ export function useCreateExcludedSubjectPurchase(
     // The body holds the name and the document of a natural person: the cache forgets the mutation (and its variables) the moment it ends
     gcTime: 0,
     // Returned, so the mutation settles after the list has been read again
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.excludedSubject(storeId) })
+  })
+}
+
+// Voiding a record is final. The mutation is forgotten the moment it ends (its variables hold only closed-list reasons, but nothing of a
+// record outlives the screen), and it never retries by itself: a refusal of permission or of state does not change by asking again
+export function useVoidExcludedSubjectPurchase(
+  storeId: string
+): UseMutationResult<
+  ExcludedSubjectPurchaseView,
+  Error,
+  { id: string; input: VoidExcludedSubjectPurchaseInput }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: VoidExcludedSubjectPurchaseInput }) =>
+      voidExcludedSubjectPurchase(apiClient, storeId, id, input),
+    gcTime: 0,
+    retry: false,
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.excludedSubject(storeId) })
   })

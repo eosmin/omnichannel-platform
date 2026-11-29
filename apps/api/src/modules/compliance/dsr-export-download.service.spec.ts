@@ -27,7 +27,8 @@ const SIGNED = 'https://bucket.test/signed?sig=abc'
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64)
+  encryptionKeyHex: 'a'.repeat(64),
+  bindSealed: false
 }
 const FOUND = { id: 'req-1', store_id: 'store-1', organization_id: 'org-1' }
 

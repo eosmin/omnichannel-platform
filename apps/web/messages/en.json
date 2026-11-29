@@ -7974,7 +7974,7 @@
           "excluded_subject_key_reused": "This send was already used for a different purchase. Edit the form again and send it once more.",
           "excluded_subject_generation_code_in_use": "That electronic invoice is already recorded in another purchase. It cannot be declared twice.",
           "purchase_record_voided": "This purchase was already voided and cannot be voided or invoiced again. To correct it, record the purchase again with a new send.",
-          "purchase_has_live_invoice": "This purchase still has an invoice that is not voided. Void the invoice first, then void the purchase.",
+          "purchase_has_live_invoice": "This purchase has an excluded-subject invoice that is not voided. If the invoice was issued, void it first and then the purchase. If it was refused, there is no way to give it up from here: ask support or the accountant.",
           "purchase_record_exported": "A monthly annex already declared this purchase. Voiding it needs a rectification, which only someone who manages the fiscal documents of every store can make."
         },
         "rules": {
@@ -7987,6 +7987,48 @@
           "operation_type_invalid": "The type of operation is not accepted.",
           "classification_invalid": "The class, the sector and the type of cost do not go together. Check the three codes."
         },
+        "void": {
+          "title": "Void the purchase",
+          "description": "Purchase of {day}. Choose why it is voided.",
+          "effectTitle": "What happens when you void",
+          "effect": {
+            "final": "Voiding is final: it cannot be undone and the reason cannot be changed.",
+            "invoice": "If the purchase has an excluded-subject invoice, that invoice is voided first.",
+            "newKey": "To correct it, record the purchase again with a new send: repeating the same send returns the voided purchase."
+          },
+          "reason": {
+            "label": "Reason for voiding",
+            "none": "Choose a reason",
+            "required": "Choose the reason for voiding."
+          },
+          "reasons": {
+            "data_entry_error": "Data entry error",
+            "supplier_correction": "The seller corrected the document",
+            "accountant_instruction": "Accountant's instruction",
+            "correction": "Voided to record it again correctly",
+            "operation_rescinded": "The operation was rescinded"
+          },
+          "rectify": {
+            "notice": "This purchase was already in the exported annex of {months}. Voiding it requires a rectification.",
+            "who": "Only someone who manages the fiscal documents of every store can rectify.",
+            "effect": "Those months are exported again without this purchase, and the next export of each one will say it changed since it was exported.",
+            "reason": {
+              "label": "Reason for the rectification",
+              "none": "Choose a reason",
+              "required": "Choose the reason for the rectification."
+            },
+            "reasons": {
+              "data_entry_error": "Data entry error",
+              "supplier_correction": "The seller corrected the document",
+              "accountant_instruction": "Accountant's instruction"
+            },
+            "submit": "Rectify and void"
+          },
+          "submit": "Void the purchase",
+          "cancel": "Cancel",
+          "done": "The purchase was voided.",
+          "forbidden": "You do not have permission to void this purchase."
+        },
         "list": {
           "title": "Recorded purchases",
           "loading": "Loading the purchases…",
@@ -7998,6 +8040,8 @@
           "incomeTax": "Income tax",
           "vat": "VAT",
           "refreshFailed": "The list could not be refreshed. Try again in a moment.",
+          "voided": "Voided: {reason} ({date})",
+          "voidAction": "Void",
           "loadMore": "Load more"
         }
       }
@@ -8578,6 +8622,21 @@
         },
         "providersError": "The data of the provider could not be read.",
         "retry": "Try again",
+        "rectify": {
+          "notice": "The purchase of this invoice was already in the exported annex of {months}. Voiding the invoice requires a rectification.",
+          "who": "Only someone who manages the fiscal documents of every store can rectify.",
+          "effect": "Those months are exported again, and the next export of each one will say the document changed since it was exported.",
+          "reason": {
+            "label": "Reason for the rectification",
+            "none": "Choose a reason",
+            "required": "Choose the reason for the rectification."
+          },
+          "reasons": {
+            "data_entry_error": "Data entry error",
+            "supplier_correction": "The seller corrected the document",
+            "accountant_instruction": "Accountant's instruction"
+          }
+        },
         "refusals": {
           "void_deadline_passed": "The time to invalidate this document is over.",
           "void_not_allowed": "This type of document cannot be invalidated.",
@@ -8878,7 +8937,7 @@
           "annex_excluded_subject_amounts": "{count, plural, one {# purchase from an excluded subject of this month has an amount or a VAT withheld that the file cannot hold.} other {# purchases from excluded subjects of this month have an amount or a VAT withheld that the file cannot hold.}}",
           "annex_excluded_subject_classification": "{count, plural, one {# purchase from an excluded subject of this month has a type of operation, classification, sector or type of cost that the loader does not accept together.} other {# purchases from excluded subjects of this month have a type of operation, classification, sector or type of cost that the loader does not accept together.}}",
           "oneAtATime": "The file names one cause at a time: after you fix this one, another may show up.",
-          "whatToDoExcludedSubject": "Open the purchases from excluded subjects and find these ones by id. A purchase of that list cannot be changed or voided from here yet, so give these ids to whoever supports the platform, and ask for the file again once it is fixed.",
+          "whatToDoExcludedSubject": "Open the purchases from excluded subjects and find these ones by id. A purchase on that list is not edited: if it is wrong, void it from there (it is final) and record it again with a new submission. Then ask for the file again.",
           "excludedSubjectLink": "Go to the purchases from excluded subjects",
           "firstIds": "The first {shown} receipts, by id:",
           "whatToDo": "Open the purchases, complete the document of each of these receipts (or mark it as left out when it credits no tax) and ask for the file again.",

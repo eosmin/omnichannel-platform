@@ -75,8 +75,8 @@ export class UnreadableSecret extends Error {
   }
 }
 
-// `aad` is the data the secret was sealed against, when its column is bound to its row (the secret of a webhook of a store is; the one of a
-// plugin installation is not yet)
+// `aad` is the data the secret was sealed against: both the secret of a webhook of a store and the one of a plugin installation are bound to their
+// row (a value sealed before the binding opens without it)
 export function openSecret(cipher: CredentialCipher, sealed: Uint8Array, aad?: string): string {
   let secret: unknown
   try {

@@ -2,7 +2,7 @@ import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@ne
 import type { Redis } from 'ioredis'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, pluginCommandSecretAad } from '@platform/core/crypto'
 import {
   JobContext,
   JobContextError,
@@ -192,7 +192,12 @@ export class RemoteChannelSync implements RemoteSecretSource, OnModuleInit, OnMo
             status: { in: [...statuses] },
             plugin: { status: PluginStatus.APPROVED }
           },
-          select: { commandSecret: true, commandSecretPrevious: true, commandSecretRotatedAt: true }
+          select: {
+            id: true,
+            commandSecret: true,
+            commandSecretPrevious: true,
+            commandSecretRotatedAt: true
+          }
         })
       )
       // A store deleted while the call was on its way has no installation left
@@ -203,7 +208,8 @@ export class RemoteChannelSync implements RemoteSecretSource, OnModuleInit, OnMo
     if (row?.commandSecret == null) return null
     try {
       const open = (sealed: Uint8Array): string => {
-        const secret = this.cipher.openRotating(sealed).credentials[COMMAND_SECRET_FIELD]
+        const secret = this.cipher.openRotating(sealed, pluginCommandSecretAad(storeId, row.id))
+          .credentials[COMMAND_SECRET_FIELD]
         if (typeof secret !== 'string' || secret === '') throw new Error('not a secret')
         return secret
       }

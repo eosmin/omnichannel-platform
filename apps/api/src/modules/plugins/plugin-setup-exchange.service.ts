@@ -3,7 +3,12 @@ import { Injectable } from '@nestjs/common'
 import { newCommandSecret, RemoteChannelSync, sealCommandSecret } from '@platform/channels/remote'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher, generateToken, hashToken } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  generateToken,
+  hashToken,
+  pluginWebhookSecretAad
+} from '@platform/core/crypto'
 import {
   JobContext,
   JobContextGoneError,
@@ -115,7 +120,12 @@ export class PluginSetupExchangeService {
             ...(commandSecret === null
               ? {}
               : {
-                  commandSecret: sealCommandSecret(this.cipher, commandSecret),
+                  commandSecret: sealCommandSecret(
+                    this.cipher,
+                    commandSecret,
+                    record.storeId,
+                    installation.id
+                  ),
                   commandSecretPrevious: null,
                   commandSecretRotatedAt: null
                 }),
@@ -124,7 +134,10 @@ export class PluginSetupExchangeService {
             webhookSecret:
               installation.webhookEndpoint === null
                 ? null
-                : this.cipher.seal({ secret: webhookSecret }),
+                : this.cipher.sealBindable(
+                    { secret: webhookSecret },
+                    pluginWebhookSecretAad(record.storeId, installation.id)
+                  ),
             webhookConsecutiveFailures: 0,
             webhookLastFailureAt: null,
             webhookDisabledAt: null
