@@ -59,8 +59,12 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       empty
     }
   }
-  const make = (prisma: unknown, cipher: CredentialCipher): CredentialsResealService =>
-    new CredentialsResealService(prisma as never, cipher, audit as never, logger)
+  const make = (
+    prisma: unknown,
+    cipher: CredentialCipher,
+    bindStored = true
+  ): CredentialsResealService =>
+    new CredentialsResealService(prisma as never, cipher, audit as never, logger, bindStored)
 
   beforeEach(() => audit.log.mockReset())
 
@@ -244,7 +248,8 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       prisma as never,
       cipher,
       audit as never,
-      noisy
+      noisy,
+      true
     ).run('org-1', unit)
 
     expect(report.resealed).toBe(3)
@@ -320,6 +325,34 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       expect(rows.slice(-3).every(r => r.secret[0] === 2)).toBe(true)
     })
 
+    it('with the switch off the sweep reads nothing, and the re-seal of a rotation keeps a stored value unbound and a bound one bound', async () => {
+      const cipher = new CredentialCipher(newKey, oldKey)
+      const rows = [
+        { id: 'w-1', secret: plain('s-1', oldKey) },
+        {
+          id: 'w-2',
+          secret: new Uint8Array(new CredentialCipher(oldKey).seal({ secret: 's-2' }, aadOf('w-2')))
+        }
+      ]
+      const prisma = prismaWith(rows, 1)
+      prisma.updateMany.mockImplementation(swapIn(rows))
+      const off = make(prisma, cipher, false)
+
+      const sweep = await off.run('org-1', unit, bindOnly)
+      expect(sweep).toMatchObject({ enabled: false, scanned: 0 })
+      expect(prisma.findMany).not.toHaveBeenCalled()
+
+      const rotation = await off.run('org-1', unit)
+      expect(rotation.resealed).toBe(2)
+      // Sealed again with the new key, and as it was: no data for the one stored without them, its data for the other
+      expect(rows[0]?.secret[0]).toBe(1)
+      expect(cipher.open(rows[0]?.secret ?? new Uint8Array())).toEqual({ secret: 's-1' })
+      expect(rows[1]?.secret[0]).toBe(2)
+      expect(cipher.open(rows[1]?.secret ?? new Uint8Array(), aadOf('w-2'))).toEqual({
+        secret: 's-2'
+      })
+    })
+
     it('reads only the bound columns', async () => {
       const prisma = prismaWith([], 1)
       await make(prisma, new CredentialCipher(newKey)).run('org-1', unit, bindOnly)
@@ -339,7 +372,8 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
         prisma as never,
         new CredentialCipher(newKey),
         audit as never,
-        noisy
+        noisy,
+        true
       ).run('org-1', unit, bindOnly)
 
       expect(report.failed).toEqual({ [DecryptionFailure.KEY_MISMATCH]: 1 })

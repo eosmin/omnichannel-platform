@@ -223,7 +223,9 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
       prisma(),
       cipher,
       { log: (entry: unknown) => audited.push(entry) } as never,
-      logger
+      logger,
+      // The switch of the binding, on: the cases of the sweep need it
+      true
     )
   const rotated = (): CredentialCipher => new CredentialCipher(newKey, oldKey)
 

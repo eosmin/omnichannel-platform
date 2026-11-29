@@ -57,6 +57,8 @@ export class CredentialsResealer {
         }),
       { bindingOnly: true }
     )
+    // The switch is off (a job queued before it was turned off): nothing was read
+    if (!report.enabled) return
     const failed = Object.values(report.failed).reduce((sum, n) => sum + n, 0)
     const line = {
       organizationId,

@@ -188,9 +188,11 @@ export const warnFiscalDeadlinesJobId = (organizationId: string, hour: string): 
 export const resealCredentialsJobId = (organizationId: string, day: string): string =>
   `${JobNames.RESEAL_CREDENTIALS}-${organizationId}-${day}`
 
-// One sweep of the seller index per organization and UTC day: asked twice, it is one job
+// One binding of the sealed values per organization and UTC day: asked twice, it is one job
 export const bindSealedValuesJobId = (organizationId: string, day: string): string =>
   `${JobNames.BIND_SEALED_VALUES}-${organizationId}-${day}`
+
+// One sweep of the seller index per organization and UTC day: asked twice, it is one job
 export const sellerIndexSweepJobId = (organizationId: string, day: string): string =>
   `${JobNames.SELLER_INDEX_SWEEP}-${organizationId}-${day}`
 

@@ -1,11 +1,11 @@
 import { InjectQueue } from '@nestjs/bullmq'
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import { Cron } from '@nestjs/schedule'
 import type { Queue } from 'bullmq'
 import { PinoLogger } from 'nestjs-pino'
 
 import { PrismaService } from '@platform/core/database'
-import { CredentialsReseal } from '@platform/core/domain'
+import { CredentialsReseal, SEALED_BINDING_SWEEP_ENABLED } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
 import {
   JobNames,
@@ -23,7 +23,7 @@ import { LeaderLockService } from './leader-lock.service'
 const LOCK_SECONDS = 600
 const DAY_LENGTH = 10 // "2026-11-12" in an ISO date
 
-// Daily at 05:15 UTC, on one replica, with or without a previous key (Step 7.3-S18): one job per organization that gives every value of a bound
+// Daily at 05:15 UTC, on one replica, with or without a previous key, and ONLY with `SEALED_BINDING_SWEEP_ENABLED` on (Step 7.3-S18): one job per organization that gives every value of a bound
 // sealed column the associated data that ties it to its row. An organization with nothing left to bind reads its bound columns and does no
 // writes. The job is the heavy-processing job, so a slow organization does not hold the lock of the schedule.
 @Injectable()
@@ -33,7 +33,8 @@ export class SealedBindingScheduler {
     @InjectQueue(QueueNames.HEAVY_PROCESSING)
     private readonly heavyQueue: Queue<BindSealedValuesJob>,
     private readonly prisma: PrismaService,
-    private readonly logger: PinoLogger
+    private readonly logger: PinoLogger,
+    @Inject(SEALED_BINDING_SWEEP_ENABLED) private readonly enabled: boolean
   ) {
     this.logger.setContext(SealedBindingScheduler.name)
   }
@@ -60,6 +61,8 @@ export class SealedBindingScheduler {
 
   // The job id carries the organization and the UTC day: the same day asked twice is one job, whatever the replica
   async enqueueAll(now: Date, options: { pageSize?: number } = {}): Promise<number> {
+    // Off until the owner turns it on (every worker replica must open a bound value first): nothing is queued
+    if (!this.enabled) return 0
     const pageSize = options.pageSize ?? CredentialsReseal.ORGANIZATIONS_PAGE_SIZE
     const day = now.toISOString().slice(0, DAY_LENGTH)
     let queued = 0

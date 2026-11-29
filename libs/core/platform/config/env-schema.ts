@@ -262,6 +262,10 @@ export const envSchema = z
     // The public intake of data subject requests (POST /compliance/dsr and /verify) is off until the deadline alert of Step 7.2-H2
     // exists: a request that expires unnoticed is a legal risk (owner decision of the coordinator)
     DSR_PUBLIC_INTAKE_ENABLED: z.stringbool().default(false),
+    // The nightly sweep that binds the sealed values ALREADY STORED to their rows (Step 7.3-S18) is off until the owner turns it on, once every
+    // replica of the worker is the build that opens a bound value: a worker of the build before cannot open one, and it fails the delivery of a
+    // webhook for good. What is written from now on (new webhooks, rotations) is bound whatever this says. It cannot be undone by a rollback of the build.
+    SEALED_BINDING_SWEEP_ENABLED: z.stringbool().default(false),
     // The daily cleanup deletes the answers to the cookie banner older than `PlatformCleanup.COOKIE_CONSENT_RETENTION_DAYS` only with this on.
     // It is off until the owner decides the window: the sweep destroys evidence of consent for good (Step 7.2-K2)
     COOKIE_CONSENT_RETENTION_ENABLED: z.stringbool().default(false),

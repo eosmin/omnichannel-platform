@@ -14,7 +14,7 @@ describe('SealedBindingScheduler', () => {
   } as unknown as PinoLogger
   const orgs = ['org-a', 'org-b', 'org-c'].map(id => ({ id }))
 
-  function build() {
+  function build(enabled = true) {
     const addBulk = jest.fn().mockResolvedValue([])
     const findMany = jest.fn().mockImplementation((args: { cursor?: { id: string } }) => {
       const start =
@@ -25,7 +25,8 @@ describe('SealedBindingScheduler', () => {
       { withLock: (_n: string, _s: number, work: () => Promise<void>) => work() } as never,
       { addBulk } as never,
       { client: { organization: { findMany } } } as never,
-      logger
+      logger,
+      enabled
     )
     return { scheduler, addBulk }
   }
@@ -46,6 +47,12 @@ describe('SealedBindingScheduler', () => {
     expect(jobs.every(j => j.name === JobNames.BIND_SEALED_VALUES && j.opts.removeOnFail)).toBe(
       true
     )
+  })
+
+  it('queues nothing while the switch is off', async () => {
+    const { scheduler, addBulk } = build(false)
+    expect(await scheduler.enqueueAll(new Date('2026-11-28T05:15:00Z'))).toBe(0)
+    expect(addBulk).not.toHaveBeenCalled()
   })
 
   it('does not take the worker down when the queue fails', async () => {
