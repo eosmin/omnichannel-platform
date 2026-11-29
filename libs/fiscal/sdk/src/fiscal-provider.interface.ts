@@ -74,8 +74,14 @@ export type FiscalIssuerField =
 
 // The coded fields of a purchase from an excluded subject (D20b): the kind of document of the seller, the kind of operation, the class of the
 // expense, the sector and the type of cost. Core and the screens know the names of the fields, never the values.
-export type FiscalPurchaseField =
-  'sellerDocumentType' | 'operationType' | 'expenseClass' | 'sector' | 'costType'
+export const FISCAL_PURCHASE_FIELDS = [
+  'sellerDocumentType',
+  'operationType',
+  'expenseClass',
+  'sector',
+  'costType'
+] as const
+export type FiscalPurchaseField = (typeof FISCAL_PURCHASE_FIELDS)[number]
 
 // What a correlative counts, declared by the provider (the law of a country says whether a document type, an establishment or a point of
 // sale has a series of its own). Core keeps one counter per distinct combination of what is declared here, of the provider and of the

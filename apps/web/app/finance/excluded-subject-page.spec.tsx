@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import { ApiError } from '@platform/api-client'
 import { ClientPermissions } from '@platform/core/auth'
@@ -63,10 +63,14 @@ const row = {
   lines: [{ lineNo: 1, description: 'work', kind: 'service', amountCents: 10000 }]
 }
 
+// The client of the page being drawn: the specs read it to know when every query has answered
+let pageClient = new QueryClient()
+
 function renderPageView(): ReturnType<typeof render> {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
   })
+  pageClient = client
   return render(
     <QueryClientProvider client={client}>
       <ExcludedSubjectPage />
@@ -281,9 +285,7 @@ describe('the coded fields chosen from the lists of the provider', () => {
   // The issuer and the providers were asked and their answers were drawn
   const settled = async (): Promise<void> => {
     await waitFor(() => expect(mockProviders).toHaveBeenCalled())
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20))
-    })
+    await waitFor(() => expect(pageClient.isFetching()).toBe(0))
   }
 
   // The five coded fields are text boxes (the select of the kind of a concept is another field)
@@ -317,6 +319,47 @@ describe('the coded fields chosen from the lists of the provider', () => {
     expect(screen.getByRole('textbox', { name: 'fields.sector' })).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'fields.costType' })).toBeTruthy()
     expect(screen.getByRole('textbox', { name: 'fields.sellerDocumentType' })).toBeTruthy()
+  })
+
+  it('wires each of the five fields to its own list, whatever the order the provider declares them in', async () => {
+    fiscalReader()
+    const list = (prefix: string): { code: string; label: string }[] => [
+      { code: `${prefix}1`, label: `${prefix} one` },
+      { code: `${prefix}2`, label: `${prefix} two` }
+    ]
+    mockProviders.mockResolvedValue([
+      {
+        id: 'prov',
+        manifest: {
+          catalogs: {
+            docs: list('d'),
+            operations: list('o'),
+            classes: list('c'),
+            sectors: list('s'),
+            costs: list('k')
+          },
+          purchaseFieldCatalogs: {
+            costType: 'costs',
+            sector: 'sectors',
+            expenseClass: 'classes',
+            operationType: 'operations',
+            sellerDocumentType: 'docs'
+          }
+        }
+      }
+    ])
+    renderPage()
+    const optionsOf = async (name: string): Promise<string[]> =>
+      Array.from(
+        (await screen.findByRole<HTMLSelectElement>('combobox', { name: `fields.${name}` })).options
+      )
+        .map(option => option.value)
+        .filter(value => value !== '')
+    expect(await optionsOf('sellerDocumentType')).toEqual(['d1', 'd2'])
+    expect(await optionsOf('operationType')).toEqual(['o1', 'o2'])
+    expect(await optionsOf('expenseClass')).toEqual(['c1', 'c2'])
+    expect(await optionsOf('sector')).toEqual(['s1', 's2'])
+    expect(await optionsOf('costType')).toEqual(['k1', 'k2'])
   })
 
   it('keeps a code typed before the list arrived as the option chosen, and does not drop it', async () => {
@@ -386,5 +429,25 @@ describe('the coded fields chosen from the lists of the provider', () => {
     renderPage()
     await settled()
     expectAllTyped()
+  })
+
+  it('keeps every field typed when the store has no issuer yet, the issuer is not found, or it has no provider', async () => {
+    fiscalReader()
+    mockProviders.mockResolvedValue([declared])
+    for (const answer of [
+      { resolve: null },
+      { reject: new ApiError(404, 'resource_not_found', 'none') },
+      { resolve: {} }
+    ]) {
+      if ('reject' in answer) mockIssuer.mockRejectedValue(answer.reject)
+      else mockIssuer.mockResolvedValue(answer.resolve)
+      const view = renderPageView()
+      await settled()
+      expectAllTyped()
+      view.unmount()
+      jest.clearAllMocks()
+      mockFetchPage.mockResolvedValue({ data: [row], nextCursor: null, hasMore: false })
+      mockProviders.mockResolvedValue([declared])
+    }
   })
 })

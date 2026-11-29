@@ -1,5 +1,9 @@
 import { FiscalContingencyLimits } from '@platform/core/domain'
-import type { FiscalDocumentProvider, FiscalProviderManifest } from '@platform/fiscal/sdk'
+import {
+  FISCAL_PURCHASE_FIELDS,
+  type FiscalDocumentProvider,
+  type FiscalProviderManifest
+} from '@platform/fiscal/sdk'
 import { simulatorProvider } from '@platform/fiscal/simulator'
 
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
@@ -84,6 +88,28 @@ describe('the registry of fiscal providers', () => {
             ])
         ).toThrow(/does not have/)
       }
+    })
+
+    it('refuses a purchase field that is not one of the five, and takes each of the five', () => {
+      const catalogs = { kinds: [{ code: '1', label: 'One' }] }
+      for (const field of ['sectr', 'constructor', '', 'sector ']) {
+        expect(
+          () =>
+            new FiscalProviderRegistry([
+              withManifest({
+                catalogs,
+                purchaseFieldCatalogs: { [field]: 'kinds' } as Record<string, string>
+              })
+            ])
+        ).toThrow(/purchase field that does not exist/)
+      }
+      const all = Object.fromEntries(FISCAL_PURCHASE_FIELDS.map(field => [field, 'kinds']))
+      const registry = new FiscalProviderRegistry([
+        withManifest({ catalogs, purchaseFieldCatalogs: all })
+      ])
+      expect(Object.keys(registry.list()[0]?.manifest.purchaseFieldCatalogs ?? {})).toEqual([
+        ...FISCAL_PURCHASE_FIELDS
+      ])
     })
 
     it('refuses a purchase field that names a catalog the manifest does not have, and one that is a property of every object', () => {
