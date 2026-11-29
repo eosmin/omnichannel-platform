@@ -633,14 +633,14 @@ export class FiscalAnnexService {
   }
 }
 
-// How many receipts a refusal names and the first ones by id: an id is no personal data, so the staff can find them, and the list is
-// bounded so an answer never carries a month
 // A record with no invoice `14` (or only a voided one)
 const NO_INVOICE: { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string } = {
   invoice: { state: FiscalAnnexInvoiceStates.NONE, seal: null, generationCode: null },
   digest: FiscalAnnexInvoiceStates.NONE
 }
 
+// How many receipts a refusal names and the first ones by id: an id is no personal data, so the staff can find them, and the list is
+// bounded so an answer never carries a month
 const refsOf = (ids: readonly string[]): { count: number; ids: string[] } => ({
   count: ids.length,
   ids: [...ids].sort().slice(0, PurchaseLimits.ANNEX_MISSING_LISTED)
