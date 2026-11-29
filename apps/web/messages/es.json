@@ -712,6 +712,8 @@
     "DSR_NOT_REVIEWABLE": "La solicitud de datos no está en un estado que admita esta decisión",
     "DSR_SELLER_NOT_FOUND": "Ninguna compra a un sujeto excluido coincide con ese vendedor",
     "DSR_SELLER_REQUEST_OPEN": "Ya hay una solicitud de datos abierta para ese vendedor",
+    "DSR_SELLER_EXPORT_REQUIRED": "Los datos del vendedor aún no se han exportado: espera el archivo antes de cerrar, o cierra indicando que no se entrega nada",
+    "DSR_SELLER_EXPORT_NOT_READY": "El archivo de esta solicitud no está listo o ya venció",
     "SELLER_INDEX_INCOMPLETE": "El índice de vendedores aún no está completo. Algunos vendedores se están indexando o no se pueden leer: decide esos casos primero y vuelve a intentarlo",
     "EXPORT_EMPTY": "No hay archivos para descargar",
     "REPORT_LIMIT_REACHED": "Esta tienda ya tiene el máximo de reportes programados",

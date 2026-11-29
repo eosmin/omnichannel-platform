@@ -712,6 +712,8 @@
     "DSR_NOT_REVIEWABLE": "The data request is not in a state that takes this decision",
     "DSR_SELLER_NOT_FOUND": "No purchase from an excluded subject matches that seller",
     "DSR_SELLER_REQUEST_OPEN": "A data request for that seller is already open",
+    "DSR_SELLER_EXPORT_REQUIRED": "The data of the seller has not been exported yet: wait for the file before closing, or close saying nothing is handed over",
+    "DSR_SELLER_EXPORT_NOT_READY": "The file of this request is not ready, or it has expired",
     "SELLER_INDEX_INCOMPLETE": "The index of the sellers is not complete yet. Some sellers are still being indexed or cannot be read: decide them first, then try again",
     "EXPORT_EMPTY": "There are no files to download",
     "REPORT_LIMIT_REACHED": "This store already has the maximum number of scheduled reports",

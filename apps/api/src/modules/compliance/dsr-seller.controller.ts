@@ -1,7 +1,12 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common'
 
 import { ApiRoutes } from '@platform/core/api'
-import { type AuthenticatedUser, DsrSellerLookupThrottle, Permissions } from '@platform/core/auth'
+import {
+  type AuthenticatedUser,
+  DsrSellerExportThrottle,
+  DsrSellerLookupThrottle,
+  Permissions
+} from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import {
   type CreateDsrSellerRequestBody,
@@ -22,11 +27,13 @@ import {
   actorOf,
   CurrentOrganization,
   CurrentStore,
+  NoTenantTransaction,
   RequirePermissions,
   type ResolvedTenant
 } from '../tenancy'
 
 import { type ListDsrSellerQuery, listDsrSellerQuerySchema } from './compliance.schemas'
+import { type DsrSellerExportAnswer, DsrSellerExportService } from './dsr-seller-export.service'
 import {
   DsrSellerIndexService,
   type SellerIndexMarkView,
@@ -49,7 +56,10 @@ const id = () => new ZodValidationPipe(lowercasedUuidSchema)
 // the purchases AND the one of the reviewers, and none is public (the public intake stays off). The opener of a request is not its approver.
 @Controller()
 export class DsrSellerController {
-  constructor(private readonly requests: DsrSellerService) {}
+  constructor(
+    private readonly requests: DsrSellerService,
+    private readonly exports: DsrSellerExportService
+  ) {}
 
   // The seller travels in the BODY (never a query or an address) and is hashed and dropped. Few a ten minutes per user: a person who guesses
   // numbers would learn who sold to the organization
@@ -131,6 +141,26 @@ export class DsrSellerController {
     @Req() req: AuthenticatedRequest
   ): Promise<DsrSellerRequestView> {
     return this.requests.close(organization.id, requestId, body, actorOf(user, store, req))
+  }
+
+  // The signed link to the file of an approved request AND its password, in one answer that is never cached: the reviewer gives the password to the
+  // seller by a channel other than the one that carries the link. A POST: it hands a secret over, so it is not a link anyone can follow or prefetch
+  @RequirePermissions(Permissions.FINANCE_MANAGE_PURCHASES, Permissions.CUSTOMERS_DSR_REVIEW)
+  @NoStore()
+  @RateLimit(DsrSellerExportThrottle)
+  @NoTenantTransaction(
+    'it asks the bucket for the file and signs a link: the read of the request is its own short context of the organization (inOrganizationTransaction)'
+  )
+  @Post(ApiRoutes.compliance.dsrSellerExportDownload(':id'))
+  @HttpCode(HttpStatusCodes.OK)
+  exportDownload(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: ResolvedTenant['store'],
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', id()) requestId: string,
+    @Req() req: AuthenticatedRequest
+  ): Promise<DsrSellerExportAnswer> {
+    return this.exports.download(organization.id, requestId, actorOf(user, store, req))
   }
 }
 

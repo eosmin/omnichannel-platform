@@ -59,6 +59,12 @@ export const dsrSellerApproveSchema = z.strictObject({
   reason: z.enum(DSR_SELLER_DECISION_REASONS)
 })
 export type DsrSellerApproveBody = z.infer<typeof dsrSellerApproveSchema>
+// The reasons that close a request by HANDING THE DATA OVER: such a closing needs the file (the export of the worker) to exist. The others say that
+// nothing is handed over (withdrawn, duplicate, not applicable, identity not verified), so there is nothing to wait for: the decision is explicit
+export const DSR_SELLER_REASONS_WITH_FILE: readonly DsrSellerDecisionReason[] = [
+  DsrSellerDecisionReasons.IDENTITY_VERIFIED,
+  DsrSellerDecisionReasons.LEGAL_RETENTION
+]
 export const dsrSellerDecisionSchema = z.strictObject({
   reason: z.enum(DSR_SELLER_DECISION_REASONS)
 })

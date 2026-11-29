@@ -328,6 +328,11 @@ export const ErrorCodes = {
   DSR_SELLER_NOT_FOUND: 'DSR_SELLER_NOT_FOUND',
   // An open request for that seller already exists
   DSR_SELLER_REQUEST_OPEN: 'DSR_SELLER_REQUEST_OPEN',
+  // A seller's request that is closed to hand the data over has no file yet (the export of the worker has not ended): closing waits for it, or
+  // the closing says in its reason that nothing is handed over (DSR-seller PR 2b)
+  DSR_SELLER_EXPORT_REQUIRED: 'DSR_SELLER_EXPORT_REQUIRED',
+  // The file of a seller's request is asked for before it exists, after it expired, or on a request that is not approved
+  DSR_SELLER_EXPORT_NOT_READY: 'DSR_SELLER_EXPORT_NOT_READY',
 
   // External
   EXTERNAL_SERVICE_ERROR: 'EXTERNAL_SERVICE_ERROR',
