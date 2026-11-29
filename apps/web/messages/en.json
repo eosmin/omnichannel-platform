@@ -9172,6 +9172,47 @@
           "submit": "Close",
           "done": "Request closed."
         }
+      },
+      "index": {
+        "title": "Sellers the index cannot read",
+        "loading": "Loading the state of the index…",
+        "pending": "{count, plural, one {# record is} other {# records are}} still waiting to be indexed or decided. While that is so, a request for a seller's data is refused.",
+        "caption": "Sellers the index cannot read, by purchase",
+        "columns": {
+          "purchase": "Purchase",
+          "flagged": "Flagged",
+          "decision": "Decision",
+          "actions": "Actions"
+        },
+        "undecided": "Waiting for a decision",
+        "decided": "Decided on {day}: {reason}",
+        "stale": "The key changed: a new decision is needed.",
+        "hasMore": "There are more unreadable sellers than this list shows.",
+        "actions": {
+          "settle": "Decide"
+        },
+        "settle": {
+          "title": "Leave the seller out of the index",
+          "description": "Purchase {id}.",
+          "effect": "The seller will not be found by a request for their data. Choose this only when the seal cannot be read.",
+          "reason": {
+            "label": "Reason",
+            "none": "Choose a reason",
+            "required": "Choose a reason from the list."
+          },
+          "reasons": {
+            "seal_unreadable_accepted": "The seal is unreadable and it is accepted",
+            "key_lost": "The key was lost"
+          },
+          "cancel": "Cancel",
+          "submit": "Leave out",
+          "submitting": "Saving…",
+          "done": "Decision saved.",
+          "outOfDate": "Somebody decided this seller first. The list was refreshed."
+        },
+        "decidedNoReason": "Decided on {day}.",
+        "refreshFailed": "The state of the index could not be refreshed. What is shown may be out of date.",
+        "retry": "Retry"
       }
     }
   },
