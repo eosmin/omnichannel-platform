@@ -600,6 +600,8 @@ export interface FiscalAnnexExcludedSubjectInvoice {
   readonly state: FiscalAnnexInvoiceState
   readonly seal: string | null
   readonly generationCode: string | null
+  // When the document was issued (the column the document keeps in the clear, never read from its sealed copy); null when it has none
+  readonly issuedAt: Date | null
 }
 
 export interface FiscalAnnexExcludedSubjectPurchase {

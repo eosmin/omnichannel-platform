@@ -19,6 +19,8 @@ interface DocRow {
   providerData: Record<string, unknown> | null
   voidClaimKey: string | null
   voidEventCode: string | null
+  issuedAt: Date | null
+  createdAt: Date
 }
 
 const record = (id: string) => ({
@@ -90,6 +92,8 @@ const doc = (extra: Partial<DocRow> = {}): DocRow => ({
   providerData: { receptionSeal: 'SEAL-1', signedDocument: SELLER },
   voidClaimKey: null,
   voidEventCode: null,
+  issuedAt: new Date('2026-11-05T18:00:00Z'),
+  createdAt: new Date('2026-11-05T17:00:00Z'),
   ...extra
 })
 
@@ -111,10 +115,16 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
     expect(purchase?.invoice).toEqual({
       state: FiscalAnnexInvoiceStates.ACCEPTED,
       seal: 'SEAL-1',
-      generationCode: fiscalDocumentUuid(ORG, 'd1').toUpperCase()
+      generationCode: fiscalDocumentUuid(ORG, 'd1').toUpperCase(),
+      issuedAt: new Date('2026-11-05T18:00:00Z')
     })
     // the seller of the signed document travels nowhere in what the exporter gets, apart from the two cells of the record itself
     expect(JSON.stringify(purchase?.invoice)).not.toContain(SELLER)
+  })
+
+  it('falls back to the day it was made when the document has no issue instant', async () => {
+    const { purchase } = await run([doc({ issuedAt: null })])
+    expect(purchase?.invoice.issuedAt).toEqual(new Date('2026-11-05T17:00:00Z'))
   })
 
   it('is none without a live document (a voided one is not read) and pending for anything not final', async () => {
@@ -131,7 +141,8 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
       expect(purchase?.invoice).toEqual({
         state: FiscalAnnexInvoiceStates.PENDING,
         seal: null,
-        generationCode: null
+        generationCode: null,
+        issuedAt: null
       })
     }
   })
@@ -142,6 +153,7 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
     expect(await digest([doc()])).toBe(base)
     expect(await digest([doc({ providerData: { receptionSeal: 'SEAL-2' } })])).not.toBe(base)
     expect(await digest([doc({ id: 'd2' })])).not.toBe(base)
+    expect(await digest([doc({ issuedAt: new Date('2026-11-06T18:00:00Z') })])).not.toBe(base)
     expect(await digest([])).not.toBe(base)
     expect(await digest([doc({ status: FiscalDocumentStatus.QUEUED })])).not.toBe(base)
   })

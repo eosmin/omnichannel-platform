@@ -14,6 +14,7 @@ import {
 import { annexMoney, dateCell, fileOf, periodKey, textCell } from './sv-annexes'
 import { SvAnnex, SvAnnexErrors, SvAnnexIds } from './sv-constants'
 import { excludedSubjectPurchaseProblems } from './sv-excluded-subject'
+import { salvadorMoment } from './sv-time'
 
 // The annex of the purchases from excluded subjects of the monthly VAT return (F-07, annex 5, casilla 66, columns A to M), "Manual de Anexos del
 // Formulario de IVA F-07" version 14 (January 2025), public (transparencia.mh.gob.sv), p.27-31. Pure, like the others: the purchases of the month
@@ -59,7 +60,7 @@ function rowOf(
   purchase: FiscalAnnexExcludedSubjectPurchase,
   classified: boolean,
   refused: Refused,
-  counts: { withoutDocument: number; invoicePending: number }
+  counts: { withoutDocument: number; invoicePending: number; dateDiffers: number }
 ): Row | null {
   const id = purchase.purchaseId
   // The two cells have ONE source: what the person typed on the record, or the invoice `14` accepted from it. Both at once is a record the
@@ -75,7 +76,10 @@ function rowOf(
     refused.document.push(id)
     return null
   }
-  const documentSeries = fromInvoice ? invoice.seal : purchase.documentSeries
+  // The seal in capitals, as the column asks (p.28): the one the authority gave is kept as it came and written here
+  const documentSeries = fromInvoice
+    ? (invoice.seal?.toUpperCase() ?? null)
+    : purchase.documentSeries
   const generationCode = fromInvoice ? invoice.generationCode : purchase.generationCode
   const problems = excludedSubjectPurchaseProblems({
     purchasedOn: purchase.purchasedOn,
@@ -126,6 +130,15 @@ function rowOf(
   }
   const series = hasSeries ? textCell(documentSeries ?? '') : ''
   const code = hasCode ? (generationCode ?? '').replaceAll('-', '').toUpperCase() : ''
+  // Column D is the date of the document and the row is declared under `purchasedOn`; an invoice made on another day (in the time of El
+  // Salvador) is counted, never moved to another month here
+  if (
+    fromInvoice &&
+    invoice.issuedAt !== null &&
+    salvadorMoment(invoice.issuedAt.toISOString()).date !== purchase.purchasedOn
+  ) {
+    counts.dateDiffers += 1
+  }
   if (!hasSeries) {
     if (invoice.state === FiscalAnnexInvoiceStates.PENDING) counts.invoicePending += 1
     else counts.withoutDocument += 1
@@ -157,7 +170,7 @@ export function excludedSubjectAnnex(
   const key = periodKey(period)
   const classified = key >= SvAnnex.PURCHASE_CLASSIFICATION_FROM
   const refused: Refused = { seller: [], document: [], amounts: [], classification: [] }
-  const counts = { withoutDocument: 0, invoicePending: 0 }
+  const counts = { withoutDocument: 0, invoicePending: 0, dateDiffers: 0 }
   const rows: Row[] = []
   for (const purchase of purchases) {
     if (purchase.purchasedOn.slice(0, 7) !== key) continue
@@ -190,7 +203,10 @@ export function excludedSubjectAnnex(
       : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT]: counts.withoutDocument }),
     ...(counts.invoicePending === 0
       ? {}
-      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_PENDING]: counts.invoicePending })
+      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_PENDING]: counts.invoicePending }),
+    ...(counts.dateDiffers === 0
+      ? {}
+      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS]: counts.dateDiffers })
   }
   return Object.keys(notices).length === 0 ? file : { ...file, notices }
 }

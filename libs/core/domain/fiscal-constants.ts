@@ -104,6 +104,9 @@ export const FiscalAnnexNotices = {
   // A purchase from an excluded subject whose invoice `14` is made but not accepted yet (in flight, refused, or with an invalidation not
   // answered): it goes in the file with the two cells empty, counted apart from the ones with no invoice at all
   EXCLUDED_SUBJECT_INVOICE_PENDING: 'excluded_subject_invoice_pending',
+  // A purchase whose seal and code come from its invoice `14` and whose invoice was made on another day than `purchasedOn`, the day the row
+  // is declared under: the manual ties column D to the date of the document, so the accountant looks at them before loading the file
+  EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS: 'excluded_subject_invoice_date_differs',
   // The month was exported before: how many of its receipts changed, came in or went out of the file since the last export (the accountant
   // re-files the month, or knows why the figures moved)
   RE_EXPORT: 're_export',

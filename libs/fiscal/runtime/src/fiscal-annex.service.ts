@@ -317,7 +317,9 @@ export class FiscalAnnexService {
           status: true,
           providerData: true,
           voidClaimKey: true,
-          voidEventCode: true
+          voidEventCode: true,
+          issuedAt: true,
+          createdAt: true
         }
       })
     )
@@ -329,7 +331,12 @@ export class FiscalAnnexService {
         document.voidEventCode === null
       if (!final) {
         found.set(document.purchaseId, {
-          invoice: { state: FiscalAnnexInvoiceStates.PENDING, seal: null, generationCode: null },
+          invoice: {
+            state: FiscalAnnexInvoiceStates.PENDING,
+            seal: null,
+            generationCode: null,
+            issuedAt: null
+          },
           digest: `${FiscalAnnexInvoiceStates.PENDING}:${document.id}`
         })
         continue
@@ -337,14 +344,19 @@ export class FiscalAnnexService {
       const reference = exporter.excludedSubjectInvoiceReference?.(
         document.providerData === null ? null : record(toJson(document.providerData)),
         fiscalDocumentUuid(organizationId, document.id)
-      ) ?? { seal: null, generationCode: null }
+      ) ?? { seal: null, generationCode: null, issuedAt: null }
       found.set(document.purchaseId, {
-        invoice: { state: FiscalAnnexInvoiceStates.ACCEPTED, ...reference },
+        invoice: {
+          state: FiscalAnnexInvoiceStates.ACCEPTED,
+          ...reference,
+          issuedAt: document.issuedAt ?? document.createdAt
+        },
         digest: [
           FiscalAnnexInvoiceStates.ACCEPTED,
           document.id,
           reference.seal ?? '-',
-          reference.generationCode ?? '-'
+          reference.generationCode ?? '-',
+          (document.issuedAt ?? document.createdAt).toISOString()
         ].join(':')
       })
     }
@@ -635,7 +647,12 @@ export class FiscalAnnexService {
 
 // A record with no invoice `14` (or only a voided one)
 const NO_INVOICE: { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string } = {
-  invoice: { state: FiscalAnnexInvoiceStates.NONE, seal: null, generationCode: null },
+  invoice: {
+    state: FiscalAnnexInvoiceStates.NONE,
+    seal: null,
+    generationCode: null,
+    issuedAt: null
+  },
   digest: FiscalAnnexInvoiceStates.NONE
 }
 

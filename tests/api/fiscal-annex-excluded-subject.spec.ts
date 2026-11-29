@@ -299,7 +299,11 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       })
       const doc = await invoiceOf(ctx.orgA.id, ctx.storeA.id, accepted)
       await invoiceOf(ctx.orgA.id, ctx.storeA.id, pending, { status: FiscalDocumentStatus.QUEUED })
-      await invoiceOf(ctx.orgA.id, ctx.storeA.id, voided, { status: FiscalDocumentStatus.VOIDED })
+      await invoiceOf(ctx.orgA.id, ctx.storeA.id, voided, {
+        status: FiscalDocumentStatus.VOIDED,
+        voidedAt: new Date(),
+        voidReason: 'fixture'
+      })
       // The same record id is never shared across organizations, but a document of B must not reach A's file either way
       await invoiceOf(ctx.orgB.id, ctx.storeB.id, foreign)
       const { actor } = await reader('annex5-invoice')

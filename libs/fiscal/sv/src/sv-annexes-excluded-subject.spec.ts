@@ -17,7 +17,12 @@ const purchase = (
   sellerName: 'Maria Lopez',
   documentSeries: '2026A1B2C3D4E5F60718293A4B5C6D7E8F901234',
   generationCode: CODE,
-  invoice: { state: FiscalAnnexInvoiceStates.NONE, seal: null, generationCode: null },
+  invoice: {
+    state: FiscalAnnexInvoiceStates.NONE,
+    seal: null,
+    generationCode: null,
+    issuedAt: null
+  },
   amountCents: 150000,
   vatWithheldCents: 19500,
   operationType: '1',
@@ -32,7 +37,8 @@ const INVOICE_CODE = '9F8E7D6C-5B4A-4392-8190-A1B2C3D4E5F6'
 const accepted = {
   state: FiscalAnnexInvoiceStates.ACCEPTED,
   seal: SEAL,
-  generationCode: INVOICE_CODE
+  generationCode: INVOICE_CODE,
+  issuedAt: new Date('2026-11-05T18:00:00Z')
 } as const
 const bare = { documentSeries: null, generationCode: null } as const
 
@@ -250,7 +256,8 @@ describe('the annex of purchases from excluded subjects (annex 5, columns A to M
       const pending = {
         state: FiscalAnnexInvoiceStates.PENDING,
         seal: SEAL,
-        generationCode: INVOICE_CODE
+        generationCode: INVOICE_CODE,
+        issuedAt: null
       } as const
       const purchases = [
         purchase({ purchaseId: 'a', ...bare, invoice: pending }),
@@ -265,6 +272,35 @@ describe('the annex of purchases from excluded subjects (annex 5, columns A to M
       expect(a?.slice(4, 6)).toEqual(['', ''])
       expect(b?.slice(4, 6)).toEqual(['', ''])
       expect(c?.[4]).toBe(SEAL)
+    })
+
+    it('writes the seal in capitals, whatever case the authority kept it in', () => {
+      const [row] = rows([
+        purchase({ ...bare, invoice: { ...accepted, seal: SEAL.toLowerCase() } })
+      ])
+      expect(row?.[4]).toBe(SEAL)
+    })
+
+    it('counts the invoice made on another day (in El Salvador) than the purchase, and only when the invoice is the source', () => {
+      // 2026-11-06T03:00Z is still the 5th in El Salvador (UTC-6); 05:59Z too, 06:00Z is the 6th
+      const issued = (iso: string) => ({ ...accepted, issuedAt: new Date(iso) })
+      const notices = (invoice: typeof accepted, extra = {}) =>
+        build([purchase({ ...bare, invoice, ...extra })])?.notices
+      expect(notices(issued('2026-11-06T05:59:59Z'))).toBeUndefined()
+      expect(notices(issued('2026-11-06T06:00:00Z'))).toEqual({
+        [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS]: 1
+      })
+      expect(notices(issued('2026-11-05T00:00:00Z'))).toEqual({
+        [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS]: 1
+      })
+      // The file still declares the row under the day of the purchase
+      expect(rows([purchase({ ...bare, invoice: issued('2026-11-20T12:00:00Z') })])[0]?.[3]).toBe(
+        '05/11/2026'
+      )
+      // A typed seal never counts: there is no invoice to compare with
+      expect(build([purchase()])?.notices).toBeUndefined()
+      // An invoice with no instant is not guessed
+      expect(notices({ ...accepted, issuedAt: null } as never)).toBeUndefined()
     })
 
     it('refuses the month when the accepted invoice has no readable seal or code, or a code that is not one', () => {
