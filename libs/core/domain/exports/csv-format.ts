@@ -6,6 +6,10 @@
 // (`JSON.stringify(columns)`, UTF-8, hex). The current version is the last entry. A test recomputes the fingerprint of the columns the
 // generator writes today and fails when it is not the last entry's: to change a column, append a new entry with the next version (and say
 // in the plan what moved), never edit one in place.
+//
+// What the fingerprint covers is the NAMES and the ORDER of the columns, and nothing of what a column holds: a column that goes from cents to
+// decimals, a new rounding or another set of rows keeps the same fingerprint. The golden bytes of `finance-csv-golden.spec.ts` guard that, and a
+// change of meaning is a new version all the same: append the entry (with the same columns, a version bump is valid) and say what moved.
 export enum CsvFormatId {
   FINANCE_JOURNAL = 'finance_journal',
   FINANCE_LEDGER = 'finance_ledger',

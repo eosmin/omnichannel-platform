@@ -1469,10 +1469,11 @@ above is a failing test that passes, and no code outside `libs/core/finance` wri
       version. The legal books (`bookCsv`) are left out on purpose: their columns are the layout of each organization and already have their own version (`layoutVersion`
       of the frozen book). The headers are not in the CORS exposed list (nothing in the web reads them; a script or a person's client does).
       The annex of the tax return (`fiscal-annex.controller.ts`) is the provider's format, prescribed by the tax authority: not covered here.
-      Known limits, accepted: the fingerprint covers the names and the order of the columns, not what a column holds (units, rounding, which rows a statement
-      emits): that is what the golden bytes guard, with one small fixture per file. The headers are set by a helper in two controllers and by hand in the VAT
-      and the margin ones: a new financial CSV endpoint has to call `setCsvFormat` (a shared `attachment` helper is the cleanup, no step owns it yet; it is
-      a cleanup of this lane, not a defect).
+      Known limit, accepted: the fingerprint covers the names and the order of the columns, not what a column holds (units, rounding, which rows a statement
+      emits): that is what the golden bytes guard, with one small fixture per file. Every financial CSV endpoint sets its headers through one helper,
+      `attachment(res, name, format)` in `finance-csv-format.ts`, and a spec (`finance-csv-format.spec.ts`) fails when a controller of the folder names the content
+      type itself instead (the legal books are the only exception, listed in the spec); so a new financial CSV endpoint cannot ship without its format.
+      The fingerprint does not cover what a column holds: a change of meaning (cents to decimals, rounding) is a new version too, with the same columns.
 - [ ] **Q7-C (owner: next PR of this lane):** the same for the exports of the worker (`csv-export-writer.ts`: orders, customers, conversations, audit log): a format
       id and version per source, the header of the download, and the test that fails when the columns change without a new version.
 

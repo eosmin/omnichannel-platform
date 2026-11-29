@@ -4,7 +4,7 @@ import type { Response } from 'express'
 import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
-import { CsvFormatId, ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -17,7 +17,7 @@ import {
 } from '../tenancy'
 import type { ResolvedTenant } from '../tenancy'
 
-import { setCsvFormat } from './finance-csv-format'
+import { attachment } from './finance-csv-format'
 import {
   type AgingQuery,
   agingQuerySchema,
@@ -38,14 +38,6 @@ import {
 type Store = ResolvedTenant['store']
 interface Organization {
   id: string
-}
-
-// What a financial file is told: it is an attachment and no shared cache keeps it
-function attachment(res: Response, name: string, format: CsvFormatId): void {
-  setCsvFormat(res, format)
-  res.setHeader('Content-Type', ExportContentTypes.CSV)
-  res.setHeader('Content-Disposition', `attachment; filename="${name}.${ExportFileExtensions.CSV}"`)
-  res.setHeader('Cache-Control', 'no-store')
 }
 
 // The statements and the lists with age (TDD_18 §10): finance:view_reports to read them, and finance:export besides to take a file. A

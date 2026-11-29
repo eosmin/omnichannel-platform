@@ -162,12 +162,21 @@ describe('the bytes of the financial CSV files', () => {
           baseCents: 10000,
           taxCents: 1300,
           documents: 2
+        },
+        {
+          month: '2027-02',
+          side: VatSide.INPUT,
+          kind: VatLineKind.TAXED,
+          rateBps: 1300,
+          baseCents: null,
+          taxCents: 300,
+          documents: 1
         }
       ],
       months: [{ month: '2027-02', outputTaxCents: 1300, inputTaxCents: 300, balanceCents: 1000 }],
-      ordersWithoutTaxSnapshot: 0,
+      ordersWithoutTaxSnapshot: 3,
       ordersNotReadable: 2,
-      returnedOrdersIncluded: 0
+      returnedOrdersIncluded: 1
     }
 
     expect(vatReportCsv(report)).toBe(
@@ -175,8 +184,11 @@ describe('the bytes of the financial CSV files', () => {
         lines(
           'month,side,kind,rate_bps,base_cents,tax_cents,documents',
           '2027-02,output,taxed,1300,10000,1300,2',
+          '2027-02,input,taxed,1300,,300,1',
           '2027-02,balance,,,,1000,',
-          ',warning,orders_not_readable,,,,2'
+          ',warning,orders_without_tax_snapshot,,,,3',
+          ',warning,orders_not_readable,,,,2',
+          ',warning,returned_orders_included,,,,1'
         )
     )
   })

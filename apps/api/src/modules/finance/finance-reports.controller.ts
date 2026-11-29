@@ -18,7 +18,7 @@ import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import { HttpStatusCodes } from '@platform/core/errors'
-import { CsvFormatId, ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -37,7 +37,7 @@ import {
   FinanceChainService
 } from './finance-chain.service'
 import { FinanceCloseService } from './finance-close.service'
-import { setCsvFormat } from './finance-csv-format'
+import { attachment } from './finance-csv-format'
 import { FinanceEntriesService } from './finance-entries.service'
 import { journalCsvHeader, journalCsvRows, ledgerCsv, trialBalanceCsv } from './finance-reports.csv'
 import {
@@ -76,14 +76,6 @@ interface Organization {
 }
 
 const id = () => new ZodValidationPipe(idSchema)
-
-// What a financial file is told: it is an attachment and no shared cache keeps it
-function attachment(res: Response, name: string, format: CsvFormatId): void {
-  setCsvFormat(res, format)
-  res.setHeader('Content-Type', ExportContentTypes.CSV)
-  res.setHeader('Content-Disposition', `attachment; filename="${name}.${ExportFileExtensions.CSV}"`)
-  res.setHeader('Cache-Control', 'no-store')
-}
 
 // The close of a month, the reports of the books and the files an auditor takes out (TDD_18 §5, §10, §11). Closing and reopening ask for
 // finance:close_periods; the trial balance for finance:view; the ledger of an account and every file for what they show (the journal
