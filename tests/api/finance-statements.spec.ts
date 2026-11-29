@@ -15,12 +15,14 @@ import {
   PartyType,
   StatementWarning
 } from '@platform/core/domain'
+import { CsvFormatId } from '@platform/core/exports'
 
 import { createPeriod, postTestEntry } from '../builders/finance'
 import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
+import { expectCsvFormat } from '../helpers/csv-format'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 
@@ -412,6 +414,7 @@ describe('The statements and the lists with age', () => {
       expect(response.status).toBe(OK)
       expect(response.headers['content-type']).toContain('text/csv')
       expect(response.headers['cache-control']).toBe('no-store')
+      expectCsvFormat(response, CsvFormatId.FINANCE_STATEMENT)
       const text = response.text.replace(/^\uFEFF/, '')
       expect(text).toContain(`"'=HYPERLINK(""http://example.test"")"`)
       expect(text).not.toMatch(/(^|,)=HYPERLINK/m)
@@ -447,14 +450,27 @@ describe('The statements and the lists with age', () => {
     })
 
     it('has a file for each of the other reports', async () => {
-      for (const [route, query] of [
-        [ApiRoutes.finance.reports.balanceSheetCsv, { asOf: '2026-03-31' }],
-        [ApiRoutes.finance.reports.cashFlowCsv, { from: '2026-01-01', to: '2026-03-31' }],
-        [ApiRoutes.finance.reports.agingCsv, { kind: AgingKind.PAYABLES, asOf: '2026-04-30' }]
+      for (const [route, query, format] of [
+        [
+          ApiRoutes.finance.reports.balanceSheetCsv,
+          { asOf: '2026-03-31' },
+          CsvFormatId.FINANCE_STATEMENT
+        ],
+        [
+          ApiRoutes.finance.reports.cashFlowCsv,
+          { from: '2026-01-01', to: '2026-03-31' },
+          CsvFormatId.FINANCE_STATEMENT
+        ],
+        [
+          ApiRoutes.finance.reports.agingCsv,
+          { kind: AgingKind.PAYABLES, asOf: '2026-04-30' },
+          CsvFormatId.FINANCE_AGING
+        ]
       ] as const) {
         const response = await asAdminA().get(route).query(query)
         expect(response.status).toBe(OK)
         expect(response.headers['content-disposition']).toContain('attachment')
+        expectCsvFormat(response, format)
       }
     })
   })

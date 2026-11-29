@@ -44,17 +44,19 @@ export interface AgingCsvRow {
   totalCents: number
 }
 
+export const agingCsvColumns = (): string[] => [
+  'kind',
+  'as_of',
+  'party_type',
+  'party_id',
+  'party_name',
+  ...agingBucketColumns(),
+  'unapplied_cents',
+  'total_cents'
+]
+
 export const agingCsv = (kind: string, asOf: string, rows: readonly AgingCsvRow[]): string =>
-  csvHeader([
-    'kind',
-    'as_of',
-    'party_type',
-    'party_id',
-    'party_name',
-    ...agingBucketColumns(),
-    'unapplied_cents',
-    'total_cents'
-  ]) +
+  csvHeader(agingCsvColumns()) +
   rows
     .map(row =>
       csvLine([
