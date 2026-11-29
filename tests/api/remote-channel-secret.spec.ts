@@ -6,6 +6,7 @@ import supertest from 'supertest'
 import { RemoteChannelSync } from '@platform/channels/remote'
 import { API_PREFIX, ApiRoutes, PluginApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
+import { CredentialCipher, pluginCommandSecretAad } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import { PluginCatalogTypes, PluginPricingModels, RemoteChannelLimits } from '@platform/core/domain'
 import { PluginRegistry } from '@platform/plugins/runtime'
@@ -110,6 +111,14 @@ describe('The command secret of a remote channel plugin', () => {
     // Sealed: the bytes are not the secret, in any encoding
     const stored = Buffer.from(row.commandSecret ?? []).toString('latin1')
     expect(stored).not.toContain(setup.commandSecret ?? 'x')
+    // The switch of the binding is on in the suites: bound to its store and installation (format 2), and not opened without that data
+    const cipher = app.get(CredentialCipher, { strict: false })
+    const aad = pluginCommandSecretAad(ctx.storeA.id, row.id)
+    expect((row.commandSecret ?? new Uint8Array())[0]).toBe(2)
+    expect(cipher.open(row.commandSecret ?? new Uint8Array(), aad)).toEqual({
+      secret: setup.commandSecret
+    })
+    expect(() => cipher.open(row.commandSecret ?? new Uint8Array())).toThrow()
     // The process reads it back for the store of the installation, and for no other
     const sync = app.get(RemoteChannelSync)
     await expect(sync.secretsOf(ctx.storeA.id, id)).resolves.toMatchObject({
@@ -185,6 +194,20 @@ describe('The command secret of a remote channel plugin', () => {
       })
       expect(JSON.stringify(entries)).not.toContain(body.commandSecret)
       expect(JSON.stringify(entries)).not.toContain(setup.commandSecret ?? 'x')
+      // The rotation copied the bytes of the old secret to the previous: the two share one purpose and open with the same data of the row
+      const row = await owner.pluginInstallation.findUniqueOrThrow({
+        where: { id: setup.installationId }
+      })
+      const cipher = app.get(CredentialCipher, { strict: false })
+      const aad = pluginCommandSecretAad(ctx.storeA.id, row.id)
+      expect(row.commandSecret?.[0]).toBe(2)
+      expect(row.commandSecretPrevious?.[0]).toBe(2)
+      expect(cipher.open(row.commandSecret ?? new Uint8Array(), aad)).toEqual({
+        secret: body.commandSecret
+      })
+      expect(cipher.open(row.commandSecretPrevious ?? new Uint8Array(), aad)).toEqual({
+        secret: setup.commandSecret
+      })
     })
 
     it('lets one of three rotations at once through, and keeps the chain of secrets of the winner', async () => {
@@ -305,5 +328,44 @@ describe('The command secret of a remote channel plugin', () => {
 
     await expect(sync.secretsOf(ctx.storeA.id, id)).resolves.toBeNull()
     expect(app.get(PluginRegistry).isRemote(id)).toBe(false)
+  })
+
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1, so a replica of the build before can
+  // still open it. This app has a cipher of its own with the switch off.
+  describe('with the switch of the binding off', () => {
+    let onApp: INestApplication
+    const offCipher = new CredentialCipher(Buffer.alloc(32, 7))
+
+    beforeAll(async () => {
+      onApp = app
+      app = await createTestApp([], builder =>
+        builder.overrideProvider(CredentialCipher).useValue(offCipher)
+      )
+    })
+    afterAll(async () => {
+      await app.close()
+      app = onApp
+    })
+
+    it('writes the command secret, a rotated one and the previous one without data (format 1), and the process reads them', async () => {
+      const { id, setup } = await setUp()
+      let row = await owner.pluginInstallation.findUniqueOrThrow({
+        where: { id: setup.installationId }
+      })
+      expect(row.commandSecret?.[0]).toBe(1)
+
+      const body = (await rotate(setup.installationId).expect(OK)).body as RotationBody
+      row = await owner.pluginInstallation.findUniqueOrThrow({
+        where: { id: setup.installationId }
+      })
+      expect(row.commandSecret?.[0]).toBe(1)
+      expect(row.commandSecretPrevious?.[0]).toBe(1)
+      const sync = app.get(RemoteChannelSync)
+      await sync.refresh()
+      await expect(sync.secretsOf(ctx.storeA.id, id)).resolves.toMatchObject({
+        current: body.commandSecret,
+        previous: setup.commandSecret
+      })
+    })
   })
 })

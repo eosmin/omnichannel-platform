@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common'
 import type { Counter } from '@prometheus-io/client'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, pluginWebhookSecretAad } from '@platform/core/crypto'
 import { PrismaService, JobContext } from '@platform/core/database'
 import {
   PluginInstallationStatus,
@@ -155,7 +155,11 @@ export class PluginWebhookDeliverer {
     const startedAt = now()
     let statusCode: number
     try {
-      const secret = openSecret(this.cipher, sealed)
+      const secret = openSecret(
+        this.cipher,
+        sealed,
+        pluginWebhookSecretAad(storeId, installationId)
+      )
       statusCode = await sendSigned({
         url: endpoint,
         secret,

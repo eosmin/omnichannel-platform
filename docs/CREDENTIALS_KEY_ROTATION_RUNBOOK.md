@@ -166,7 +166,10 @@ except the backup.
 A sealed value can carry, in its authentication tag, the table column, the tenant and the row it belongs to (the "associated data"). A value
 copied to another row, another store or another column then does not open. The binding is done in steps, one column at a time; this section is
 the procedure for the ones that exist. Today: the secret of the webhooks of a store, the credentials of the connections of the channels and the
-token of the session of the login with a provider (the next PRs of the step add the carriers, the plugins and the fiscal values).
+token of the session of the login with a provider, the credentials and the webhook secret of the connections of the carriers, the secrets of the
+installations of the plugins (the one that signs what is sent to them and the one that signs the commands to a remote channel, with the previous
+one) and the job that the public form of the data requests queues (the next PRs of the step add the address of the closing mail of a request and
+the fiscal values).
 
 **One switch.** `SEALED_BINDING_ENABLED` (env of the api AND of the worker; `false` by default everywhere; it was called
 `SEALED_BINDING_SWEEP_ENABLED` in the first PR of the step, which nobody had deployed: a deployment that has the old name in its secrets must replace it, the old one is ignored and reads as off). While it is OFF nothing is written bound: the columns
@@ -188,6 +191,9 @@ is: the build with the switch off writes exactly what the old build wrote.
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
    the data, by column; `truncated` means the run stopped at its cap and the next night goes on). Repeat the next nights until `pendingBinding`
    is empty and `failed` is `{}` in every organization.
+   A request of the public form of the data requests that reaches a worker replica of the old build after the switch is on is dropped (the job
+   does not open); the worker says `a data request job does not open and was dropped` in its log, with nothing of the request. That is one more reason
+   to check that no old worker replica is left before turning the switch on.
    While the sweep runs (05:15 UTC), an update of the token of a connection made at that very moment can answer "the connection changed while the
    token was being checked" (the sweep sealed the row again): repeat the update.
 5. Leave it ON. Turning it off again only stops the binding of NEW writes and the sweep: it is NOT a way back to an older build, the values

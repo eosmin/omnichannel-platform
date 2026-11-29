@@ -28,7 +28,8 @@ import { isSealedMail, mailOf, testMailCipher } from '../helpers/mail-seal'
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64)
+  encryptionKeyHex: 'a'.repeat(64),
+  bindSealed: false
 }
 
 describe('the public data request flow, tenancy against the database', () => {
@@ -57,7 +58,8 @@ describe('the public data request flow, tenancy against the database', () => {
         email: ` ${email.toUpperCase()} `,
         locale: 'es'
       },
-      CONFIG.encryptionKeyHex
+      CONFIG.encryptionKeyHex,
+      false
     )
   const requestsOf = async (store: string) =>
     (

@@ -8,7 +8,12 @@ import { API_PREFIX, ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import { CacheKeys, CacheTTL } from '@platform/core/cache'
-import { CredentialCipher, generateToken } from '@platform/core/crypto'
+import {
+  carrierCredentialsAad,
+  carrierWebhookSecretAad,
+  CredentialCipher,
+  generateToken
+} from '@platform/core/crypto'
 import {
   DatabaseNull,
   isUniqueViolation,
@@ -270,8 +275,13 @@ export class CarrierConnectionsService {
     let credentials: ReturnType<CredentialCipher['seal']> | null
     let webhookSecret: ReturnType<CredentialCipher['seal']> | null
     try {
-      credentials = internal ? null : this.cipher.seal(answer.credentials)
-      webhookSecret = secret === null ? null : this.cipher.seal({ secret })
+      credentials = internal
+        ? null
+        : this.cipher.sealBindable(answer.credentials, carrierCredentialsAad(storeId, connectionId))
+      webhookSecret =
+        secret === null
+          ? null
+          : this.cipher.sealBindable({ secret }, carrierWebhookSecretAad(storeId, connectionId))
     } catch {
       await this.forget(plugin, storeId, connectionId, answer)
       throw invalidInput('the credentials cannot be stored')
@@ -459,7 +469,13 @@ export class CarrierConnectionsService {
     const answer = asked === null ? null : asked.answer
     let credentials: ReturnType<CredentialCipher['seal']> | undefined
     try {
-      credentials = answer === null || internal ? undefined : this.cipher.seal(answer.credentials)
+      credentials =
+        answer === null || internal
+          ? undefined
+          : this.cipher.sealBindable(
+              answer.credentials,
+              carrierCredentialsAad(storeId, connectionId)
+            )
     } catch {
       throw invalidInput('the credentials cannot be stored')
     }
@@ -901,7 +917,10 @@ export class CarrierConnectionsService {
       )
     }
     const secret = generateToken(CARRIER_WEBHOOK_SECRET_BYTES)
-    const sealed = this.cipher.seal({ secret })
+    const sealed = this.cipher.sealBindable(
+      { secret },
+      carrierWebhookSecretAad(storeId, connectionId)
+    )
     await this.prisma.transaction(async tx => {
       // The same lock as a disconnect: a secret is never written to a connection that is being let go
       await lockStoreForWrite(tx, storeId)
