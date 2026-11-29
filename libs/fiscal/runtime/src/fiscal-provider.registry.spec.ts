@@ -98,7 +98,7 @@ describe('the registry of fiscal providers', () => {
             new FiscalProviderRegistry([
               withManifest({
                 catalogs,
-                purchaseFieldCatalogs: { [field]: 'kinds' } as Record<string, string>
+                purchaseFieldCatalogs: { [field]: 'kinds' }
               })
             ])
         ).toThrow(/purchase field that does not exist/)
