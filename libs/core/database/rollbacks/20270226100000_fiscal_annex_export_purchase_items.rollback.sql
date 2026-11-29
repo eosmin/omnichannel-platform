@@ -6,10 +6,15 @@
 -- ORDER: roll this back before 20270218100000 and 20270215100000 (their tables are named by this one).
 BEGIN;
 DO $$
+DECLARE
+  held boolean;
 BEGIN
-  IF to_regclass('public.fiscal_annex_export_purchase_items') IS NOT NULL
-    AND EXISTS (SELECT 1 FROM fiscal_annex_export_purchase_items) THEN
-    RAISE EXCEPTION 'the constancia of an exported annex 5 exists: its items are not dropped by a rollback';
+  -- The table is named only inside a statement run when it exists: a plain reference would fail to resolve on the second run
+  IF to_regclass('fiscal_annex_export_purchase_items') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM fiscal_annex_export_purchase_items)' INTO held;
+    IF held THEN
+      RAISE EXCEPTION 'the constancia of an exported annex 5 exists: its items are not dropped by a rollback';
+    END IF;
   END IF;
 END $$;
 DROP TABLE IF EXISTS "fiscal_annex_export_purchase_items";

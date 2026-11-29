@@ -206,15 +206,34 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       userId: actor.id
     })
     expect(entry?.organizationId).toBe(ctx.orgA.id)
-    expect(entry?.metadata).toEqual({
-      annex: ANNEX,
-      year,
-      month,
-      rows: expect.any(Number) as number,
-      contentSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
-      sourcesSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
-      exportId: expect.any(String) as string
-    })
+    // What the row keeps: the annex, the month, the count, the digests, the constancia and, when the month was exported before in this suite, the
+    // notices (counts only). Anything else, a row or the seller among it, fails the second check
+    expect(entry?.metadata).toEqual(
+      expect.objectContaining({
+        annex: ANNEX,
+        year,
+        month,
+        rows: expect.any(Number) as number,
+        contentSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
+        sourcesSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
+        exportId: expect.any(String) as string
+      })
+    )
+    const metadata = entry?.metadata as Record<string, unknown>
+    const allowed = new Set([
+      'annex',
+      'year',
+      'month',
+      'rows',
+      'contentSha256',
+      'sourcesSha256',
+      'exportId',
+      'notices'
+    ])
+    expect(Object.keys(metadata).filter(key => !allowed.has(key))).toEqual([])
+    for (const count of Object.values((metadata['notices'] ?? {}) as Record<string, unknown>)) {
+      expect(typeof count).toBe('number')
+    }
     const text = JSON.stringify(entry)
     for (const secret of [NAME_A, NUMBER_A, NAME_B, NUMBER_B]) expect(text).not.toContain(secret)
     // The constancia of the export is written (D20b-3) and the audit row names it
@@ -231,7 +250,9 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     const { actor } = await reader('annex5-notices')
     const asked = await api(app, actor, ctx.storeA).get(annexUrl())
     expect(asked.status).toBe(OK)
-    expect(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).toBe(
+    // The month was exported before by other tests of this suite, so the constancia adds its own notices (re_export, added_since_export): this
+    // test is about the one that names the purchases with no document
+    expect(String(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).split(',')).toContain(
       `${FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT}=1`
     )
     const withoutDocument = asked.text
@@ -551,9 +572,12 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       expect(notices(again)).toContain(`${FiscalAnnexNotices.ADDED_SINCE_EXPORT}=1`)
       const written = await exportsOf(9)
       expect(written.map(item => item.rowCount)).toEqual([1, 2])
-      const entries = await owner.auditLog.findMany({
-        where: { action: AuditAction.FISCAL_ANNEX_EXPORTED, userId: actor.id }
-      })
+      // The audit row is written after the answer: wait for the one of each export of this person
+      const entries = await waitForAuditEntries(
+        owner,
+        { action: AuditAction.FISCAL_ANNEX_EXPORTED, userId: actor.id },
+        2
+      )
       const named = entries
         .map(entry => (entry.metadata as { exportId?: string } | null)?.exportId)
         .filter(id => id !== undefined)

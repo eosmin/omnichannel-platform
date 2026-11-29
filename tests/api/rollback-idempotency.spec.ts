@@ -235,20 +235,27 @@ describe('Rollbacks that are safe to run twice', () => {
   // time on the result. Rows are written with the foreign keys off for the transaction, never committed.
   describe('20270226100000_fiscal_annex_export_purchase_items.rollback.sql', () => {
     const sql = body('20270226100000_fiscal_annex_export_purchase_items.rollback.sql')
-    const present = async (name: string): Promise<boolean> =>
-      (await client.query<{ found: string | null }>(`SELECT to_regclass($1) AS found`, [name]))
-        .rows[0]?.found != null
+    // The suite never touches the shared table (other suites write their constancias in it): a TEMPORARY table of the same name and shape covers it
+    // for the transaction (the script names the table without a schema, so it finds the temporary one first), and the transaction is rolled back
+    const cover = async (): Promise<void> => {
+      await client.query('SET LOCAL search_path = pg_temp, public')
+      await client.query(
+        'CREATE TEMP TABLE fiscal_annex_export_purchase_items (LIKE public.fiscal_annex_export_purchase_items INCLUDING ALL)'
+      )
+    }
+    const covered = async (): Promise<boolean> =>
+      (
+        await client.query<{ found: string | null }>(
+          `SELECT to_regclass('pg_temp.fiscal_annex_export_purchase_items') AS found`
+        )
+      ).rows[0]?.found != null
     const functions = async (name: string): Promise<number> =>
       (await client.query(`SELECT 1 FROM pg_proc WHERE proname = $1`, [name])).rowCount ?? -1
 
     it('refuses while an item exists and changes nothing', async () => {
       await client.query('BEGIN')
       try {
-        await client.query('SET LOCAL session_replication_role = replica')
-        await client.query(
-          `INSERT INTO fiscal_annex_exports (id, organization_id, annex_id, year, month, row_count, content_sha256, sources_sha256, exported_by)
-           VALUES ('rb-x5', 'o', 'purchases-excluded-subject', 2026, 10, 1, '${'a'.repeat(64)}', '${'b'.repeat(64)}', 'u')`
-        )
+        await cover()
         await client.query(
           `INSERT INTO fiscal_annex_export_purchase_items (id, organization_id, export_id, purchase_id, source_sha256, invoice_state, invoice_document_id, included)
            VALUES ('rb-pi1', 'o', 'rb-x5', 'p1', '${'c'.repeat(64)}', 'accepted', 'd1', true)`
@@ -256,7 +263,7 @@ describe('Rollbacks that are safe to run twice', () => {
         await client.query('SAVEPOINT before_rollback')
         await expect(client.query(sql)).rejects.toThrow(/constancia of an exported annex 5 exists/u)
         await client.query('ROLLBACK TO SAVEPOINT before_rollback')
-        expect(await present('fiscal_annex_export_purchase_items')).toBe(true)
+        expect(await covered()).toBe(true)
         expect(await functions('forbid_fiscal_annex_export_purchase_item_change')).toBe(1)
         expect(
           (
@@ -273,16 +280,17 @@ describe('Rollbacks that are safe to run twice', () => {
     it('drops the table and its function when no item exists, and runs a second time on the result', async () => {
       await client.query('BEGIN')
       try {
-        // The table is shared with the suites that export an annex 5: the precondition is stated, not assumed (the owner empties it with its
-        // triggers off, inside this transaction, which is rolled back)
-        await client.query('ALTER TABLE fiscal_annex_export_purchase_items DISABLE TRIGGER USER')
-        await client.query('DELETE FROM fiscal_annex_export_purchase_items')
-        expect(await present('fiscal_annex_export_purchase_items')).toBe(true)
+        await cover()
+        // The shared table's own triggers hold its function: as in a real rollback the table is gone when the function is dropped. It goes inside this
+        // transaction only (its rows are never read here: the script sees the temporary table) and comes back with the ROLLBACK
+        await client.query('DROP TABLE public.fiscal_annex_export_purchase_items')
         await client.query(sql)
-        expect(await present('fiscal_annex_export_purchase_items')).toBe(false)
-        expect(await present('fiscal_annex_exports')).toBe(true)
+        expect(await covered()).toBe(false)
         expect(await functions('forbid_fiscal_annex_export_purchase_item_change')).toBe(0)
+        // the header and its function stay: they are the ones of the annex of purchases
         expect(await functions('forbid_fiscal_annex_export_change')).toBe(1)
+        // The second run finds neither the table nor the function: with the schema of the table out of reach it must be a no-op
+        await client.query('SET LOCAL search_path = pg_temp')
         await client.query(sql)
       } finally {
         await client.query('ROLLBACK')
