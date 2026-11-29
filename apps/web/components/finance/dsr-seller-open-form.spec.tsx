@@ -297,6 +297,26 @@ describe('the kind of document, chosen from the list of the provider when it has
     expect(document.activeElement).toBe(screen.getByLabelText('documentType.label'))
   })
 
+  it('does not send a code typed before the list arrived, and shows the select empty', async () => {
+    mockProvider = undefined
+    const view = renderForm()
+    type('documentType.label', '13')
+    type('documentNumber.label', NUMBER)
+    type('identityProof.label', PROOF)
+    mockProvider = provider
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <DsrSellerOpenForm key="s1" storeId="s1" />
+      </QueryClientProvider>
+    )
+    const select = screen.getByLabelText<HTMLSelectElement>('documentType.label')
+    expect(select.tagName).toBe('SELECT')
+    expect(select.value).toBe('')
+    open()
+    expect(mockCreate).not.toHaveBeenCalled()
+    expect(screen.getByText('documentType.required')).toBeTruthy()
+  })
+
   it('wipes the chosen kind with the rest when the request is made', async () => {
     mockProvider = provider
     mockCreate.mockResolvedValue({})

@@ -70,8 +70,10 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
 
   const submit = (event: FormEvent): void => {
     event.preventDefault()
+    // With a list, only a code of the list is sent: a code typed before the list arrived is not one the index can find
+    const listed = kinds === null || kinds.some(option => option.code === documentType)
     const parsed = createDsrSellerRequestSchema.safeParse({
-      documentType,
+      documentType: listed ? documentType : '',
       documentNumber,
       identityProof
     })
@@ -141,7 +143,8 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
       ) : (
         <SelectField
           label={t('documentType.label')}
-          value={documentType}
+          hint={t('documentType.listHint')}
+          value={kinds.some(option => option.code === documentType) ? documentType : ''}
           fieldName={FIELDS.TYPE}
           disabled={creating.isPending}
           problem={problems[FIELDS.TYPE] ? t('documentType.required') : null}
