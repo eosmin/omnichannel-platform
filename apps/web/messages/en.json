@@ -124,6 +124,7 @@
           "void_retransmit_deadline": "Resend window of a refused invalidation",
           "remission_void_deadline": "Void the remission note of a cancelled guide",
           "entry_mismatch": "Fiscal document disagrees with the books",
+          "seller_index_unreadable": "Sellers of excluded-subject purchases that cannot be read",
           "contingency_opened": "Fiscal contingency started",
           "contingency_report_failed": "Fiscal contingency not reported",
           "contingency_window_closing": "Fiscal contingency window closing",
@@ -709,6 +710,9 @@
     "DSR_BLOCKED_BY_OPEN_WORK": "The customer has open orders, shipments, returns, remittances or balances, so the data cannot be erased yet",
     "DSR_EXECUTOR_UNAVAILABLE": "This request cannot be approved yet. It can only be rejected",
     "DSR_NOT_REVIEWABLE": "The data request is not in a state that takes this decision",
+    "DSR_SELLER_NOT_FOUND": "No purchase from an excluded subject matches that seller",
+    "DSR_SELLER_REQUEST_OPEN": "A data request for that seller is already open",
+    "SELLER_INDEX_INCOMPLETE": "The index of the sellers is not complete yet. Some sellers are still being indexed or cannot be read: decide them first, then try again",
     "EXPORT_EMPTY": "There are no files to download",
     "REPORT_LIMIT_REACHED": "This store already has the maximum number of scheduled reports",
     "EXPORT_EXPIRED": "The export has expired. Create it again",
@@ -1308,6 +1312,10 @@
       "entry_mismatch": {
         "title": "A fiscal document disagrees with the books",
         "body": "The daily check found a sale whose fiscal document has a different total or tax than its entry of the books. Open the fiscal documents and have the accountant decide which one is right: nothing is corrected by itself."
+      },
+      "seller_index_unreadable": {
+        "title": "Some sellers cannot be found by a data request",
+        "body": "The nightly index of the sellers of the purchases from an excluded subject could not read some of them. Until a person of the organization decides each one, a request for a seller's data is refused. Open the data requests of sellers to see them."
       },
       "contingency_opened": {
         "title": "Documents are being made without the authority",

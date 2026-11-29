@@ -101,3 +101,15 @@ export const dsrFormKeyBodySchema = z
   })
   .strict()
 export type DsrFormKeyBody = z.infer<typeof dsrFormKeyBodySchema>
+
+// The seller's data requests (DSR-seller PR 2a): organization scope, so the kind is not a choice and the list only filters by state
+export const listDsrSellerQuerySchema = z
+  .object({
+    status: z.enum(DsrStatus).optional(),
+    limit: queryIntSchema(1, ComplianceConfig.DSR_REVIEW_MAX_PAGE_SIZE).default(
+      ComplianceConfig.DSR_REVIEW_PAGE_SIZE
+    ),
+    cursor: lowercasedUuidSchema.optional()
+  })
+  .strict()
+export type ListDsrSellerQuery = z.infer<typeof listDsrSellerQuerySchema>

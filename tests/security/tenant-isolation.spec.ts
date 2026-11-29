@@ -147,6 +147,7 @@ import {
   customerOfConsent,
   createConsentRecord,
   createDataSubjectRequest,
+  createDsrSellerRequest,
   DSR_FIXTURE_NOTE,
   survivorOfMerge,
   dropCachedSettings
@@ -2364,6 +2365,29 @@ const resources: IsolationResource[] = [
           })
         )?.organizationId ?? null
     }
+  },
+  // A purchase whose seller the nightly index could not read (DSR-seller PR 2a): the organization's, listed and decided by its own routes. The id of
+  // the case is the id of the purchase; no route writes the table but the function that settles
+  {
+    name: 'excludedSubjectSellerIndexMark',
+    create: async (owner, { storeId }) => {
+      const made = await createExcludedPurchaseOf(owner, storeId)
+      await owner.$executeRaw`
+        INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code)
+        SELECT organization_id, id, 'key_mismatch' FROM excluded_subject_purchases WHERE id = ${made.id}`
+      return { id: made.id }
+    },
+    scope: 'organization',
+    listPath: ApiRoutes.compliance.dsrSellerIndex,
+    modify: {
+      path: ApiRoutes.compliance.dsrSellerIndexSettle,
+      method: 'post',
+      body: { reason: 'key_lost' }
+    },
+    untouched: async (owner, id) =>
+      (await owner.excludedSubjectSellerIndexMark.count({
+        where: { purchaseId: id, settledAt: null }
+      })) === 1
   },
   // The one concept of a purchase from an excluded subject: no route of its own, it is read through its purchase
   {
@@ -8051,6 +8075,116 @@ describe('Tenant isolation', () => {
   // The routes that decide a data request, tried with the id of a request of another store (Step 7.2-H1b, rule 3): the id of another
   // organization, of a sibling store, and of the own store's claim of one in another store are the same 404 as an id that does not exist, and
   // the request does not change
+  // The requests for the data of a seller (DSR-seller PR 2a) belong to the ORGANIZATION: a person of another organization reaches none of them, a
+  // sibling store of the same organization reaches them all, and the routes of the per-store queue never see them
+  describe('seller data requests', () => {
+    const decisions: {
+      name: string
+      path: (id: string) => string
+      body: Record<string, unknown>
+    }[] = [
+      {
+        name: 'approve',
+        path: ApiRoutes.compliance.dsrSellerApprove,
+        body: { confirm: true, reason: 'isolation-suite' }
+      },
+      {
+        name: 'reject',
+        path: ApiRoutes.compliance.dsrSellerReject,
+        body: { reason: 'isolation-suite' }
+      },
+      {
+        name: 'close',
+        path: ApiRoutes.compliance.dsrSellerClose,
+        body: { reason: 'isolation-suite' }
+      }
+    ]
+
+    it.each(decisions)(
+      '$name: the request of another organization is a 404 that changes nothing',
+      async decision => {
+        const theirs = await createDsrSellerRequest(owner, {
+          organizationId: ctx.orgB.id,
+          status: decision.name === 'close' ? DsrStatus.IN_PROGRESS : DsrStatus.MANUAL_REVIEW
+        })
+        const missing = await api(app, ctx.adminA, ctx.storeA)
+          .post(decision.path(randomUUID()))
+          .send(decision.body)
+        const response = await api(app, ctx.adminA, ctx.storeA)
+          .post(decision.path(theirs.id))
+          .send(decision.body)
+        expect(response.status).toBe(404)
+        expect((response.body as { error: unknown }).error).toEqual(
+          (missing.body as { error: unknown }).error
+        )
+        const after = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: theirs.id } })
+        expect(after.notes).toBe(DSR_FIXTURE_NOTE)
+        expect(after.reviewedBy).toBeNull()
+        // Naming the other organization's store in the header is refused before the request is looked at
+        expect(
+          (
+            await api(app, ctx.adminA, ctx.storeB)
+              .post(decision.path(theirs.id))
+              .send(decision.body)
+          ).status
+        ).toBe(403)
+      }
+    )
+
+    it('reads and lists the requests of the organization from any of its stores, and none of another organization', async () => {
+      const mine = await createDsrSellerRequest(owner, { organizationId: ctx.orgA.id })
+      const theirs = await createDsrSellerRequest(owner, { organizationId: ctx.orgB.id })
+      for (const store of [ctx.storeA, ctx.storeA2]) {
+        const listed = await api(app, ctx.adminA, store).get(ApiRoutes.compliance.dsrSeller)
+        expect(listed.status).toBe(200)
+        const ids = (listed.body as { data: { id: string }[] }).data.map(row => row.id)
+        expect(ids).toContain(mine.id)
+        expect(ids).not.toContain(theirs.id)
+        expect(
+          (await api(app, ctx.adminA, store).get(ApiRoutes.compliance.dsrSellerById(mine.id)))
+            .status
+        ).toBe(200)
+      }
+      const foreign = await api(app, ctx.adminA, ctx.storeA).get(
+        ApiRoutes.compliance.dsrSellerById(theirs.id)
+      )
+      expect(foreign.status).toBe(404)
+      // What a view says never includes the hash of the seller
+      const own = await api(app, ctx.adminA, ctx.storeA).get(
+        ApiRoutes.compliance.dsrSellerById(mine.id)
+      )
+      expect(JSON.stringify(own.body)).not.toMatch(
+        /sellerDocumentHash|identityProof|s[0-9a-f]{8}:[0-9a-f]{64}/
+      )
+    })
+
+    it('keeps the two queues apart: the per-store routes never see a seller request, and the seller routes never see a customer request', async () => {
+      const seller = await createDsrSellerRequest(owner, { organizationId: ctx.orgA.id })
+      const customer = await createDataSubjectRequest(owner, { storeId: ctx.storeA.id })
+      const storeQueue = await api(app, ctx.adminA, ctx.storeA).get(ApiRoutes.compliance.dsr)
+      const storeIds = (storeQueue.body as { data: { id: string }[] }).data.map(row => row.id)
+      expect(storeIds).toContain(customer.id)
+      expect(storeIds).not.toContain(seller.id)
+      expect(
+        (await api(app, ctx.adminA, ctx.storeA).get(ApiRoutes.compliance.dsrById(seller.id))).status
+      ).toBe(404)
+      expect(
+        (
+          await api(app, ctx.adminA, ctx.storeA).get(
+            ApiRoutes.compliance.dsrSellerById(customer.id)
+          )
+        ).status
+      ).toBe(404)
+      const crossed = await api(app, ctx.adminA, ctx.storeA)
+        .post(ApiRoutes.compliance.dsrSellerReject(customer.id))
+        .send({ reason: 'isolation-suite' })
+      expect(crossed.status).toBe(404)
+      expect(
+        (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: customer.id } })).status
+      ).toBe(DsrStatus.MANUAL_REVIEW)
+    })
+  })
+
   describe('data subject requests', () => {
     const decisions: {
       name: string

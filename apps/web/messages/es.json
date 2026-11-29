@@ -124,6 +124,7 @@
           "void_retransmit_deadline": "Plazo de reenvío de una invalidación rechazada",
           "remission_void_deadline": "Anular la nota de remisión de una guía cancelada",
           "entry_mismatch": "Un documento fiscal no coincide con los libros",
+          "seller_index_unreadable": "Vendedores de compras a sujetos excluidos que no se pueden leer",
           "contingency_opened": "Contingencia fiscal iniciada",
           "contingency_report_failed": "Contingencia fiscal sin reportar",
           "contingency_window_closing": "El plazo de una contingencia fiscal se acaba",
@@ -709,6 +710,9 @@
     "DSR_BLOCKED_BY_OPEN_WORK": "El cliente tiene pedidos, envíos, devoluciones, remesas o saldos abiertos, por eso todavía no se pueden borrar sus datos",
     "DSR_EXECUTOR_UNAVAILABLE": "Esta solicitud no se puede aprobar todavía. Solo se puede rechazar",
     "DSR_NOT_REVIEWABLE": "La solicitud de datos no está en un estado que admita esta decisión",
+    "DSR_SELLER_NOT_FOUND": "Ninguna compra a un sujeto excluido coincide con ese vendedor",
+    "DSR_SELLER_REQUEST_OPEN": "Ya hay una solicitud de datos abierta para ese vendedor",
+    "SELLER_INDEX_INCOMPLETE": "El índice de vendedores aún no está completo. Algunos vendedores se están indexando o no se pueden leer: decide esos casos primero y vuelve a intentarlo",
     "EXPORT_EMPTY": "No hay archivos para descargar",
     "REPORT_LIMIT_REACHED": "Esta tienda ya tiene el máximo de reportes programados",
     "EXPORT_EXPIRED": "La exportación expiró. Créala de nuevo",
@@ -1308,6 +1312,10 @@
       "entry_mismatch": {
         "title": "Un documento fiscal no coincide con los libros",
         "body": "La revisión diaria encontró una venta cuyo documento fiscal tiene un total o un impuesto distinto al de su asiento en los libros. Abre los documentos fiscales y pide al contador que decida cuál es el correcto: nada se corrige solo."
+      },
+      "seller_index_unreadable": {
+        "title": "Algunos vendedores no se pueden encontrar en una solicitud de datos",
+        "body": "El índice nocturno de los vendedores de las compras a sujetos excluidos no pudo leer a algunos. Mientras una persona de la organización no decida cada caso, se rechaza toda solicitud de datos de un vendedor. Abre las solicitudes de datos de vendedores para verlos."
       },
       "contingency_opened": {
         "title": "Se están emitiendo documentos sin la autoridad",

@@ -164,6 +164,8 @@ export const Events = {
   // The daily check found a sale document whose total or tax differs from the entry of the books for the same sale (TDD_18 §8.3, §11, Step
   // 4B.8b-2b). Api and worker only: the organization, one document id and the count, never an amount or the receiver's data.
   FISCAL_ENTRY_MISMATCH: 'fiscal.entry_mismatch',
+  // The nightly index of the sellers found a seller it cannot read and nobody has decided it yet (DSR-seller PR 2a): told once a day for the organization
+  FISCAL_SELLER_INDEX_UNREADABLE: 'fiscal.seller_index_unreadable',
   // A contingency of an issuer needs a person (Step 4B.7c-7): the lifecycle opened one by itself, the event that reports one was not
   // accepted, or the window to send its documents is closing. Api and worker only: the organization, the contingency and the kind.
   FISCAL_CONTINGENCY_ALERT: 'fiscal.contingency_alert',
@@ -333,6 +335,8 @@ export const BridgedEvents = [
   Events.FISCAL_VOID_RETRANSMIT_DEADLINE,
   // The worker says it when the daily check finds a document that disagrees with its entry; the api tells whoever can act on it
   Events.FISCAL_ENTRY_MISMATCH,
+  // The worker says it when the index of the sellers has unreadable ones to settle; the api tells whoever manages the fiscal documents
+  Events.FISCAL_SELLER_INDEX_UNREADABLE,
   // The worker says it when a contingency needs a person; the api tells whoever can act on it
   Events.FISCAL_CONTINGENCY_ALERT,
   // The worker watches the data requests: the api tells whoever reviews them (ids and a reason code, never a person)

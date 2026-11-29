@@ -1770,45 +1770,49 @@ model AuditLog {
 }
 
 model DataSubjectRequest {
-  id                     String    @id @default(uuid())
-  organizationId         String    @map("organization_id")
-  storeId                String?   @map("store_id")
-  type                   String // DsrType
-  status                 String    @default("pending_verification") // DsrStatus
-  subjectType            String    @map("subject_type") // 'customer' | 'user'
-  subjectId              String?   @map("subject_id")
-  subjectEmail           String?   @map("subject_email")
-  subjectPhone           String?   @map("subject_phone")
-  subjectEmailHash       String?   @map("subject_email_hash") // HMAC of the address that asked: the limit and the duplicate check
-  reviewedBy             String?   @map("reviewed_by")
-  reviewedAt             DateTime? @map("reviewed_at")
-  subjectCustomerIds     String[]  @default([]) @map("subject_customer_ids") // The customers of the store that had the address when the request was made
-  notifyToEncrypted      Bytes?    @map("notify_to_encrypted") // Where the closing mail goes (AES-GCM); NULL once the request ends
-  approvals              Json      @default("[]") // Who approved and when (ids only)
-  erasureDueAt           DateTime? @map("erasure_due_at") // End of the grace period of an approved erasure
-  erasureAttempts        Int       @default(0) @map("erasure_attempts") // Tries of the sweep that carries the erasure out; written before each try
-  erasureAttemptedAt     DateTime? @map("erasure_attempted_at") // The last try: the lease a second sweep respects
-  erasureFailureCode     String?   @map("erasure_failure_code") // Name of the error of the last failed try, never its message
-  noticeLocale           String?   @map("notice_locale") // The language the person asked in (a code of SUPPORTED_LOCALES): the closing mail goes in it; NULL keeps the store default
-  noticeAttempts         Int       @default(0) @map("notice_attempts") // Times the closing mail of an ended request ran out of attempts
-  noticeQueuedAt         DateTime? @map("notice_queued_at") // The closing mail was queued: a second run does not queue it again within the lease
-  noticeSentAt           DateTime? @map("notice_sent_at") // The mail processor confirmed the closing mail
-  noticeFailedAt         DateTime? @map("notice_failed_at") // The closing mail failed all its attempts: the person may never have been told
-  exportAttempts         Int       @default(0) @map("export_attempts") // Tries of the export of an access or portability request; written before each try
-  exportAttemptedAt      DateTime? @map("export_attempted_at") // The last try: the lease a second run respects
-  exportFailureCode      String?   @map("export_failure_code") // Name of the error of the last failed try, never its message
-  requestedBy            String?   @map("requested_by")
-  requestedAt            DateTime  @default(now()) @map("requested_at")
-  deadlineAt             DateTime  @map("deadline_at")
-  deadlineAlertSentAt    DateTime? @map("deadline_alert_sent_at")
-  verifiedAt             DateTime? @map("verified_at")
-  completedAt            DateTime? @map("completed_at")
-  resultKey              String?   @map("result_key")
-  resultExpiresAt        DateTime? @map("result_expires_at")
-  resultPasswordSealed   Bytes?    @map("result_password_sealed") // Password of the encrypted ZIP of an export, sealed with the credentials key and bound to the request; cleared with the file
-  rejectionReason        String?   @map("rejection_reason")
-  retainedRecordsSummary Json?     @map("retained_records_summary") // What was kept and under which legal basis
-  notes                  String?
+  id                        String    @id @default(uuid())
+  organizationId            String    @map("organization_id")
+  storeId                   String?   @map("store_id")
+  type                      String // DsrType
+  status                    String    @default("pending_verification") // DsrStatus
+  subjectType               String    @map("subject_type") // 'customer' | 'user'
+  subjectId                 String?   @map("subject_id")
+  subjectEmail              String?   @map("subject_email")
+  subjectPhone              String?   @map("subject_phone")
+  subjectEmailHash          String?   @map("subject_email_hash") // HMAC of the address that asked: the limit and the duplicate check
+  reviewedBy                String?   @map("reviewed_by")
+  reviewedAt                DateTime? @map("reviewed_at")
+  subjectCustomerIds        String[]  @default([]) @map("subject_customer_ids") // The customers of the store that had the address when the request was made
+  notifyToEncrypted         Bytes?    @map("notify_to_encrypted") // Where the closing mail goes (AES-GCM); NULL once the request ends
+  approvals                 Json      @default("[]") // Who approved and when (ids only)
+  erasureDueAt              DateTime? @map("erasure_due_at") // End of the grace period of an approved erasure
+  erasureAttempts           Int       @default(0) @map("erasure_attempts") // Tries of the sweep that carries the erasure out; written before each try
+  erasureAttemptedAt        DateTime? @map("erasure_attempted_at") // The last try: the lease a second sweep respects
+  erasureFailureCode        String?   @map("erasure_failure_code") // Name of the error of the last failed try, never its message
+  noticeLocale              String?   @map("notice_locale") // The language the person asked in (a code of SUPPORTED_LOCALES): the closing mail goes in it; NULL keeps the store default
+  noticeAttempts            Int       @default(0) @map("notice_attempts") // Times the closing mail of an ended request ran out of attempts
+  noticeQueuedAt            DateTime? @map("notice_queued_at") // The closing mail was queued: a second run does not queue it again within the lease
+  noticeSentAt              DateTime? @map("notice_sent_at") // The mail processor confirmed the closing mail
+  noticeFailedAt            DateTime? @map("notice_failed_at") // The closing mail failed all its attempts: the person may never have been told
+  exportAttempts            Int       @default(0) @map("export_attempts") // Tries of the export of an access or portability request; written before each try
+  exportAttemptedAt         DateTime? @map("export_attempted_at") // The last try: the lease a second run respects
+  exportFailureCode         String?   @map("export_failure_code") // Name of the error of the last failed try, never its message
+  requestedBy               String?   @map("requested_by")
+  requestedAt               DateTime  @default(now()) @map("requested_at")
+  deadlineAt                DateTime  @map("deadline_at")
+  deadlineAlertSentAt       DateTime? @map("deadline_alert_sent_at")
+  verifiedAt                DateTime? @map("verified_at")
+  completedAt               DateTime? @map("completed_at")
+  resultKey                 String?   @map("result_key")
+  resultExpiresAt           DateTime? @map("result_expires_at")
+  resultPasswordSealed      Bytes?    @map("result_password_sealed") // Password of the encrypted ZIP of an export, sealed with the credentials key and bound to the request; cleared with the file
+  rejectionReason           String?   @map("rejection_reason")
+  retainedRecordsSummary    Json?     @map("retained_records_summary") // What was kept and under which legal basis
+  notes                     String?
+  sellerDocumentHash        String?   @map("seller_document_hash") // Seller request only: the blind index searched for (never the number or the name)
+  sellerPurchaseIds         String[]  @default([]) @map("seller_purchase_ids") // Seller request only: the purchases the index found
+  sellerIdentityProofSealed Bytes?    @map("seller_identity_proof_sealed") // Seller request only: the reviewer's proof of identity, sealed
+  sellerIndexGaps           Int       @default(0) @map("seller_index_gaps") // Seller request only: unreadable sellers left out of the index by a decision, when it was opened
 
   organization Organization @relation(fields: [organizationId], references: [id])
 
@@ -2994,12 +2998,31 @@ model ExcludedSubjectPurchase {
   lines        ExcludedSubjectPurchaseLine[]
   documents    FiscalDocument[]
   exportItems  FiscalAnnexExportPurchaseItem[]
+  indexMark    ExcludedSubjectSellerIndexMark?
 
   // The partial unique index on the code of generation and the index of the month are raw SQL of the migration
   @@unique([organizationId, id])
   @@unique([organizationId, clientKey])
   @@index([organizationId, sellerDocumentHash], map: "excluded_subject_purchases_org_seller_hash_idx")
   @@map("excluded_subject_purchases")
+}
+
+// A purchase whose seller the nightly sweep could not index (a seal that no key opens), and the decision a person took about it (Step 7.2). Written
+// only by SECURITY DEFINER functions (the applications hold no INSERT, UPDATE or DELETE); a decision is taken once and stays.
+model ExcludedSubjectSellerIndexMark {
+  organizationId String    @map("organization_id")
+  purchaseId     String    @map("purchase_id")
+  failureCode    String    @map("failure_code")
+  flaggedAt      DateTime  @default(now()) @map("flagged_at")
+  alertedOn      DateTime? @map("alerted_on") @db.Date
+  settledBy      String?   @map("settled_by")
+  settledAt      DateTime? @map("settled_at")
+  settleReason   String?   @map("settle_reason")
+
+  purchase ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([organizationId, purchaseId])
+  @@map("excluded_subject_seller_index_marks")
 }
 
 // What one concept of the purchase paid for: goods or a service (the income tax is withheld on services only).

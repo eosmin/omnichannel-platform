@@ -292,6 +292,10 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     expired: z.boolean()
   }),
   // A sale document disagrees with its entry: the organization, one document and how many
+  [Events.FISCAL_SELLER_INDEX_UNREADABLE]: z.object({
+    organizationId: id,
+    count: z.number().int().min(1)
+  }),
   [Events.FISCAL_ENTRY_MISMATCH]: z.object({
     organizationId: id,
     documentId: id,

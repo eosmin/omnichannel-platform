@@ -111,6 +111,9 @@ export function authenticatedUserRateLimitOf(
 // The public form of data subject requests (Step 7.2-H1): few a ten minutes from one address, because one request mails a link to a
 // person who may not have asked. The counts per address and per store (ComplianceConfig.DSR_INTAKE_*) are the second layer.
 export const DsrIntakeThrottle = { limit: 5, ttlMs: 600_000 } as const
+// The lookup of a seller's data by a person of the organization (DSR-seller PR 2a): authenticated, but a person who guesses numbers would
+// learn who sold to the organization, so few a ten minutes per user
+export const DsrSellerLookupThrottle = { limit: 10, ttlMs: 600_000 } as const
 // Confirming a request with the token of the mail: the token has 256 bits, so this is only the flood guard
 export const DsrVerifyThrottle = { limit: 20, ttlMs: 600_000 } as const
 // Trading the link of the closing mail for the file: the token has 256 bits and is spent by the first caller, so this is only the flood guard

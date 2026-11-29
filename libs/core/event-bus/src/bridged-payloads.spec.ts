@@ -303,6 +303,10 @@ describe('bridgedPayload', () => {
       orderId: randomUUID(),
       expired: false
     },
+    [Events.FISCAL_SELLER_INDEX_UNREADABLE]: {
+      organizationId: randomUUID(),
+      count: 2
+    },
     [Events.FISCAL_ENTRY_MISMATCH]: {
       organizationId: randomUUID(),
       documentId: randomUUID(),

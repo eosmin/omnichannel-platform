@@ -1,0 +1,485 @@
+import { Inject, Injectable } from '@nestjs/common'
+import { z } from 'zod'
+
+import { AuditAction } from '@platform/core/audit'
+import { AuditService } from '@platform/core/audit-module'
+import {
+  ComplianceConfig,
+  LegalBases,
+  SELLER_INDEX_KEY,
+  type SellerIndexKey,
+  sellerDocumentHash
+} from '@platform/core/compliance'
+import { CredentialCipher } from '@platform/core/crypto'
+import { PrismaService, type PrismaTransaction } from '@platform/core/database'
+import {
+  type CreateDsrSellerRequestBody,
+  DAY_MS,
+  DsrSellerLimits,
+  DsrSellerRetention,
+  DsrStatus,
+  DsrType,
+  retentionEndsOn
+} from '@platform/core/domain'
+import {
+  ErrorCodes,
+  HttpStatusCodes,
+  PlatformException,
+  resourceConflict,
+  resourceNotFound
+} from '@platform/core/errors'
+import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
+
+import type { Actor } from '../tenancy'
+
+import type { DsrDecisionBody } from './compliance.schemas'
+
+// The resource type of the audit rows of these requests: the request, never the seller
+export const DSR_SELLER_RESOURCE = 'dsr_seller_request'
+
+const TYPE = DsrType.EXCLUDED_SUBJECT_SELLER
+const ENDED: readonly string[] = [DsrStatus.COMPLETED, DsrStatus.REJECTED, DsrStatus.CANCELLED]
+const OPEN: readonly string[] = [DsrStatus.MANUAL_REVIEW, DsrStatus.IN_PROGRESS]
+
+const approvalsSchema = z.array(z.object({ userId: z.string(), at: z.iso.datetime() }))
+const approvalsOf = (value: unknown): { userId: string; at: string }[] => {
+  const parsed = approvalsSchema.safeParse(value)
+  return parsed.success ? parsed.data : []
+}
+
+// What a request of the seller's data shows. Never the number, the name, the hash or the proof of identity: the request names the purchases by id
+// and the screen of the purchases (which masks the seller) is where they are read.
+export interface DsrSellerRequestView {
+  id: string
+  status: string
+  requestedAt: string
+  deadlineAt: string
+  requestedBy: string | null
+  reviewedBy: string | null
+  reviewedAt: string | null
+  completedAt: string | null
+  approvals: { userId: string; at: string }[]
+  purchaseIds: string[]
+  // Sellers that a decision left out of the index when the request was opened: the search may have missed purchases of them
+  indexGaps: number
+  rejectionReason: string | null
+  retainedRecordsSummary: DsrSellerRetainedSummary | null
+  notes: string | null
+}
+
+// What a closed request says it kept, and why. The legal basis and the end of the retention are the reading of the project (an inference
+// written in the plan with an owner), not a quotation of a law: `inference` says so in the data itself, where a screen can show it
+export type DsrSellerRetainedSummary = {
+  legalBasis: string
+  inference: true
+  purchases: number
+  documents: number
+  retentionEndsOn: string
+}
+
+const retainedSchema = z.object({
+  legalBasis: z.string(),
+  inference: z.literal(true),
+  purchases: z.number().int().nonnegative(),
+  documents: z.number().int().nonnegative(),
+  retentionEndsOn: z.string()
+})
+
+const SELECT = {
+  id: true,
+  status: true,
+  requestedAt: true,
+  deadlineAt: true,
+  requestedBy: true,
+  reviewedBy: true,
+  reviewedAt: true,
+  completedAt: true,
+  approvals: true,
+  sellerPurchaseIds: true,
+  sellerIndexGaps: true,
+  rejectionReason: true,
+  retainedRecordsSummary: true,
+  notes: true
+} as const
+
+type Row = Awaited<ReturnType<typeof readRow>>
+
+function readRow(tx: PrismaTransaction, organizationId: string, id: string) {
+  return tx.dataSubjectRequest.findFirstOrThrow({
+    where: { id, organizationId, type: TYPE },
+    select: SELECT
+  })
+}
+
+const iso = (date: Date | null): string | null => (date === null ? null : date.toISOString())
+
+function viewOf(row: Row): DsrSellerRequestView {
+  const retained = retainedSchema.safeParse(row.retainedRecordsSummary)
+  return {
+    id: row.id,
+    status: row.status,
+    requestedAt: row.requestedAt.toISOString(),
+    deadlineAt: row.deadlineAt.toISOString(),
+    requestedBy: row.requestedBy,
+    reviewedBy: row.reviewedBy,
+    reviewedAt: iso(row.reviewedAt),
+    completedAt: iso(row.completedAt),
+    approvals: approvalsOf(row.approvals),
+    purchaseIds: row.sellerPurchaseIds,
+    indexGaps: row.sellerIndexGaps,
+    rejectionReason: row.rejectionReason,
+    retainedRecordsSummary: retained.success ? retained.data : null,
+    notes: row.notes
+  }
+}
+
+export interface DsrSellerRequestPage {
+  data: DsrSellerRequestView[]
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+function notReviewable(status: string): PlatformException {
+  const ended = ENDED.includes(status)
+  return new PlatformException(
+    ended ? ErrorCodes.DSR_ALREADY_COMPLETED : ErrorCodes.DSR_NOT_REVIEWABLE,
+    ended ? 'the data request already ended' : 'the data request is not in a state that takes this',
+    HttpStatusCodes.CONFLICT,
+    { status }
+  )
+}
+
+// The requests for the data of the seller of a purchase from an excluded subject (Step 7.2, DSR-seller PR 2a). A request belongs to the
+// ORGANIZATION (no store): the organization is the guard's, never the body's; every query names it. The person who opens it is not the one who
+// approves it. The seller's number reaches this service in the body of one call, is hashed and dropped: it is never stored, logged or audited.
+@Injectable()
+export class DsrSellerService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+    private readonly cipher: CredentialCipher,
+    @Inject(SELLER_INDEX_KEY) private readonly indexKey: SellerIndexKey
+  ) {}
+
+  // Opens the request. The index must be complete (a partial one would find a person in part and say nothing about the rest); then the seller is
+  // found by the hash. "Nothing found" is an answer only for a caller that holds the permissions of the route, and it is audited with no data.
+  async create(
+    organizationId: string,
+    body: CreateDsrSellerRequestBody,
+    actor: Actor
+  ): Promise<DsrSellerRequestView> {
+    const pending = await this.prisma.transaction(tx =>
+      tx.excludedSubjectPurchase.count({
+        where: sellerIndexPendingWhere(organizationId, this.indexKey.id)
+      })
+    )
+    if (pending > 0) {
+      throw new PlatformException(
+        ErrorCodes.SELLER_INDEX_INCOMPLETE,
+        'the index of the sellers is not complete',
+        HttpStatusCodes.CONFLICT,
+        { pending }
+      )
+    }
+    const hash = sellerDocumentHash(
+      organizationId,
+      body.documentType,
+      body.documentNumber,
+      this.indexKey
+    )
+    const sealedProof = new Uint8Array(this.cipher.seal({ proof: body.identityProof }))
+    const now = new Date()
+    const outcome = await this.prisma.transaction(async tx => {
+      const purchases = await tx.excludedSubjectPurchase.findMany({
+        where: { organizationId, sellerDocumentHash: hash },
+        select: { id: true },
+        orderBy: { id: 'asc' }
+      })
+      if (purchases.length === 0) return null
+      const open = await tx.dataSubjectRequest.findFirst({
+        where: { organizationId, type: TYPE, sellerDocumentHash: hash, status: { in: [...OPEN] } },
+        select: { id: true }
+      })
+      if (open !== null) {
+        throw resourceConflict('a request for this seller is already open', {
+          conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
+        })
+      }
+      const gaps = await tx.excludedSubjectSellerIndexMark.count({
+        where: { organizationId, settledAt: { not: null } }
+      })
+      const created = await tx.dataSubjectRequest.create({
+        data: {
+          organizationId,
+          storeId: null,
+          type: TYPE,
+          status: DsrStatus.MANUAL_REVIEW,
+          subjectType: TYPE,
+          requestedBy: actor.userId,
+          requestedAt: now,
+          verifiedAt: now,
+          deadlineAt: new Date(
+            now.getTime() + ComplianceConfig.DSR_RESPONSE_DEADLINE_DAYS * DAY_MS
+          ),
+          sellerDocumentHash: hash,
+          sellerPurchaseIds: purchases.map(purchase => purchase.id),
+          sellerIdentityProofSealed: sealedProof,
+          sellerIndexGaps: gaps
+        },
+        select: { id: true }
+      })
+      return {
+        view: viewOf(await readRow(tx, organizationId, created.id)),
+        gaps,
+        purchases: purchases.length
+      }
+    })
+    if (outcome === null) {
+      this.audit.log({
+        action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
+        actor: { userId: actor.userId },
+        organizationId,
+        storeId: actor.storeId,
+        resourceType: DSR_SELLER_RESOURCE,
+        // No data of the seller, and no id: there is no request
+        metadata: {},
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent
+      })
+      throw new PlatformException(
+        ErrorCodes.DSR_SELLER_NOT_FOUND,
+        'no purchase of that seller',
+        HttpStatusCodes.NOT_FOUND
+      )
+    }
+    this.audit.log({
+      action: AuditAction.DSR_SELLER_REQUESTED,
+      actor: { userId: actor.userId },
+      organizationId,
+      storeId: actor.storeId,
+      resourceType: DSR_SELLER_RESOURCE,
+      resourceId: outcome.view.id,
+      // Counts only: never the number, the name, the hash or the proof of identity
+      metadata: { purchases: outcome.purchases, indexGaps: outcome.gaps },
+      ipAddress: actor.ipAddress,
+      userAgent: actor.userAgent
+    })
+    return outcome.view
+  }
+
+  async list(
+    organizationId: string,
+    query: { status?: string | undefined; cursor?: string | undefined; limit: number }
+  ): Promise<DsrSellerRequestPage> {
+    return this.prisma.transaction(async tx => {
+      if (query.cursor !== undefined) {
+        const anchor = await tx.dataSubjectRequest.findFirst({
+          where: { id: query.cursor, organizationId, type: TYPE },
+          select: { id: true }
+        })
+        if (anchor === null) return { data: [], nextCursor: null, hasMore: false }
+      }
+      const rows = await tx.dataSubjectRequest.findMany({
+        where: {
+          organizationId,
+          type: TYPE,
+          ...(query.status === undefined ? {} : { status: query.status })
+        },
+        select: SELECT,
+        orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }],
+        take: query.limit + 1,
+        ...(query.cursor === undefined ? {} : { cursor: { id: query.cursor }, skip: 1 })
+      })
+      const page = rows.slice(0, query.limit)
+      const hasMore = rows.length > query.limit
+      return {
+        data: page.map(viewOf),
+        nextCursor: hasMore ? (page.at(-1)?.id ?? null) : null,
+        hasMore
+      }
+    })
+  }
+
+  async get(organizationId: string, id: string): Promise<DsrSellerRequestView> {
+    return this.prisma.transaction(async tx => {
+      const row = await tx.dataSubjectRequest.findFirst({
+        where: { id, organizationId, type: TYPE },
+        select: SELECT
+      })
+      if (row === null) throw resourceNotFound('data request')
+      return viewOf(row)
+    })
+  }
+
+  // The second person agrees. The one who opened the request does not approve it, and one person approves once. Approving does not erase
+  // anything: the records of the seller are kept (see `close`).
+  async approve(
+    organizationId: string,
+    id: string,
+    body: DsrDecisionBody,
+    actor: Actor
+  ): Promise<DsrSellerRequestView> {
+    const view = await this.prisma.transaction(async tx => {
+      const row = await this.lock(tx, organizationId, id)
+      if (row.status !== String(DsrStatus.MANUAL_REVIEW)) throw notReviewable(row.status)
+      if (row.requestedBy !== null && row.requestedBy === actor.userId) {
+        throw new PlatformException(
+          ErrorCodes.PERMISSION_DENIED,
+          'the approver is the person who made the request',
+          HttpStatusCodes.FORBIDDEN
+        )
+      }
+      const approvals = approvalsOf(row.approvals)
+      if (approvals.some(approval => approval.userId === actor.userId)) {
+        throw notReviewable(row.status)
+      }
+      const now = new Date()
+      const next = [...approvals, { userId: actor.userId, at: now.toISOString() }]
+      const complete = next.length >= ComplianceConfig.DSR_ERASURE_APPROVALS_REQUIRED
+      const done = await tx.dataSubjectRequest.updateMany({
+        where: { id, organizationId, type: TYPE, status: DsrStatus.MANUAL_REVIEW },
+        data: {
+          approvals: next,
+          reviewedBy: actor.userId,
+          reviewedAt: now,
+          notes: body.reason,
+          ...(complete ? { status: DsrStatus.IN_PROGRESS } : {})
+        }
+      })
+      if (done.count !== 1) throw notReviewable(row.status)
+      return viewOf(await readRow(tx, organizationId, id))
+    })
+    this.log(AuditAction.DSR_APPROVED, organizationId, view, actor, {
+      approvals: view.approvals.length
+    })
+    return view
+  }
+
+  // Ends the request without doing it. The hash of the seller is dropped: nothing left in the request finds the person again.
+  async reject(
+    organizationId: string,
+    id: string,
+    body: DsrDecisionBody,
+    actor: Actor
+  ): Promise<DsrSellerRequestView> {
+    const view = await this.prisma.transaction(async tx => {
+      const row = await this.lock(tx, organizationId, id)
+      if (row.status !== String(DsrStatus.MANUAL_REVIEW)) throw notReviewable(row.status)
+      const now = new Date()
+      const done = await tx.dataSubjectRequest.updateMany({
+        where: { id, organizationId, type: TYPE, status: DsrStatus.MANUAL_REVIEW },
+        data: {
+          status: DsrStatus.REJECTED,
+          rejectionReason: 'reviewer_decision',
+          notes: body.reason,
+          reviewedBy: actor.userId,
+          reviewedAt: now,
+          completedAt: now,
+          sellerDocumentHash: null,
+          sellerIdentityProofSealed: null
+        }
+      })
+      if (done.count !== 1) throw notReviewable(row.status)
+      return viewOf(await readRow(tx, organizationId, id))
+    })
+    this.log(AuditAction.DSR_REJECTED, organizationId, view, actor, {})
+    return view
+  }
+
+  // Closes an approved request as "retained": the records of the seller stay, and the request says which and until when. Nothing is erased
+  // here (the purchase and the invoice of an excluded subject are the buyer's accounting evidence); the erasure at the end of the retention is the
+  // next PR. The legal basis and the end of the retention are an INFERENCE of the project (the plan carries the limit and its owner).
+  // The end is ten years after the LAST of the purchases and the invoices linked to them (every store of the organization).
+  async close(
+    organizationId: string,
+    id: string,
+    body: DsrDecisionBody,
+    actor: Actor
+  ): Promise<DsrSellerRequestView> {
+    const view = await this.prisma.transaction(async tx => {
+      const row = await this.lock(tx, organizationId, id)
+      if (row.status !== String(DsrStatus.IN_PROGRESS)) throw notReviewable(row.status)
+      const purchaseIds = row.sellerPurchaseIds
+      const purchases = await tx.excludedSubjectPurchase.findMany({
+        where: { organizationId, id: { in: purchaseIds } },
+        select: { purchasedOn: true, createdAt: true }
+      })
+      const documents = await tx.fiscalDocument.findMany({
+        where: { organizationId, purchaseId: { in: purchaseIds } },
+        select: { createdAt: true, issuedAt: true }
+      })
+      const dates = [
+        ...purchases.flatMap(purchase => [purchase.purchasedOn, purchase.createdAt]),
+        ...documents.flatMap(document =>
+          document.issuedAt === null
+            ? [document.createdAt]
+            : [document.createdAt, document.issuedAt]
+        )
+      ]
+      const last = dates.reduce<Date | null>(
+        (latest, date) => (latest === null || date > latest ? date : latest),
+        null
+      )
+      const now = new Date()
+      const summary: DsrSellerRetainedSummary = {
+        legalBasis: LegalBases.LEGAL_OBLIGATION,
+        inference: true,
+        purchases: purchases.length,
+        documents: documents.length,
+        retentionEndsOn: retentionEndsOn(last ?? now, DsrSellerRetention.YEARS)
+      }
+      const done = await tx.dataSubjectRequest.updateMany({
+        where: { id, organizationId, type: TYPE, status: DsrStatus.IN_PROGRESS },
+        data: {
+          status: DsrStatus.COMPLETED,
+          completedAt: now,
+          notes: body.reason,
+          reviewedBy: actor.userId,
+          reviewedAt: now,
+          retainedRecordsSummary: summary,
+          sellerDocumentHash: null,
+          sellerIdentityProofSealed: null
+        }
+      })
+      if (done.count !== 1) throw notReviewable(row.status)
+      return viewOf(await readRow(tx, organizationId, id))
+    })
+    this.log(AuditAction.DSR_SELLER_RETAINED, organizationId, view, actor, {
+      purchases: view.retainedRecordsSummary?.purchases ?? 0,
+      documents: view.retainedRecordsSummary?.documents ?? 0
+    })
+    return view
+  }
+
+  private log(
+    action: (typeof AuditAction)[keyof typeof AuditAction],
+    organizationId: string,
+    view: DsrSellerRequestView,
+    actor: Actor,
+    metadata: Record<string, number>
+  ): void {
+    this.audit.log({
+      action,
+      actor: { userId: actor.userId },
+      organizationId,
+      storeId: actor.storeId,
+      resourceType: DSR_SELLER_RESOURCE,
+      resourceId: view.id,
+      metadata: { type: TYPE, ...metadata },
+      ipAddress: actor.ipAddress,
+      userAgent: actor.userAgent
+    })
+  }
+
+  // The row of the request of THIS organization and of this kind, locked. Another organization's id, or a request of a customer, finds nothing:
+  // a 404 like an id that does not exist.
+  private async lock(tx: PrismaTransaction, organizationId: string, id: string): Promise<Row> {
+    const found = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM data_subject_requests
+      WHERE id = ${id} AND organization_id = ${organizationId} AND type = ${TYPE} FOR UPDATE`
+    if (found.length === 0) throw resourceNotFound('data request')
+    return readRow(tx, organizationId, id)
+  }
+}
+
+export const DSR_SELLER_PAGE_SIZE = DsrSellerLimits.PAGE_SIZE

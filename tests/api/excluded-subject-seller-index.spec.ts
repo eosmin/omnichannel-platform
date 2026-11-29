@@ -12,6 +12,8 @@ import {
 import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
+import { DomainEvents } from '@platform/core/event-bus'
+import { Events } from '@platform/core/events'
 
 import { SellerIndexSweeper } from '../../apps/worker/src/credentials/seller-index.sweeper'
 import { createTestApp } from '../helpers/app'
@@ -68,7 +70,14 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     indexKey: SellerIndexKey,
     sealer: CredentialCipher = cipher
   ): SellerIndexSweeper =>
-    new SellerIndexSweeper(app.get(PrismaService), app.get(JobContext), sealer, indexKey, logger)
+    new SellerIndexSweeper(
+      app.get(PrismaService),
+      app.get(JobContext),
+      sealer,
+      app.get(DomainEvents),
+      indexKey,
+      logger
+    )
 
   // One statement writes the header and its concept: the total is checked when it commits. `hash` NULL is a row written before the column existed
   async function makeRow(
@@ -96,6 +105,11 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     try {
       await raw.query('ALTER TABLE excluded_subject_purchase_lines DISABLE TRIGGER USER')
       await raw.query('ALTER TABLE excluded_subject_purchases DISABLE TRIGGER USER')
+      await raw.query('ALTER TABLE excluded_subject_seller_index_marks DISABLE TRIGGER USER')
+      await raw.query(
+        'DELETE FROM excluded_subject_seller_index_marks WHERE purchase_id = ANY($1)',
+        [made]
+      )
       // The concepts of the rows this suite made, by their own ids
       const lines = await raw.query<{ id: string }>(
         'SELECT id FROM excluded_subject_purchase_lines WHERE purchase_id = ANY($1)',
@@ -105,6 +119,7 @@ describe('The blind index of the seller of a purchase from an excluded subject',
         lines.rows.map(line => line.id)
       ])
       await raw.query('DELETE FROM excluded_subject_purchases WHERE id = ANY($1)', [made])
+      await raw.query('ALTER TABLE excluded_subject_seller_index_marks ENABLE TRIGGER USER')
       await raw.query('ALTER TABLE excluded_subject_purchases ENABLE TRIGGER USER')
       await raw.query('ALTER TABLE excluded_subject_purchase_lines ENABLE TRIGGER USER')
       await raw.query('COMMIT')
@@ -170,6 +185,57 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     await expect(sweeper(key).reconcile(ctx.orgA.id)).rejects.toThrow(/not indexed/)
     // and a row that cannot be done keeps the index incomplete, which is what a request for a seller's data refuses on
     expect(await sweeper(key).pending(ctx.orgA.id)).toBeGreaterThanOrEqual(1)
+  })
+
+  it('marks the row it cannot read, tells the organization ONCE a day, and stops counting a row a person settled', async () => {
+    // Organization B: nothing else of this suite has flagged or alerted there
+    const lost = await makeRow(stranger, '121212121', { organizationId: ctx.orgB.id })
+    const published = jest.spyOn(app.get(DomainEvents), 'publish')
+    const alerts = (): number =>
+      published.mock.calls.filter(call => call[1] === Events.FISCAL_SELLER_INDEX_UNREADABLE).length
+    try {
+      await expect(sweeper(key).reconcile(ctx.orgB.id)).rejects.toThrow(/not indexed/)
+      // A durable mark by code: no seller, no document, no hash
+      const marks = await owner.excludedSubjectSellerIndexMark.findMany({
+        where: { purchaseId: lost }
+      })
+      expect(marks).toHaveLength(1)
+      expect(marks[0]).toMatchObject({
+        organizationId: ctx.orgB.id,
+        failureCode: 'key_mismatch',
+        settledAt: null
+      })
+      expect(marks[0]?.alertedOn).not.toBeNull()
+      expect(JSON.stringify(marks)).not.toMatch(/121212121|s[0-9a-f]{8}:/)
+      expect(alerts()).toBe(1)
+      // The job is retried the same day: the claim is in the database, so there is no second alert, and no second mark
+      await expect(sweeper(key).reconcile(ctx.orgB.id)).rejects.toThrow(/not indexed/)
+      expect(alerts()).toBe(1)
+      expect(
+        await owner.excludedSubjectSellerIndexMark.count({ where: { purchaseId: lost } })
+      ).toBe(1)
+
+      // A person settles it (the function of the application, as the api calls it): it no longer counts as pending, and the sweep goes past it
+      const before = await sweeper(key).pending(ctx.orgB.id)
+      await raw.query('BEGIN')
+      try {
+        await raw.query(`SET LOCAL ROLE ${DatabaseRoles.APP}`)
+        await raw.query("SELECT set_config('app.organization_ids', $1, true)", [ctx.orgB.id])
+        const settled = await raw.query<{ changed: boolean }>(
+          'SELECT fiscal_settle_unreadable_seller($1, $2, $3, $4, $5) AS changed',
+          [ctx.orgB.id, lost, key.id, 'someone', 'key_lost']
+        )
+        expect(settled.rows[0]?.changed).toBe(true)
+        await raw.query('COMMIT')
+      } catch (error) {
+        await raw.query('ROLLBACK').catch(() => undefined)
+        throw error
+      }
+      expect(await sweeper(key).pending(ctx.orgB.id)).toBe(before - 1)
+      await expect(sweeper(key).reconcile(ctx.orgB.id)).resolves.toBeUndefined()
+    } finally {
+      published.mockRestore()
+    }
   })
 
   it('makes each row once when two sweeps run at the same time, and stops at the cap of a run', async () => {

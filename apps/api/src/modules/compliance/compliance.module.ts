@@ -22,6 +22,9 @@ import { DsrExportDownloadService } from './dsr-export-download.service'
 import { DsrFormService } from './dsr-form.service'
 import { DsrIntakeService } from './dsr-intake.service'
 import { DSR_EXECUTOR_PROBE, dsrExecutorProbe, DsrReviewService } from './dsr-review.service'
+import { DsrSellerIndexService } from './dsr-seller-index.service'
+import { DsrSellerController, DsrSellerIndexController } from './dsr-seller.controller'
+import { DsrSellerService } from './dsr-seller.service'
 import { DsrVerifyService } from './dsr-verify.service'
 
 // The consents of customers and the answers to the cookie banner (TDD_05 §10, Step 7.2). The erasure and the requests of the
@@ -33,7 +36,9 @@ import { DsrVerifyService } from './dsr-verify.service'
     CookieConsentController,
     DsrFormController,
     DsrPublicController,
-    DsrReviewController
+    DsrReviewController,
+    DsrSellerController,
+    DsrSellerIndexController
   ],
   providers: [
     ConsentService,
@@ -42,6 +47,8 @@ import { DsrVerifyService } from './dsr-verify.service'
     DsrFormService,
     DsrOpenWorkService,
     DsrReviewService,
+    DsrSellerIndexService,
+    DsrSellerService,
     DsrVerifyService,
     DsrExportDownloadService,
     { provide: DSR_EXECUTOR_PROBE, useValue: dsrExecutorProbe }

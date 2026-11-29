@@ -605,6 +605,60 @@ describe('Rollbacks that are safe to run twice', () => {
     }
   })
 
+  // The rollback of the seller's data request (DSR-seller PR 2a): the table of marks, the three functions, the columns and the checks go; a request
+  // of the seller kind (it has no store, and the check that allows that goes too) is removed with them; a customer's request stays; the second run
+  // finds it done
+  it('20270228100000_dsr_excluded_subject_seller_request.rollback.sql drops the marks, the functions and the columns, with rows, and runs a second time', async () => {
+    const sql = body('20270228100000_dsr_excluded_subject_seller_request.rollback.sql')
+    const count = async (query: string): Promise<number> =>
+      (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
+    const columns = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'data_subject_requests' AND column_name LIKE 'seller\\_%'`
+      )
+    const functions = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('fiscal_flag_unreadable_seller', 'fiscal_settle_unreadable_seller', 'fiscal_claim_seller_index_alert', 'guard_seller_index_mark')`
+      )
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
+         VALUES ('rb-dsr-seller', 'o', NULL, 'excluded_subject_seller', 'manual_review', 'excluded_subject_seller', now(), 's12345678:' || repeat('a', 64)),
+                ('rb-dsr-customer', 'o', 's', 'erasure', 'manual_review', 'customer', now(), NULL)`
+      )
+      await client.query(
+        `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code) VALUES ('o', 'rb-p', 'key_mismatch')`
+      )
+      expect(await columns()).toBe(4)
+      expect(await functions()).toBe(4)
+      await client.query(sql)
+      expect(await columns()).toBe(0)
+      expect(await functions()).toBe(0)
+      expect(
+        await count(
+          `SELECT (to_regclass('excluded_subject_seller_index_marks') IS NOT NULL)::int AS n`
+        )
+      ).toBe(0)
+      expect(
+        await count(
+          `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-seller'`
+        )
+      ).toBe(0)
+      expect(
+        await count(
+          `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-customer'`
+        )
+      ).toBe(1)
+      await client.query(sql)
+      expect(await columns()).toBe(0)
+      expect(await functions()).toBe(0)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
   // The rollback of the kinds of evidence of an invalidation: with no file of the new kinds the check goes back to the five kinds and the
   // second run finds it done; with one, the first run FAILS and nothing changes (the files a receiver was owed are never deleted).
   describe('20270216100000_fiscal_void_evidence_kinds.rollback.sql', () => {

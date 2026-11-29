@@ -14,6 +14,8 @@ import {
   SellerIndexOutcome,
   SellerIndexSweep
 } from '@platform/core/domain'
+import { DomainEvents } from '@platform/core/event-bus'
+import { Events } from '@platform/core/events'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 
 // What one run of one organization did. Counts only: never a document, never a hash, never a fragment of one.
@@ -46,6 +48,7 @@ export class SellerIndexSweeper {
     private readonly prisma: PrismaService,
     private readonly jobContext: JobContext,
     private readonly cipher: CredentialCipher,
+    private readonly events: DomainEvents,
     @Inject(SELLER_INDEX_KEY) private readonly indexKey: SellerIndexKey,
     private readonly logger: PinoLogger
   ) {
@@ -119,6 +122,8 @@ export class SellerIndexSweeper {
           const code = failureCodeOf(error)
           if (code === null) throw error
           report.failed[code] = (report.failed[code] ?? 0) + 1
+          // The mark is what lets a person of the organization see the row and decide it (the index stays incomplete until they do)
+          await this.flag(organizationId, row.id, code)
           if (logged < SellerIndexSweep.MAX_LOGGED_FAILURES) {
             logged += 1
             // The id of the row and the code: never the seller, the document or the hash
@@ -142,8 +147,40 @@ export class SellerIndexSweeper {
       this.logger.info({ organizationId, ...report }, 'the index of the sellers was checked')
     }
     if (failed > 0) {
+      await this.alert(organizationId)
       throw new Error(`${failed} sellers were not indexed (see the log by code)`)
     }
+  }
+
+  // The row cannot be indexed: a durable mark by the function of the database (the table takes no write from the application)
+  private flag(organizationId: string, purchaseId: string, code: string): Promise<void> {
+    return this.unit(organizationId, async () => {
+      await this.prisma.client
+        .$executeRaw`SELECT fiscal_flag_unreadable_seller(${organizationId}, ${purchaseId}, ${code})`
+    })
+  }
+
+  // ONE alert per organization and UTC day, however many times the job is retried: the claim is in the database. The event carries a count.
+  private alert(organizationId: string): Promise<void> {
+    return this.unit(organizationId, async () => {
+      const claimed = await this.prisma.transaction(async tx => {
+        const answer = await tx.$queryRaw<{ n: number }[]>`
+          SELECT fiscal_claim_seller_index_alert(${organizationId}, ${this.indexKey.id}) AS n`
+        const n = answer[0]?.n ?? 0
+        if (n > 0)
+          this.events.publish(tx, Events.FISCAL_SELLER_INDEX_UNREADABLE, {
+            organizationId,
+            count: n
+          })
+        return n
+      })
+      if (claimed > 0) {
+        this.logger.warn(
+          { organizationId, count: claimed },
+          'unreadable sellers wait for a decision'
+        )
+      }
+    })
   }
 
   private async index(organizationId: string, row: Row): Promise<SellerIndexOutcome> {
