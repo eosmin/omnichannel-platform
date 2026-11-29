@@ -5226,6 +5226,7 @@
         "erasure": "Eliminación",
         "restriction": "Limitación",
         "objection": "Oposición",
+        "excluded_subject_seller": "Vendedor de una compra a sujeto excluido",
         "unknown": "Otra solicitud"
       },
       "statuses": {

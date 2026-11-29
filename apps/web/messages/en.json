@@ -5226,6 +5226,7 @@
         "erasure": "Erasure",
         "restriction": "Restriction",
         "objection": "Objection",
+        "excluded_subject_seller": "Seller of an excluded-subject purchase",
         "unknown": "Other request"
       },
       "statuses": {

@@ -33,7 +33,8 @@ import { DsrRequestDialog } from './dsr-request-dialog'
 import { LoadFailed, PageLoading } from './states'
 
 const STATUSES = Object.values(DsrStatus)
-const TYPES = Object.values(DsrType)
+// The queue of a store never holds the requests for a seller's data (they belong to the organization and have their own routes): not a filter here
+const TYPES = Object.values(DsrType).filter(type => type !== DsrType.EXCLUDED_SUBJECT_SELLER)
 
 // Settings → Store → Data requests: the review queue of the requests of people for their data (TDD_05 §10.2, Step 7.2-H2b-3). The whole
 // queue is read (a store has few), so the banners and the marks count every request and never only the ones a filter shows. What needs
