@@ -86,6 +86,16 @@ export async function cleanUp(owner: OwnerClient, prefix: string): Promise<void>
   await owner.returnReceptionBatch.deleteMany({ where: ofRun })
   await owner.orderReturn.updateMany({ where: ofRun, data: { returnShipmentId: null } })
   await owner.orderReturnLine.deleteMany({ where: ofRun })
+  // What a remittance cleared (the books' record of each line) restricts its line and its entry, and is append-only even for the owner: the
+  // triggers of that table are off for these statements alone
+  // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
+  await owner.$transaction(async tx => {
+    await tx.$executeRawUnsafe('ALTER TABLE cod_remittance_line_settlements DISABLE TRIGGER USER')
+    await tx.codRemittanceLineSettlement.deleteMany({
+      where: { organization: { slug: { startsWith: prefix } } }
+    })
+    await tx.$executeRawUnsafe('ALTER TABLE cod_remittance_line_settlements ENABLE TRIGGER USER')
+  })
   // The lines of a remittance restrict their shipment, and the shipments they settled restrict the remittance
   await owner.codRemittanceLine.deleteMany({ where: ofRun })
   // The ledger of guides restricts the shipment a consume or a refund is about, and is append-only even for the owner

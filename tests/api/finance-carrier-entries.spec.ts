@@ -1330,4 +1330,414 @@ describe('The entries that depend on a carrier (Step 4B.6b-1)', () => {
       ).toBe(0)
     })
   })
+
+  // A12 (debt (ay) of 4B.6b-1): what a remittance cleared is the figure its entry POSTED, kept per line with the entry. A later remittance and the write
+  // of a difference (E7) read it, so a void, a flipped flag or an edited row cannot move what they count as cleared.
+  describe('what each line of a remittance cleared is kept with its entry (4B.8b-2c)', () => {
+    const settlementOf = (lineId: string) =>
+      owner.codRemittanceLineSettlement.findUnique({ where: { lineId } })
+    const lineOf = (remittanceId: string) =>
+      owner.codRemittanceLine.findFirstOrThrow({ where: { remittanceId } })
+    const openedByWriteOff = async (shipmentId: string): Promise<number> => {
+      await owner.shipment.update({
+        where: { id: shipmentId },
+        data: { codStatus: CodStatus.WRITTEN_OFF }
+      })
+      const result = await post(
+        FinanceSourceType.SHIPMENT,
+        shipmentId,
+        FinanceEventKind.COD_WRITE_OFF
+      )
+      expect(result.outcome).toBe(FinancePostingOutcome.POSTED)
+      const entry = await entryOf(FinancePostingKey.SHIPMENT_WRITE_OFF(shipmentId))
+      return entry?.totalCents ?? -1
+    }
+    // Two remittances of one guide ($25.15, estimate $4.13): $10.00 first, then $5.00. The first clears 1000 + 413 kept out of the cash.
+    async function twoRemittances() {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const first = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 1000 }],
+        { confirmedAt: new Date(Date.now() - 120_000) }
+      )
+      await post(FinanceSourceType.REMITTANCE, first, FinanceEventKind.REMITTANCE_CONFIRM)
+      const second = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 500 }],
+        { confirmedAt: new Date(Date.now() - 60_000) }
+      )
+      await post(FinanceSourceType.REMITTANCE, second, FinanceEventKind.REMITTANCE_CONFIRM)
+      return { shipment, first, second }
+    }
+
+    it('writes the figure of every line in the transaction of the entry, once, and never on a replay', async () => {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const remittanceId = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 2102 }
+      ])
+      const first = await post(
+        FinanceSourceType.REMITTANCE,
+        remittanceId,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      const line = await lineOf(remittanceId)
+      expect(await settlementOf(line.id)).toMatchObject({
+        organizationId: ctx.orgA.id,
+        remittanceId,
+        shipmentId: shipment.id,
+        entryId: first.entryId,
+        reportedCents: 2102,
+        deductedCents: 413,
+        clearedCents: 2515,
+        keptFee: true
+      })
+      const again = await post(
+        FinanceSourceType.REMITTANCE,
+        remittanceId,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      expect(again.outcome).toBe(FinancePostingOutcome.REPLAYED)
+      expect(await owner.codRemittanceLineSettlement.count({ where: { remittanceId } })).toBe(1)
+    })
+
+    it('leaves no row when the remittance waits or fails: the entry and the row commit together', async () => {
+      const shipment = await delivered()
+      // The charges (E4) are not posted: the remittance waits and posts nothing
+      const remittanceId = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 2102 }
+      ])
+      const waiting = await post(
+        FinanceSourceType.REMITTANCE,
+        remittanceId,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      expect(waiting).toMatchObject({
+        outcome: FinancePostingOutcome.FAILED,
+        reason: FinancePostingFailureReason.SOURCE_NOT_READY
+      })
+      expect(await owner.codRemittanceLineSettlement.count({ where: { remittanceId } })).toBe(0)
+    })
+
+    it('waits while an earlier remittance of the guide has no entry, and posts once it has', async () => {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const early = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 1000 }],
+        {
+          confirmedAt: new Date(Date.now() - 120_000)
+        }
+      )
+      const late = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 500 }],
+        {
+          confirmedAt: new Date(Date.now() - 60_000)
+        }
+      )
+      // The later one cannot be settled before the earlier one is in the books: its figure would be written down as if it were the first
+      const waiting = await post(
+        FinanceSourceType.REMITTANCE,
+        late,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      expect(waiting).toMatchObject({
+        outcome: FinancePostingOutcome.FAILED,
+        reason: FinancePostingFailureReason.SOURCE_NOT_READY
+      })
+      expect(await owner.codRemittanceLineSettlement.count({ where: { remittanceId: late } })).toBe(
+        0
+      )
+      await post(FinanceSourceType.REMITTANCE, early, FinanceEventKind.REMITTANCE_CONFIRM)
+      const posted = await post(
+        FinanceSourceType.REMITTANCE,
+        late,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      expect(posted.outcome).toBe(FinancePostingOutcome.POSTED)
+      expect(
+        await owner.codRemittanceLineSettlement.findUnique({
+          where: { lineId: (await lineOf(late)).id }
+        })
+      ).toMatchObject({ reportedCents: 500, deductedCents: 0, keptFee: false })
+    })
+
+    it('a flipped flag and an edited row of an earlier remittance do not move what the write-off of the guide counts as cleared', async () => {
+      const { shipment, first } = await twoRemittances()
+      await owner.carrierConnection.update({
+        where: { id: shipment.connectionId },
+        data: { remittanceDeductsFee: false }
+      })
+      await owner.codRemittanceLine.updateMany({
+        where: { remittanceId: first },
+        data: { reportedCents: 999 }
+      })
+      // Open = 2515 - (1000 + 413) - 500 = 602, as the books hold it; rebuilt from today's rows it would be 1016
+      expect(await openedByWriteOff(shipment.id)).toBe(602)
+    })
+
+    it('a remittance voided after a later one posted leaves the later one as it posted', async () => {
+      const { shipment, first, second } = await twoRemittances()
+      const before = await settlementOf((await lineOf(second)).id)
+      await owner.codRemittance.update({
+        where: { id: first },
+        data: { status: RemittanceStatus.VOIDED, voidedAt: new Date(), voidedBy: 'system' }
+      })
+      await post(FinanceSourceType.REMITTANCE, first, FinanceEventKind.REMITTANCE_VOID)
+      expect(await settlementOf((await lineOf(second)).id)).toEqual(before)
+      // Only the second still stands: 2515 - 500 is open, which is what the receivable of the books says once the first is reversed
+      expect(await openedByWriteOff(shipment.id)).toBe(2015)
+    })
+
+    // Without its row a line is a LEGACY one (posted before the table): the owner takes the row away. The triggers are off for THIS transaction only
+    // (`session_replication_role`), never for the table: other suites write it at the same time
+    async function makeLegacy(remittanceId: string): Promise<void> {
+      const line = await lineOf(remittanceId)
+      // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
+      await owner.$transaction(async tx => {
+        await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica')
+        await tx.codRemittanceLineSettlement.deleteMany({ where: { lineId: line.id } })
+      })
+    }
+
+    it('a guide with a legacy line and a posted one counts both: the legacy one replayed, the posted one as it was', async () => {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const first = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 1000 }],
+        {
+          confirmedAt: new Date(Date.now() - 120_000)
+        }
+      )
+      await post(FinanceSourceType.REMITTANCE, first, FinanceEventKind.REMITTANCE_CONFIRM)
+      await makeLegacy(first)
+      const second = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 500 }],
+        {
+          confirmedAt: new Date(Date.now() - 60_000)
+        }
+      )
+      await post(FinanceSourceType.REMITTANCE, second, FinanceEventKind.REMITTANCE_CONFIRM)
+      // The legacy line is replayed (1000 + the 413 kept out of the cash), so the second one finds the fee settled and keeps nothing
+      expect(await settlementOf((await lineOf(second)).id)).toMatchObject({
+        reportedCents: 500,
+        deductedCents: 0,
+        keptFee: false
+      })
+      expect(await settlementOf((await lineOf(first)).id)).toBeNull()
+      // Open = 2515 - (1000 + 413) - 500
+      expect(await openedByWriteOff(shipment.id)).toBe(602)
+    })
+
+    it('writes the rows with the entry or not at all: a failure after the entry was made takes the entry with it', async () => {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const remittanceId = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 2102 }
+      ])
+      const line = await lineOf(remittanceId)
+      const charges = await entryOf(FinancePostingKey.SHIPMENT_CHARGES(shipment.id))
+      // A row of this line that the books never posted (planted with the triggers off for this transaction alone) makes the write of the rows fail
+      // on the unique line AFTER the entry of the remittance was made, inside its transaction: nothing of the shared table is touched
+      // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
+      await owner.$transaction(async tx => {
+        await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica')
+        await tx.codRemittanceLineSettlement.create({
+          data: {
+            organizationId: ctx.orgA.id,
+            storeId: ctx.storeA.id,
+            remittanceId,
+            lineId: line.id,
+            shipmentId: shipment.id,
+            entryId: charges?.id ?? '',
+            reportedCents: 1,
+            deductedCents: 0,
+            clearedCents: 1,
+            keptFee: false
+          }
+        })
+      })
+      await post(
+        FinanceSourceType.REMITTANCE,
+        remittanceId,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      ).catch(() => null)
+      expect(await entryOf(FinancePostingKey.REMITTANCE_CONFIRM(remittanceId))).toBeNull()
+      // Only the planted row is there: it is taken away, and the same remittance posts, entry and row together
+      await makeLegacy(remittanceId)
+      const posted = await post(
+        FinanceSourceType.REMITTANCE,
+        remittanceId,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      expect(posted.outcome).toBe(FinancePostingOutcome.POSTED)
+      expect(await settlementOf(line.id)).toMatchObject({
+        entryId: posted.entryId,
+        reportedCents: 2102
+      })
+    })
+
+    it('settles a later remittance by what the earlier one posted, not by the flag of today', async () => {
+      // The connection does not deduct its fee when the first posts: it clears its 1000 and settles no payable (feeSettled false)
+      const shipment = await delivered({ deductsFee: false })
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const first = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 1000 }],
+        { confirmedAt: new Date(Date.now() - 180_000) }
+      )
+      await post(FinanceSourceType.REMITTANCE, first, FinanceEventKind.REMITTANCE_CONFIRM)
+      expect(await settlementOf((await lineOf(first)).id)).toMatchObject({
+        deductedCents: 0,
+        clearedCents: 1000,
+        keptFee: false
+      })
+      // The flag flips: replaying the first line with it today would say the carrier kept its 413 out of the cash (cleared 1413, payable settled)
+      await owner.carrierConnection.update({
+        where: { id: shipment.connectionId },
+        data: { remittanceDeductsFee: true }
+      })
+      const second = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 500 }],
+        { confirmedAt: new Date(Date.now() - 120_000) }
+      )
+      await post(FinanceSourceType.REMITTANCE, second, FinanceEventKind.REMITTANCE_CONFIRM)
+      // As the first posted: 1000 cleared and the fee not settled, so the second keeps the 413 (room 2515 - 1000 - 500) and settles the payable
+      expect(await settlementOf((await lineOf(second)).id)).toMatchObject({
+        reportedCents: 500,
+        deductedCents: 413,
+        clearedCents: 913,
+        keptFee: true
+      })
+      // A row of the first edited afterwards changes nothing either: the third finds 1913 cleared and the fee settled by the second
+      await owner.codRemittanceLine.updateMany({
+        where: { remittanceId: first },
+        data: { reportedCents: 1 }
+      })
+      const third = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 100 }],
+        { confirmedAt: new Date(Date.now() - 60_000) }
+      )
+      await post(FinanceSourceType.REMITTANCE, third, FinanceEventKind.REMITTANCE_CONFIRM)
+      expect(await settlementOf((await lineOf(third)).id)).toMatchObject({
+        reportedCents: 100,
+        deductedCents: 0,
+        clearedCents: 100,
+        keptFee: false
+      })
+    })
+
+    it('does not wait for a remittance that settles nothing, nor for one confirmed before the books began', async () => {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      await owner.carrierConnection.update({
+        where: { id: shipment.connectionId },
+        data: { remittanceDeductsFee: false }
+      })
+      // A remittance of one line that reports nothing posts no entry at all
+      const empty = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 0 }],
+        {
+          confirmedAt: new Date(Date.now() - 240_000)
+        }
+      )
+      expect(
+        (await post(FinanceSourceType.REMITTANCE, empty, FinanceEventKind.REMITTANCE_CONFIRM))
+          .outcome
+      ).toBe(FinancePostingOutcome.NOTHING_TO_POST)
+      // Another one confirmed before the books began (2020-01-01) has no entry and never will, and has a line that settles something
+      const old = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 700 }],
+        {
+          confirmedAt: new Date('2019-06-01T18:00:00Z')
+        }
+      )
+      expect(
+        (await post(FinanceSourceType.REMITTANCE, old, FinanceEventKind.REMITTANCE_CONFIRM)).outcome
+      ).toBe(FinancePostingOutcome.BEFORE_START)
+      const late = await confirmed(
+        shipment.connectionId,
+        [{ shipmentId: shipment.id, reported: 300 }],
+        {
+          confirmedAt: new Date(Date.now() - 60_000)
+        }
+      )
+      expect(
+        (await post(FinanceSourceType.REMITTANCE, late, FinanceEventKind.REMITTANCE_CONFIRM))
+          .outcome
+      ).toBe(FinancePostingOutcome.POSTED)
+    })
+
+    it('the write-off of a guide does not wait for a remittance that settled nothing and posted no entry', async () => {
+      const shipment = await delivered({ deductsFee: false })
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      // One remittance of a line that reports nothing, of a connection that deducts no fee: no entry, no row
+      const empty = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 0 }
+      ])
+      expect(
+        (await post(FinanceSourceType.REMITTANCE, empty, FinanceEventKind.REMITTANCE_CONFIRM))
+          .outcome
+      ).toBe(FinancePostingOutcome.NOTHING_TO_POST)
+      expect(await entryOf(FinancePostingKey.REMITTANCE_CONFIRM(empty))).toBeNull()
+      // The whole receivable is still open, and the write-off posts at once: it would wait for ever for an entry that never comes
+      expect(await openedByWriteOff(shipment.id)).toBe(2515)
+    })
+
+    it('refuses a row that is not bound to the entry of the confirmation of its line, and any change of a written one', async () => {
+      const shipment = await delivered()
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      const remittanceId = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 2102 }
+      ])
+      const result = await post(
+        FinanceSourceType.REMITTANCE,
+        remittanceId,
+        FinanceEventKind.REMITTANCE_CONFIRM
+      )
+      const line = await lineOf(remittanceId)
+      const written = await settlementOf(line.id)
+      expect(written).not.toBeNull()
+      // The entry of the charges of the guide is an entry of the organization, but not the one of the confirmation of that line
+      const charges = await entryOf(FinancePostingKey.SHIPMENT_CHARGES(shipment.id))
+      await expect(
+        owner.codRemittanceLineSettlement.update({
+          where: { lineId: line.id },
+          data: { clearedCents: 1 }
+        })
+      ).rejects.toThrow(/COD_REMITTANCE_LINE_SETTLEMENT_IMMUTABLE/u)
+      await expect(
+        owner.codRemittanceLineSettlement.delete({ where: { lineId: line.id } })
+      ).rejects.toThrow(/COD_REMITTANCE_LINE_SETTLEMENT_IMMUTABLE/u)
+      const other = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 0 }
+      ])
+      const otherLine = await lineOf(other)
+      await expect(
+        owner.codRemittanceLineSettlement.create({
+          data: {
+            organizationId: ctx.orgA.id,
+            storeId: ctx.storeA.id,
+            remittanceId: other,
+            lineId: otherLine.id,
+            shipmentId: shipment.id,
+            entryId: charges?.id ?? '',
+            reportedCents: 0,
+            deductedCents: 0,
+            clearedCents: 0,
+            keptFee: false
+          }
+        })
+      ).rejects.toThrow(/COD_REMITTANCE_LINE_SETTLEMENT_UNBOUND/u)
+      expect(result.entryId).toBe(written?.entryId)
+    })
+  })
 })

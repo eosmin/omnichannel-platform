@@ -62,6 +62,7 @@ model Organization {
   purchaseReceiptDocuments       PurchaseReceiptDocument[]
   excludedSubjectPurchases       ExcludedSubjectPurchase[]
   excludedSubjectPurchaseVoids   ExcludedSubjectPurchaseVoid[]
+  codRemittanceLineSettlements   CodRemittanceLineSettlement[]
   excludedSubjectDocumentCodes   ExcludedSubjectDocumentCode[]
   excludedSubjectPurchaseLines   ExcludedSubjectPurchaseLine[]
   supplierPayments               SupplierPayment[]
@@ -2470,9 +2471,36 @@ model CodRemittanceLine {
   remittance CodRemittance @relation(fields: [storeId, remittanceId], references: [storeId, id], onDelete: Cascade)
   shipment   Shipment?     @relation(fields: [storeId, shipmentId], references: [storeId, id], onDelete: Restrict)
 
+  settlement CodRemittanceLineSettlement?
+
   @@unique([remittanceId, position])
   @@index([shipmentId])
   @@map("cod_remittance_lines")
+}
+
+// What a confirmed remittance cleared for one line when its entry was posted (4B.8b-2c): the fact, never computed again. Append-only; the database
+// binds each row to the line and to the entry of the confirmation (see the migration). A line with no row was posted before the table (legacy).
+model CodRemittanceLineSettlement {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  storeId        String   @map("store_id")
+  remittanceId   String   @map("remittance_id")
+  lineId         String   @unique @map("line_id")
+  shipmentId     String   @map("shipment_id")
+  entryId        String   @map("entry_id")
+  reportedCents  Int      @map("reported_cents")
+  deductedCents  Int      @map("deducted_cents") // what the carrier took out of the cash it collected
+  clearedCents   Int      @map("cleared_cents") // reported + deducted: what it cleared of the receivable
+  keptFee        Boolean  @map("kept_fee") // this line was the one that settled the payable of E4 of the guide (the first to keep a fee)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  line         CodRemittanceLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  entry        JournalEntry      @relation(fields: [organizationId, entryId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([shipmentId])
+  @@index([remittanceId])
+  @@map("cod_remittance_line_settlements")
 }
 
 // How a carrier's settlement file is read (TDD_17 §4.15): saved per connection, so the second import of a carrier is one click. The
@@ -2686,19 +2714,20 @@ model JournalEntry {
   prevHash        String?   @map("prev_hash") // hash of the previous entry of the organization
   hash            String // sha256 over the canonical entry and its lines and prevHash (TDD_18 §11)
 
-  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  period                FiscalPeriod           @relation(fields: [organizationId, periodId], references: [organizationId, id], onDelete: Restrict)
-  reverses              JournalEntry?          @relation("Reversal", fields: [organizationId, reversesEntryId], references: [organizationId, id], onDelete: Restrict)
-  reversedBy            JournalEntry?          @relation("Reversal")
+  organization          Organization                  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  period                FiscalPeriod                  @relation(fields: [organizationId, periodId], references: [organizationId, id], onDelete: Restrict)
+  reverses              JournalEntry?                 @relation("Reversal", fields: [organizationId, reversesEntryId], references: [organizationId, id], onDelete: Restrict)
+  reversedBy            JournalEntry?                 @relation("Reversal")
   lines                 JournalLine[]
-  transaction           FinanceTransaction?    @relation("TransactionEntry")
-  voidedTransaction     FinanceTransaction?    @relation("TransactionVoidEntry")
-  purchaseReceipt       PurchaseReceipt?       @relation("ReceiptEntry")
-  supplierPayment       SupplierPayment?       @relation("PaymentEntry")
-  voidedPayment         SupplierPayment?       @relation("PaymentVoidEntry")
-  supplierPaymentReturn SupplierPaymentReturn? @relation("ReturnEntry")
-  voidedPaymentReturn   SupplierPaymentReturn? @relation("ReturnVoidEntry")
+  transaction           FinanceTransaction?           @relation("TransactionEntry")
+  voidedTransaction     FinanceTransaction?           @relation("TransactionVoidEntry")
+  purchaseReceipt       PurchaseReceipt?              @relation("ReceiptEntry")
+  supplierPayment       SupplierPayment?              @relation("PaymentEntry")
+  voidedPayment         SupplierPayment?              @relation("PaymentVoidEntry")
+  supplierPaymentReturn SupplierPaymentReturn?        @relation("ReturnEntry")
+  voidedPaymentReturn   SupplierPaymentReturn?        @relation("ReturnVoidEntry")
   fiscalDocuments       FiscalDocument[]
+  remittanceSettlements CodRemittanceLineSettlement[]
 
   @@unique([organizationId, number])
   @@unique([organizationId, idempotencyKey])
