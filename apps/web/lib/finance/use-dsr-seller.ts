@@ -6,6 +6,8 @@ import {
   type UseInfiniteQueryResult,
   useMutation,
   type UseMutationResult,
+  useQuery,
+  type UseQueryResult,
   useQueryClient
 } from '@tanstack/react-query'
 
@@ -13,16 +15,21 @@ import {
   approveDsrSellerRequest,
   closeDsrSellerRequest,
   createDsrSellerRequest,
+  type DsrSellerIndexMarkView,
+  type DsrSellerIndexStatusView,
   type DsrSellerRequestPageView,
   type DsrSellerRequestView,
+  fetchDsrSellerIndexStatus,
   fetchDsrSellerRequestPage,
   QueryKeys,
-  rejectDsrSellerRequest
+  rejectDsrSellerRequest,
+  settleDsrSellerIndexMark
 } from '@platform/api-client'
 import type {
   CreateDsrSellerRequestBody,
   DsrSellerApproveBody,
-  DsrSellerDecisionBody
+  DsrSellerDecisionBody,
+  SettleUnreadableSellerBody
 } from '@platform/core/domain'
 
 import { apiClient } from '../api'
@@ -85,5 +92,38 @@ export function useDsrSellerDecision(
     retry: false,
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSeller(storeId) })
+  })
+}
+
+// How complete the index of the sellers is and the unreadable ones. It is read only by who manages the fiscal documents and reviews requests.
+export function useDsrSellerIndexStatus(
+  storeId: string,
+  enabled: boolean
+): UseQueryResult<DsrSellerIndexStatusView> {
+  return useQuery({
+    queryKey: QueryKeys.purchases.dsrSellerIndex(storeId),
+    queryFn: ({ signal }) => fetchDsrSellerIndexStatus(apiClient, storeId, signal),
+    enabled
+  })
+}
+
+// Leaves one unreadable seller out of the count. Whatever the answer (a 409 because somebody decided first) the status is read again; the
+// variables hold an id and a code of the closed list.
+export function useSettleDsrSellerIndexMark(
+  storeId: string
+): UseMutationResult<
+  DsrSellerIndexMarkView,
+  Error,
+  { purchaseId: string; body: SettleUnreadableSellerBody }
+> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: variables =>
+      settleDsrSellerIndexMark(apiClient, storeId, variables.purchaseId, variables.body),
+    gcTime: 0,
+    // Defence in depth: the client of the app already tries no mutation again
+    retry: false,
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSellerIndex(storeId) })
   })
 }

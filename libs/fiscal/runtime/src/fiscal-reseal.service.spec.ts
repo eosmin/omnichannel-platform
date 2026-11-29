@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 
 import type { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, customerFiscalDataAad, isBoundSealed } from '@platform/core/crypto'
 import { FiscalReseal } from '@platform/core/domain'
 
 import { FiscalResealService, type FiscalResealUnit } from './fiscal-reseal.service'
@@ -26,7 +26,9 @@ describe('FiscalResealService (what the database run cannot show)', () => {
       .fn()
       .mockImplementation((args: { where?: { id?: unknown } }) =>
         Promise.resolve(
-          args.where?.id === undefined ? [{ id: 'row-1', dataEncrypted: sealed }] : []
+          args.where?.id === undefined
+            ? [{ id: 'row-1', storeId: 'store-1', dataEncrypted: sealed }]
+            : []
         )
       )
     const empty = { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() }
@@ -220,10 +222,11 @@ describe('FiscalResealService (what the database run cannot show)', () => {
     const cipher = new CredentialCipher(newKey, oldKey)
     const total = FiscalReseal.MAX_VALUES_PER_KIND + 1
     // Rows by id, as the table holds them: the swap of a row changes what the next read returns
-    const rows: { id: string; dataEncrypted: Uint8Array }[] = Array.from(
+    const rows: { id: string; storeId: string; dataEncrypted: Uint8Array }[] = Array.from(
       { length: total },
       (_, i) => ({
         id: `row-${String(i).padStart(6, '0')}`,
+        storeId: 'store-1',
         dataEncrypted: new Uint8Array(old.seal({ n: i }))
       })
     )
@@ -270,4 +273,92 @@ describe('FiscalResealService (what the database run cannot show)', () => {
     expect(third).toMatchObject({ truncated: false, resealed: 0, conflicts: 0, failed: {} })
     expect(third.current).toBe(total)
   }, 60_000)
+
+  describe('the binding of the fiscal values to their rows (Step 7.3-S18, PR 3)', () => {
+    const aad = customerFiscalDataAad('store-1', 'row-1')
+    const bound = (key: Buffer, previous?: Buffer) =>
+      new CredentialCipher(key, previous, { bindStored: true })
+    const written = (prisma: ReturnType<typeof prismaWith>): Uint8Array =>
+      (prisma.updateMany.mock.calls[0] as [{ data: { dataEncrypted: Uint8Array } }])[0].data
+        .dataEncrypted
+
+    it('with the switch on and no previous key, binds a value stored without its data (the sweep) and writes it in format 2', async () => {
+      const prisma = prismaWith(
+        new Uint8Array(new CredentialCipher(newKey).seal({ taxId: 'T-1' })),
+        1
+      )
+      const cipher = bound(newKey)
+      const service = new FiscalResealService(prisma as never, cipher, audit as never, logger)
+
+      const report = await service.run('org-1', unit)
+
+      expect(report).toMatchObject({ enabled: true, resealed: 1 })
+      expect(isBoundSealed(written(prisma))).toBe(true)
+      expect(cipher.open(written(prisma), aad)).toEqual({ taxId: 'T-1' })
+      // Copied to another row of the store it does not open
+      expect(() =>
+        cipher.open(written(prisma), customerFiscalDataAad('store-1', 'row-2'))
+      ).toThrow()
+    })
+
+    it('does not even open a value that is bound already when sweeping without a previous key', async () => {
+      const cipher = bound(newKey)
+      const prisma = prismaWith(new Uint8Array(cipher.seal({ taxId: 'T-1' }, aad)), 1)
+      const open = jest.spyOn(cipher, 'openRotating')
+      const service = new FiscalResealService(prisma as never, cipher, audit as never, logger)
+
+      const report = await service.run('org-1', unit)
+
+      expect(open).not.toHaveBeenCalled()
+      expect(report).toMatchObject({ resealed: 0, current: 1 })
+      expect(prisma.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('with the switch off reads nothing without a previous key, and keeps format 1 when it seals again with one', async () => {
+      const old = new Uint8Array(new CredentialCipher(oldKey).seal({ taxId: 'T-1' }))
+      const off = prismaWith(old, 1)
+      const idle = await new FiscalResealService(
+        off as never,
+        new CredentialCipher(newKey),
+        audit as never,
+        logger
+      ).run('org-1', unit)
+      expect(idle.enabled).toBe(false)
+      expect(off.findMany).not.toHaveBeenCalled()
+
+      const prisma = prismaWith(old, 1)
+      await new FiscalResealService(
+        prisma as never,
+        new CredentialCipher(newKey, oldKey),
+        audit as never,
+        logger
+      ).run('org-1', unit)
+      expect(prisma.updateMany).toHaveBeenCalledTimes(1)
+      expect(isBoundSealed(written(prisma))).toBe(false)
+    })
+
+    it('with the switch on, a rotation seals what the previous key held in format 2, and a value of the current key in format 1 is not current', async () => {
+      const prisma = prismaWith(
+        new Uint8Array(new CredentialCipher(oldKey).seal({ taxId: 'T-1' })),
+        1
+      )
+      const cipher = bound(newKey, oldKey)
+      await new FiscalResealService(prisma as never, cipher, audit as never, logger).run(
+        'org-1',
+        unit
+      )
+      expect(isBoundSealed(written(prisma))).toBe(true)
+      expect(cipher.open(written(prisma), aad)).toEqual({ taxId: 'T-1' })
+
+      const v1 = prismaWith(new Uint8Array(new CredentialCipher(newKey).seal({ taxId: 'T-2' })), 1)
+      const report = await new FiscalResealService(
+        v1 as never,
+        bound(newKey, oldKey),
+        audit as never,
+        logger
+      ).run('org-1', unit)
+      expect(report.resealed).toBe(1)
+      expect(isBoundSealed(written(v1))).toBe(true)
+    })
+  })
 })

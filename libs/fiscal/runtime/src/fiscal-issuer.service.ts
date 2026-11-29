@@ -3,7 +3,7 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, fiscalIssuerCredentialsAad } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import {
   type FiscalEnvironment,
@@ -154,9 +154,15 @@ export class FiscalIssuerService {
   ): Record<string, unknown> {
     if (sealed === null) return {}
     try {
-      return openSealed(this.cipher, this.logger, sealed, SealedValueKind.ISSUER_CREDENTIALS, {
-        organizationId
-      })
+      return openSealed(
+        this.cipher,
+        this.logger,
+        sealed,
+        SealedValueKind.ISSUER_CREDENTIALS,
+        { organizationId },
+        false,
+        fiscalIssuerCredentialsAad(organizationId)
+      )
     } catch {
       throw new PlatformException(
         ErrorCodes.FISCAL_ISSUER_INVALID,
@@ -288,7 +294,9 @@ export class FiscalIssuerService {
         const sealed =
           Object.keys(credentials).length === 0
             ? null
-            : new Uint8Array(this.cipher.seal(credentials))
+            : new Uint8Array(
+                this.cipher.sealBindable(credentials, fiscalIssuerCredentialsAad(organizationId))
+              )
         const data = {
           providerId: body.providerId,
           legalName: body.legalName,

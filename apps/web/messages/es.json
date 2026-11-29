@@ -9172,6 +9172,47 @@
           "submit": "Cerrar",
           "done": "Solicitud cerrada."
         }
+      },
+      "index": {
+        "title": "Vendedores que el índice no puede leer",
+        "loading": "Cargando el estado del índice…",
+        "pending": "{count, plural, one {# registro espera} other {# registros esperan}} ser indexados o decididos. Mientras sea así, se rechaza toda solicitud de datos de un vendedor.",
+        "caption": "Vendedores que el índice no puede leer, por compra",
+        "columns": {
+          "purchase": "Compra",
+          "flagged": "Marcado",
+          "decision": "Decisión",
+          "actions": "Acciones"
+        },
+        "undecided": "Espera una decisión",
+        "decided": "Decidido el {day}: {reason}",
+        "stale": "La clave cambió: hace falta una nueva decisión.",
+        "hasMore": "Hay más vendedores ilegibles de los que muestra esta lista.",
+        "actions": {
+          "settle": "Decidir"
+        },
+        "settle": {
+          "title": "Dejar al vendedor fuera del índice",
+          "description": "Compra {id}.",
+          "effect": "El vendedor no será encontrado por una solicitud de sus datos. Elige esto solo cuando el sello no se puede leer.",
+          "reason": {
+            "label": "Motivo",
+            "none": "Elige un motivo",
+            "required": "Elige un motivo de la lista."
+          },
+          "reasons": {
+            "seal_unreadable_accepted": "El sello es ilegible y se acepta",
+            "key_lost": "Se perdió la clave"
+          },
+          "cancel": "Cancelar",
+          "submit": "Dejar fuera",
+          "submitting": "Guardando…",
+          "done": "Decisión guardada.",
+          "outOfDate": "Otra persona decidió antes sobre este vendedor. La lista se actualizó."
+        },
+        "decidedNoReason": "Decidido el {day}.",
+        "refreshFailed": "No se pudo actualizar el estado del índice. Lo que se muestra puede estar desactualizado.",
+        "retry": "Reintentar"
       }
     }
   },
