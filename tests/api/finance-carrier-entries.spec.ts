@@ -1676,6 +1676,22 @@ describe('The entries that depend on a carrier (Step 4B.6b-1)', () => {
       ).toBe(FinancePostingOutcome.POSTED)
     })
 
+    it('the write-off of a guide does not wait for a remittance that settled nothing and posted no entry', async () => {
+      const shipment = await delivered({ deductsFee: false })
+      await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
+      // One remittance of a line that reports nothing, of a connection that deducts no fee: no entry, no row
+      const empty = await confirmed(shipment.connectionId, [
+        { shipmentId: shipment.id, reported: 0 }
+      ])
+      expect(
+        (await post(FinanceSourceType.REMITTANCE, empty, FinanceEventKind.REMITTANCE_CONFIRM))
+          .outcome
+      ).toBe(FinancePostingOutcome.NOTHING_TO_POST)
+      expect(await entryOf(FinancePostingKey.REMITTANCE_CONFIRM(empty))).toBeNull()
+      // The whole receivable is still open, and the write-off posts at once: it would wait for ever for an entry that never comes
+      expect(await openedByWriteOff(shipment.id)).toBe(2515)
+    })
+
     it('refuses a row that is not bound to the entry of the confirmation of its line, and any change of a written one', async () => {
       const shipment = await delivered()
       await post(FinanceSourceType.SHIPMENT, shipment.id, FinanceEventKind.CHARGES)
