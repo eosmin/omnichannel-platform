@@ -602,6 +602,9 @@ export interface FiscalAnnexExcludedSubjectInvoice {
   readonly generationCode: string | null
   // When the document was issued (the column the document keeps in the clear, never read from its sealed copy); null when it has none
   readonly issuedAt: Date | null
+  // True while a substitute of the invoice was made first (and accepted or on its way) and the original is not invalidated yet: the data above
+  // are the original's, the one the authority still holds as valid
+  readonly replacementPending?: boolean
 }
 
 export interface FiscalAnnexExcludedSubjectPurchase {

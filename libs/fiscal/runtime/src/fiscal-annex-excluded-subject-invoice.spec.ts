@@ -2,7 +2,8 @@ import {
   FiscalAnnexInvoiceStates,
   FiscalDocumentKind,
   FiscalDocumentStatus,
-  excludedSubjectInvoiceStamp
+  excludedSubjectInvoiceStamp,
+  excludedSubjectInvoicesStamp
 } from '@platform/core/domain'
 import type { FiscalAnnexExcludedSubjectPurchase, FiscalAnnexExporter } from '@platform/fiscal/sdk'
 
@@ -20,6 +21,7 @@ interface DocRow {
   providerData: Record<string, unknown> | null
   voidClaimKey: string | null
   voidEventCode: string | null
+  replacesDocumentId: string | null
   issuedAt: Date | null
   createdAt: Date
   updatedAt: Date
@@ -99,6 +101,7 @@ const doc = (extra: Partial<DocRow> = {}): DocRow => ({
   providerData: { receptionSeal: 'SEAL-1', signedDocument: SELLER },
   voidClaimKey: null,
   voidEventCode: null,
+  replacesDocumentId: null,
   issuedAt: new Date('2026-11-05T18:00:00Z'),
   createdAt: new Date('2026-11-05T17:00:00Z'),
   updatedAt: new Date('2026-11-05T18:05:00Z'),
@@ -155,6 +158,64 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
     })
     // the seller of the signed document travels nowhere in what the exporter gets, apart from the two cells of the record itself
     expect(JSON.stringify(purchase?.invoice)).not.toContain(SELLER)
+  })
+
+  it('declares the original while a substitute made first stands beside it, whatever the order of the rows, and stamps both', async () => {
+    const original = doc({ id: 'd1', providerData: { receptionSeal: 'SEAL-ORIGINAL' } })
+    const substitute = doc({
+      id: 'd0',
+      replacesDocumentId: 'd1',
+      providerData: { receptionSeal: 'SEAL-SUBSTITUTE' }
+    })
+    for (const rows of [
+      [original, substitute],
+      [substitute, original]
+    ]) {
+      const { purchase, result } = await run(rows)
+      expect(purchase?.invoice).toMatchObject({
+        state: FiscalAnnexInvoiceStates.ACCEPTED,
+        seal: 'SEAL-ORIGINAL',
+        generationCode: fiscalDocumentUuid(ORG, 'd1').toUpperCase(),
+        replacementPending: true
+      })
+      expect(result.purchaseDigests?.[0]?.invoiceDocumentId).toBe('d1')
+      // The stamp covers both, in the order of their ids: the export refuses a month whose substitute came after the file was read
+      expect(result.purchaseDigests?.[0]?.invoiceStamp).toBe(
+        excludedSubjectInvoicesStamp([original, substitute])
+      )
+    }
+    const alone = await run([original])
+    expect(alone.purchase?.invoice).not.toHaveProperty('replacementPending')
+    expect(alone.result.purchaseDigests?.[0]?.invoiceStamp).toBe(
+      excludedSubjectInvoiceStamp(original)
+    )
+    expect(alone.result.sourcesSha256).not.toBe(
+      (await run([original, substitute])).result.sourcesSha256
+    )
+  })
+
+  it('does not say a substitute is pending when the original is not final, and picks the same invoice whatever the order when none is an original', async () => {
+    const held = doc({ id: 'd1', voidClaimKey: 'claim' })
+    const substitute = doc({ id: 'd0', replacesDocumentId: 'd1' })
+    const pending = await run([held, substitute])
+    expect(pending.purchase?.invoice.state).toBe(FiscalAnnexInvoiceStates.PENDING)
+    expect(pending.purchase?.invoice).not.toHaveProperty('replacementPending')
+    const first = doc({ id: 'a', replacesDocumentId: 'x' })
+    const second = doc({ id: 'b', replacesDocumentId: 'y' })
+    const one = await run([first, second])
+    const other = await run([second, first])
+    expect(one.result.purchaseDigests?.[0]?.invoiceDocumentId).toBe('a')
+    expect(other.result.purchaseDigests?.[0]?.invoiceDocumentId).toBe('a')
+  })
+
+  it('declares the substitute once the original is voided (it is the only live invoice)', async () => {
+    const substitute = doc({ id: 'd0', replacesDocumentId: 'd1' })
+    const { purchase } = await run([substitute])
+    expect(purchase?.invoice).toMatchObject({
+      state: FiscalAnnexInvoiceStates.ACCEPTED,
+      generationCode: fiscalDocumentUuid(ORG, 'd0').toUpperCase()
+    })
+    expect(purchase?.invoice).not.toHaveProperty('replacementPending')
   })
 
   it('falls back to the day it was made when the document has no issue instant', async () => {
