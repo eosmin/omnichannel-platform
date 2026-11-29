@@ -57,6 +57,7 @@ import { CarrierEventReplay, type ReplayReport } from '../carriers/carrier-event
 import { DsrIntakeWorker } from '../compliance/dsr-intake.worker'
 import { CredentialsResealer } from '../credentials/credentials-resealer.service'
 import { SellerIndexSweeper } from '../credentials/seller-index.sweeper'
+import { BooksReconciler } from '../finance/books-reconciler.service'
 import { FinanceChainChecker } from '../finance/finance-chain-checker.service'
 import { FinanceReconciler } from '../finance/finance-reconciler.service'
 import { FiscalReconciler } from '../finance/fiscal-reconciler.service'
@@ -281,6 +282,7 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
     private readonly dsrIntake: DsrIntakeWorker,
     private readonly financePosting: FinancePostingService,
     private readonly financeReconciler: FinanceReconciler,
+    private readonly booksReconciler: BooksReconciler,
     private readonly financeChain: FinanceChainChecker,
     private readonly fiscalReconciler: FiscalReconciler,
     private readonly fiscalResealer: FiscalResealer,
@@ -322,7 +324,12 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       // The two checks do not hide each other: each runs whatever the other did, and the first failure rejects the job so the queue asks
       // again (both are idempotent)
       const failures: Error[] = []
-      for (const check of [this.financeReconciler, this.fiscalReconciler, this.fiscalResealer]) {
+      for (const check of [
+        this.financeReconciler,
+        this.booksReconciler,
+        this.fiscalReconciler,
+        this.fiscalResealer
+      ]) {
         try {
           // An organization deleted after the job was queued has nothing left to check: the job is done, not retried
           await this.skipIfGone(job, () => check.reconcile(reconcile.data.organizationId))
@@ -336,7 +343,7 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       if (failures.length > 1) {
         throw new AggregateError(
           failures,
-          'the checks of the books, of the fiscal documents and of the key failed'
+          'the checks of the books, of its read-only findings, of the fiscal documents and of the key failed'
         )
       }
       return

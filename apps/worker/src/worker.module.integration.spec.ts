@@ -6,6 +6,7 @@ import {
   FiscalProviderRegistry
 } from '@platform/fiscal/runtime'
 
+import { BooksReconciler } from './finance/books-reconciler.service'
 import { FinanceChainChecker } from './finance/finance-chain-checker.service'
 import { FinanceReconciler } from './finance/finance-reconciler.service'
 import { FiscalReconciler } from './finance/fiscal-reconciler.service'
@@ -39,6 +40,8 @@ describe('WorkerModule', () => {
     expect(moduleRef.get(AnalyticsProcessor, { strict: false })).toBeInstanceOf(AnalyticsProcessor)
     // The daily check of the books asks the heavy queue and the metrics: it must be built with them (it broke the worker once)
     expect(moduleRef.get(FinanceReconciler, { strict: false })).toBeInstanceOf(FinanceReconciler)
+    // The read-only checks of the books need the gauge of the findings: built with it, or the daily job would fail
+    expect(moduleRef.get(BooksReconciler, { strict: false })).toBeInstanceOf(BooksReconciler)
     // The weekly check of the chain needs the monitor of the books and its gauge: built with them, or the worker would not start
     expect(moduleRef.get(FinanceChainChecker, { strict: false })).toBeInstanceOf(
       FinanceChainChecker
