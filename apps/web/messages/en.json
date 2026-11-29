@@ -7732,6 +7732,22 @@
         "save": "Save",
         "cancel": "Cancel",
         "done": "Document saved.",
+        "rectify": {
+          "notice": "This document was already in the annex exported for {months}. Changing it needs a rectification.",
+          "who": "Only someone who manages the fiscal documents of every store can rectify.",
+          "effect": "Those months are exported again, and the next export of each says the document changed since it was exported.",
+          "save": "Rectify and save",
+          "reason": {
+            "label": "Reason for the rectification",
+            "none": "Choose a reason",
+            "required": "Choose the reason for the rectification."
+          },
+          "reasons": {
+            "data_entry_error": "Data entry error",
+            "supplier_correction": "The supplier corrected the document",
+            "accountant_instruction": "Instruction of the accountant"
+          }
+        },
         "state": {
           "complete": "Document complete for the annex",
           "missing": "Document data missing for the annex",
