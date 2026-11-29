@@ -1,7 +1,14 @@
-import { FiscalLimits, FiscalVoidKind, voidFiscalDocumentSchema } from '@platform/core/domain'
+import { ApiError } from '@platform/api-client'
+import {
+  FiscalConflictReasons,
+  FiscalLimits,
+  FiscalVoidKind,
+  voidFiscalDocumentSchema
+} from '@platform/core/domain'
 
 import {
   EMPTY_VOID_PARTY,
+  invoiceExportedMonthsOf,
   voidBodyOf,
   replacementCandidates,
   voidFormProblems,
@@ -145,5 +152,36 @@ describe('the form of an invalidation that asks for more than a reason', () => {
         requiresParties: false
       })
     ).toEqual([])
+  })
+
+  it('does not put a rectification in the body of the sale documents', () => {
+    expect(voidBodyOf(draft(), undefined)).not.toHaveProperty('rectification')
+    expect(voidBodyOf(draft(), inputs)).not.toHaveProperty('rectification')
+  })
+})
+
+describe('the rectification of the invalidation of the invoice of an exported record', () => {
+  const refusal = (status: number, details: Record<string, unknown>): ApiError =>
+    new ApiError(status, 'fiscal_document_invalid_transition', 'conflict', null, details)
+
+  it('is asked only for the refusal that names it, with its months sorted', () => {
+    expect(
+      invoiceExportedMonthsOf(
+        refusal(409, {
+          reason: FiscalConflictReasons.PURCHASE_INVOICE_EXPORTED,
+          months: ['2027-02', '2027-01']
+        })
+      )
+    ).toEqual(['2027-01', '2027-02'])
+  })
+
+  it('is never asked for any other refusal, status, shape of months or error', () => {
+    const reason = FiscalConflictReasons.PURCHASE_INVOICE_EXPORTED
+    expect(invoiceExportedMonthsOf(refusal(409, { reason: 'void_deadline_passed' }))).toBeNull()
+    expect(invoiceExportedMonthsOf(refusal(403, { reason, months: ['2027-01'] }))).toBeNull()
+    expect(invoiceExportedMonthsOf(refusal(409, { reason, months: [] }))).toBeNull()
+    expect(invoiceExportedMonthsOf(refusal(409, { reason, months: ['January'] }))).toBeNull()
+    expect(invoiceExportedMonthsOf(refusal(409, { reason }))).toBeNull()
+    expect(invoiceExportedMonthsOf(new Error('x'))).toBeNull()
   })
 })

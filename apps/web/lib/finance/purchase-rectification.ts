@@ -14,9 +14,19 @@ const monthsSchema = z.array(z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)).min(1)
 // The months an answer says an exported annex held the document of the receipt, or null when the error is not that refusal (the change
 // of a document that an export held is refused until it is a rectification). The metadata is parsed, never trusted
 export function exportedMonthsOf(error: unknown): readonly string[] | null {
+  return conflictMonthsOf(error, 'conflict', PurchaseConflicts.DOCUMENT_EXPORTED)
+}
+
+// The months of a refusal that names its cause under `metadata[key]` (the purchases say `conflict`, the fiscal documents say `reason`):
+// null unless it is a 409 with that very cause and a well-formed list of months
+export function conflictMonthsOf(
+  error: unknown,
+  key: 'conflict' | 'reason',
+  cause: string
+): readonly string[] | null {
   if (!(error instanceof ApiError)) return null
   if (error.status !== HttpStatusCodes.CONFLICT) return null
-  if (error.metadata['conflict'] !== PurchaseConflicts.DOCUMENT_EXPORTED) return null
+  if (error.metadata[key] !== cause) return null
   const parsed = monthsSchema.safeParse(error.metadata['months'])
   return parsed.success ? [...parsed.data].sort() : null
 }
