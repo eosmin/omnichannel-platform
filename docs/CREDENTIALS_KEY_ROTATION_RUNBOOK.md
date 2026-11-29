@@ -171,17 +171,17 @@ the procedure for the ones that exist. Today: the secret of the webhooks of a st
 it reads it as an unreadable secret and the delivery is lost without a retry (and a webhook that fails often turns itself off). **There is no way
 back**: after the first bound secret, going back to an older build leaves those secrets unreadable; the way out is forward.
 
-1. **Deploy the worker first.** Roll out the new worker image on its own and wait until no replica of the previous build is running (the list of
+1. **Deploy the worker first, even with the switch off.** The new api binds every secret it creates or rotates, from the moment it runs and whatever the switch says, so "worker first" is obligatory before the api, not only before the switch. Roll out the new worker image on its own and wait until no replica of the previous build is running (the list of
    replicas of the worker shows only the new image). Only then roll out the api. A gradual deploy that keeps old worker replicas loses webhook
    events; do not cross 05:15 UTC with old replicas up.
 2. **Check there is no old worker.** Confirm in the platform that every worker replica reports the new build. If one is still old, stop here.
-3. **Turn the sweep on.** Set `SEALED_BINDING_SWEEP_ENABLED=true` in the env of the worker and of the api and restart them. The sweep runs every
+3. **Turn the sweep on.** Set `SEALED_BINDING_SWEEP_ENABLED=true` in the env of the worker only (the api ignores it, it needs no copy there) and restart the worker. The sweep runs every
    night at 05:15 UTC and binds what is stored already; it reads a bound value without opening it, and writes only what changed (compare-and-swap).
 4. **Read the report.** The sweep writes one line per organization and run: `the sealed values were bound to their rows` (all done) or
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
    the data, by column; `truncated` means the run stopped at its cap and the next night goes on). Repeat the next nights until `pendingBinding`
    is empty and `failed` is `{}` in every organization.
-5. **Turn it off again** (`SEALED_BINDING_SWEEP_ENABLED=false`) when nothing is pending. It is safe to leave on: a bound value is not even opened.
+5. **Turn it off again** (`SEALED_BINDING_SWEEP_ENABLED=false`) when nothing is pending. It is safe to leave on: a bound value is not even opened. Turning it off stops the sweep only: it is NOT a way back to an older build, the secrets already bound stay bound.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
 
