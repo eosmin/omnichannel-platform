@@ -118,19 +118,24 @@ describe('the notice of a fiscal document that needs a person', () => {
       resourceId: 's1',
       params: {}
     })
-    // only who manages in that store (the memberships are asked for it), never the other stores of the organization
-    expect(JSON.stringify(asked)).toContain('"storeId":"s1"')
+    // only who manages in that store: the question to the memberships carries the store of the event, never the other stores of the organization
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ where: { organizationId: ORG, storeId: 's1' } })
     expect(JSON.stringify(sent)).not.toContain('no_channel')
     expect(JSON.stringify(sent)).not.toContain(DOCUMENT)
   })
 
   it('gives the same resource to every document of a burst in a store, so that the notice is one, and another to another store', async () => {
-    const { listener, sent } = build([{ userId: 'u1', storeId: 's1' }])
+    const { listener, sent, asked } = build([{ userId: 'u1', storeId: 's1' }])
     const event = { organizationId: ORG, orderId: 'order-1', reason: 'no_channel' }
     await listener.onFiscalDeliveryNotSent({ ...event, storeId: 's1', documentId: 'd-1' })
     await listener.onFiscalDeliveryNotSent({ ...event, storeId: 's1', documentId: 'd-2' })
     await listener.onFiscalDeliveryNotSent({ ...event, storeId: 's2', documentId: 'd-3' })
     expect(sent.map(item => item.input.resourceId)).toEqual(['s1', 's1', 's2'])
+    // each event asks for the managers of its own store
+    expect(
+      asked.map(question => (question as { where: { storeId: string } }).where.storeId)
+    ).toEqual(['s1', 's1', 's2'])
   })
 
   it('says a document that ran out of attempts with its own type, and names no receiver, no amount and no reason', async () => {

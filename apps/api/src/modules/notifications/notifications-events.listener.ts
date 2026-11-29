@@ -834,7 +834,7 @@ export class NotificationsEventsListener {
 
   private async tellFiscalManagers(
     organizationId: string,
-    documentId: string,
+    resourceId: string,
     type: NotificationType,
     resourceType: string = FiscalResourceTypes.DOCUMENT,
     params: Record<string, string> = {},
@@ -847,7 +847,7 @@ export class NotificationsEventsListener {
       let documentStoreId: string | undefined = scopeStoreId
       if (resourceType === (FiscalResourceTypes.DOCUMENT as string)) {
         const document = await this.prisma.client.fiscalDocument.findFirst({
-          where: { id: documentId, organizationId },
+          where: { id: resourceId, organizationId },
           select: { storeId: true }
         })
         if (document === null) return
@@ -877,18 +877,18 @@ export class NotificationsEventsListener {
             type,
             params,
             resourceType,
-            resourceId: documentId
+            resourceId
           })
         } catch (error) {
           this.logger.error(
-            { organizationId, documentId, err: String(error) },
+            { organizationId, resourceType, resourceId, err: String(error) },
             'a fiscal document notice could not be sent to a person'
           )
         }
       }
     } catch (error) {
       this.logger.error(
-        { organizationId, documentId, err: String(error) },
+        { organizationId, resourceType, resourceId, err: String(error) },
         'a fiscal document notice could not be sent'
       )
     }
