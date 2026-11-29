@@ -416,6 +416,8 @@ export const FinanceLimits = {
   ACCOUNT_NAME_MAX_LENGTH: 150,
   MEMO_MAX_LENGTH: 500,
   REOPEN_REASON_MAX_LENGTH: 500,
+  // The reason a person gives to dismiss a failed posting: the column `dismissed_reason` is VARCHAR(500) in the migration
+  DISMISS_REASON_MAX_LENGTH: 500,
   IDEMPOTENCY_KEY_MAX_LENGTH: 200,
   DOCUMENT_NUMBER_MAX_LENGTH: 100,
   // The accounting date of a transaction may be a day ahead of today: the clock of the person is not the server's

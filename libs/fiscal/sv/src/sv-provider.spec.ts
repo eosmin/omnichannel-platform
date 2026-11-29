@@ -9,6 +9,7 @@ import {
   SvProbe,
   SvVoidRefusals
 } from './sv-constants'
+import { excludedSubjectPurchaseProblems } from './sv-excluded-subject'
 import { svProvider } from './sv-provider'
 import type { SvSigner } from './sv-signer'
 import { ISSUER, sale } from './testing/sv-fixtures'
@@ -172,6 +173,92 @@ describe('the invalidation and the build refusals', () => {
     }
     for (const option of catalogs?.['activities'] ?? [])
       expect(activityName(option.code)).not.toBeNull()
+  })
+
+  it('offers the coded fields of a purchase from an excluded subject, with the words of the manual and codes the provider accepts', () => {
+    const { catalogs, purchaseFieldCatalogs } = provider.manifest
+    expect(purchaseFieldCatalogs).toEqual({
+      sellerDocumentType: 'sellerDocumentTypes',
+      operationType: 'purchaseOperationTypes',
+      expenseClass: 'purchaseClasses',
+      sector: 'purchaseSectors',
+      costType: 'purchaseCostTypes'
+    })
+    // The lists of the annex 5 of the F-07 (p.27-30), whole
+    expect(catalogs?.['sellerDocumentTypes']).toEqual([
+      { code: '1', label: 'NIT' },
+      { code: '2', label: 'DUI' },
+      { code: '3', label: 'Otro documento' }
+    ])
+    expect(catalogs?.['purchaseOperationTypes']?.map(option => option.code)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4'
+    ])
+    expect(catalogs?.['purchaseClasses']).toEqual([
+      { code: '1', label: 'Costo' },
+      { code: '2', label: 'Gasto' }
+    ])
+    expect(catalogs?.['purchaseSectors']?.map(option => option.code)).toEqual(['1', '2', '3', '4'])
+    // One text per code, the same in every sector (p.29, section L): the sector only limits which codes go with it, which the provider checks
+    expect(catalogs?.['purchaseCostTypes']).toEqual([
+      { code: '1', label: 'Gastos de Venta sin Donación' },
+      { code: '2', label: 'Gastos de Administración sin Donación' },
+      { code: '3', label: 'Gastos Financieros sin Donación' },
+      { code: '4', label: 'Costo Artículos Producidos/Comprados Importaciones/Internaciones' },
+      { code: '5', label: 'Costo Artículos Producidos/Comprados Interno' },
+      { code: '6', label: 'Costos Indirectos de Fabricación' },
+      { code: '7', label: 'Mano de obra' }
+    ])
+    expect(catalogs?.['purchaseSectors']).toEqual([
+      { code: '1', label: 'Industria' },
+      { code: '2', label: 'Comercio' },
+      { code: '3', label: 'Agropecuaria' },
+      { code: '4', label: 'Servicios, Profesiones, Artes y Oficios' }
+    ])
+    expect(catalogs?.['purchaseOperationTypes']).toEqual([
+      { code: '1', label: 'Gravada' },
+      { code: '2', label: 'No Gravada' },
+      { code: '3', label: 'Excluido o no Constituye Renta' },
+      { code: '4', label: 'Mixta' }
+    ])
+    // Every option of every list is a code the provider itself takes for that field (the rest of the combination is the provider's to check)
+    const valid = {
+      purchasedOn: '2026-11-10',
+      sellerDocumentType: '2',
+      sellerDocumentNumber: '012345678',
+      documentSeries: null,
+      generationCode: null,
+      amountCents: 10_000,
+      vatWithheldCents: 0,
+      operationType: '1',
+      expenseClass: '1',
+      sector: '1',
+      costType: '4'
+    }
+    for (const option of catalogs?.['purchaseOperationTypes'] ?? []) {
+      expect(excludedSubjectPurchaseProblems({ ...valid, operationType: option.code })).toEqual([])
+    }
+    for (const option of catalogs?.['sellerDocumentTypes'] ?? []) {
+      const number = { '1': '06141234567890', '2': '012345678', '3': 'AB1234' }[option.code] ?? ''
+      expect(
+        excludedSubjectPurchaseProblems({
+          ...valid,
+          sellerDocumentType: option.code,
+          sellerDocumentNumber: number
+        })
+      ).toEqual([])
+    }
+    for (const option of catalogs?.['purchaseClasses'] ?? []) {
+      const costType = option.code === '1' ? '4' : '1'
+      expect(
+        excludedSubjectPurchaseProblems({ ...valid, expenseClass: option.code, costType })
+      ).toEqual([])
+    }
+    for (const option of catalogs?.['purchaseSectors'] ?? []) {
+      expect(excludedSubjectPurchaseProblems({ ...valid, sector: option.code })).toEqual([])
+    }
   })
 
   it('declares what an invalidation asks of the person', () => {

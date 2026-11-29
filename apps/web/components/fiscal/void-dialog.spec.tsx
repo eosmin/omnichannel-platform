@@ -53,8 +53,8 @@ const exportedRefusal = (): ApiError =>
     months: ['2027-01']
   })
 
-const renderDialog = (): void => {
-  render(<VoidDialog document={document_} open onOpenChange={() => undefined} />)
+const renderDialog = (onOpenChange: (open: boolean) => void = () => undefined): void => {
+  render(<VoidDialog document={document_} open onOpenChange={onOpenChange} />)
 }
 const fillReason = (): void => {
   fireEvent.change(screen.getByLabelText('reason'), { target: { value: 'wrong amount' } })
@@ -110,6 +110,34 @@ describe('the dialog that voids a fiscal document, for the invoice of an exporte
       reason: 'wrong amount',
       rectification: { reason: PurchaseRectificationReasons.DATA_ENTRY_ERROR }
     })
+  })
+
+  it('says the 403 of the rectification in its own words', async () => {
+    mockVoid
+      .mockRejectedValueOnce(exportedRefusal())
+      .mockRejectedValueOnce(new ApiError(403, 'permission_denied', 'no'))
+    renderDialog()
+    fillReason()
+    submit()
+    fireEvent.change(await screen.findByLabelText('rectify.reason.label'), {
+      target: { value: PurchaseRectificationReasons.DATA_ENTRY_ERROR }
+    })
+    submit()
+    expect((await screen.findByText('rectify.forbidden')).getAttribute('role')).toBe('alert')
+  })
+
+  it('ignores Escape while the request is in flight, and closes it again once it ends', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    mockVoid.mockReturnValue(new Promise(resolve => (finish = resolve)))
+    const onOpenChange = jest.fn()
+    renderDialog(onOpenChange)
+    fillReason()
+    submit()
+    await waitFor(() => expect(mockVoid).toHaveBeenCalled())
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(onOpenChange).not.toHaveBeenCalled()
+    finish({})
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
 
   it('does not turn any other refusal into a rectification, and does not retry a 403', async () => {

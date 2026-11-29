@@ -17,7 +17,11 @@ import type { Response } from 'express'
 
 import { PluginApiRoutes } from '@platform/core/api'
 import { Permissions } from '@platform/core/auth'
-import { CHANNEL_ANONYMITY, type ChannelAnonymitySource } from '@platform/core/domain'
+import {
+  CHANNEL_ANONYMITY,
+  type ChannelAnonymitySource,
+  PaginationHeaders
+} from '@platform/core/domain'
 import { HttpStatusCodes } from '@platform/core/errors'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
@@ -65,6 +69,8 @@ import {
   linkIdentitySchema,
   type ListCustomersQuery,
   listCustomersQuerySchema,
+  type PluginListNotesQuery,
+  pluginListNotesQuerySchema,
   type ListCustomerOrdersQuery,
   listCustomerOrdersQuerySchema,
   type ListTimelineQuery,
@@ -302,11 +308,16 @@ export class PluginCustomersController {
   @RequirePermissions(Permissions.CUSTOMERS_VIEW)
   @NoStore()
   @Get(PluginApiRoutes.customers.notes(':id'))
-  listNotes(
+  async listNotes(
     @CurrentStore() store: Store,
-    @Param('id', id()) customerId: string
+    @Param('id', id()) customerId: string,
+    @Query(new ZodValidationPipe(pluginListNotesQuerySchema)) query: PluginListNotesQuery,
+    @Res({ passthrough: true }) res: Response
   ): Promise<PluginNoteView[]> {
-    return this.notes.list(store.id, customerId).then(notes => notes.map(pluginNote))
+    const page = await this.notes.list(store.id, customerId, query)
+    // The body stays the array it always was (a public contract); the header says that there is more and where
+    if (page.nextCursor !== null) res.setHeader(PaginationHeaders.NEXT_CURSOR, page.nextCursor)
+    return page.data.map(pluginNote)
   }
 
   @PluginApi(READ, WRITE)

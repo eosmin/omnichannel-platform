@@ -704,6 +704,27 @@ describe('The data requests of the seller of a purchase from an excluded subject
       await client.connect()
       try {
         await client.query('BEGIN')
+        // The history of the decisions (a table that points at the marks) makes Postgres refuse a TRUNCATE of a referenced table before any
+        // trigger runs (0A000, feature not supported): refused either way, and the trigger stays as the second wall
+        await expect(
+          client.query('TRUNCATE TABLE excluded_subject_seller_index_marks')
+        ).rejects.toMatchObject({ code: '0A000' })
+      } finally {
+        await client.query('ROLLBACK').catch(() => undefined)
+        await client.end()
+      }
+      expect(await markOf(purchaseId)).toBeDefined()
+    })
+    it('refuses a TRUNCATE of the marks with its own trigger when nothing references the table', async () => {
+      // The history of the decisions makes Postgres refuse the TRUNCATE first; with that foreign key off (in a transaction that is always rolled
+      // back) the trigger is what refuses
+      const client = new pg.Client({ connectionString: connectionUrls().owner })
+      await client.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query(
+          'ALTER TABLE excluded_subject_seller_index_decisions DROP CONSTRAINT excluded_subject_seller_index_decisions_mark_fkey'
+        )
         await expect(
           client.query('TRUNCATE TABLE excluded_subject_seller_index_marks')
         ).rejects.toThrow(IMMUTABLE)
@@ -711,7 +732,6 @@ describe('The data requests of the seller of a purchase from an excluded subject
         await client.query('ROLLBACK').catch(() => undefined)
         await client.end()
       }
-      expect(await markOf(purchaseId)).toBeDefined()
     })
 
     it('refuses to change the purchase or the day of the flag of a mark', async () => {

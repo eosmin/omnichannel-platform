@@ -15,6 +15,7 @@ import {
   PeriodStatus
 } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
+import { CsvFormatId } from '@platform/core/exports'
 import { type ChainEntry, verifyChain } from '@platform/core/finance-hash'
 import { FinanceChainMonitor } from '@platform/core/finance-ledger'
 
@@ -23,6 +24,7 @@ import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
+import { expectCsvFormat } from '../helpers/csv-format'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 
@@ -710,6 +712,7 @@ describe('Closing the months, the reports and the auditor files', () => {
 
       expect(response.status).toBe(OK)
       expect(response.headers['content-type']).toContain('text/csv')
+      expectCsvFormat(response, CsvFormatId.FINANCE_JOURNAL)
       expect(response.headers['cache-control']).toBe('no-store')
       const rows = csvOf((response.body as string).replace(/^\uFEFF/, ''))
       // The header and two lines for each of the three entries
@@ -835,8 +838,10 @@ describe('Closing the months, the reports and the auditor files', () => {
         .query({ periodId: january.id })
 
       expect(ledger.status).toBe(OK)
+      expectCsvFormat(ledger, CsvFormatId.FINANCE_LEDGER)
       expect(ledger.text).toContain(',-1000\r\n')
       expect(trial.status).toBe(OK)
+      expectCsvFormat(trial, CsvFormatId.FINANCE_TRIAL_BALANCE)
       expect(trial.text).not.toContain("'-")
     })
 

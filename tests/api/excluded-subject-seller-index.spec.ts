@@ -105,6 +105,13 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     try {
       await raw.query('ALTER TABLE excluded_subject_purchase_lines DISABLE TRIGGER USER')
       await raw.query('ALTER TABLE excluded_subject_purchases DISABLE TRIGGER USER')
+      // The history of the decisions names the mark: it goes first (append-only: the guards off for this alone)
+      await raw.query('ALTER TABLE excluded_subject_seller_index_decisions DISABLE TRIGGER USER')
+      await raw.query(
+        'DELETE FROM excluded_subject_seller_index_decisions WHERE organization_id = ANY($1) AND purchase_id = ANY($2)',
+        [[ctx.orgA.id, ctx.orgB.id], made]
+      )
+      await raw.query('ALTER TABLE excluded_subject_seller_index_decisions ENABLE TRIGGER USER')
       await raw.query('ALTER TABLE excluded_subject_seller_index_marks DISABLE TRIGGER USER')
       await raw.query(
         'DELETE FROM excluded_subject_seller_index_marks WHERE organization_id = ANY($1) AND purchase_id = ANY($2)',

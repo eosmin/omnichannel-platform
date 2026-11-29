@@ -926,6 +926,10 @@ describe('The life of an order', () => {
         .asAdmin()
         .post(ApiRoutes.orders.payment(order.id))
         .send({ method: 'TRANSFER', status: 'COMPLETED', reference: 'TRX-1' })
+      // The day the payment became complete is kept with it, for the sweep of the books (E1); a refund does not take it away
+      const paidAt = (await owner.order.findUniqueOrThrow({ where: { id: order.id } })).paidAt
+      expect(paidAt).toBeInstanceOf(Date)
+      expect(Math.abs(Date.now() - (paidAt as Date).getTime())).toBeLessThan(60_000)
 
       const locked = await edit(order.id, { shippingCents: 500 })
       expect(locked.status).toBe(CONFLICT)
@@ -940,6 +944,35 @@ describe('The life of an order', () => {
         .post(ApiRoutes.orders.payment(order.id))
         .send({ method: 'TRANSFER', status: 'REFUNDED' })
       expect((await edit(order.id, { shippingCents: 500 })).status).toBe(OK)
+      expect((await owner.order.findUniqueOrThrow({ where: { id: order.id } })).paidAt).toEqual(
+        paidAt
+      )
+    })
+
+    it('keeps the first day of a payment recorded as complete twice, and dates one that failed first by the day it completed', async () => {
+      const { order } = await placed({ paymentMethod: 'TRANSFER' })
+      const pay = (status: string) =>
+        kit.asAdmin().post(ApiRoutes.orders.payment(order.id)).send({ method: 'TRANSFER', status })
+      const dayOf = async (): Promise<Date | null> =>
+        (await owner.order.findUniqueOrThrow({ where: { id: order.id } })).paidAt
+      expect((await pay('FAILED')).status).toBe(OK)
+      expect(await dayOf()).toBeNull()
+      expect((await pay('COMPLETED')).status).toBe(OK)
+      const first = await dayOf()
+      expect(first).toBeInstanceOf(Date)
+      await new Promise(resolve => setTimeout(resolve, 20))
+      // The same status again (a reference added, or a repeated call) is allowed and moves nothing
+      expect((await pay('COMPLETED')).status).toBe(OK)
+      expect(await dayOf()).toEqual(first)
+    })
+
+    it('leaves no day of payment on an order whose payment is not complete', async () => {
+      const { order } = await placed({ paymentMethod: 'TRANSFER' })
+      await kit
+        .asAdmin()
+        .post(ApiRoutes.orders.payment(order.id))
+        .send({ method: 'TRANSFER', status: 'FAILED' })
+      expect((await owner.order.findUniqueOrThrow({ where: { id: order.id } })).paidAt).toBeNull()
     })
 
     it('keeps who set an override when someone else edits the items, and sells no more of it without the override', async () => {

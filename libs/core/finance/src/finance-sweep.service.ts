@@ -4,6 +4,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   AccountRole,
+  CodStatus,
   FinanceEventKind,
   FinancePostingFailureReason,
   FinancePostingKey,
@@ -13,8 +14,11 @@ import {
   FinanceSweepLimits,
   InventoryMovementType,
   OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
   RemittanceStatus,
   SaleRecognition,
+  ShipmentKind,
   ShipmentStatus,
   TRANSFER_WRITE_OFF_POSTING_START,
   TransferShortageAction,
@@ -138,6 +142,17 @@ export class FinanceSweepService {
     const openReason = new Map(
       open.map(row => [`${row.sourceType}:${row.sourceId}:${row.eventKind}`, row.reason])
     )
+    // What a person dismissed is closed for good: it is known (so that the sweep neither lists nor queues it again) but it is not an
+    // open failure, so it counts for nothing and blocks nothing
+    const dismissed = await this.unit(organizationId, () =>
+      this.prisma.client.financePostingFailure.findMany({
+        where: { organizationId, dismissedAt: { not: null } },
+        select: { sourceType: true, sourceId: true, eventKind: true, reason: true }
+      })
+    )
+    for (const row of dismissed) {
+      openReason.set(`${row.sourceType}:${row.sourceId}:${row.eventKind}`, row.reason)
+    }
     const scan = { truncated: false }
     const candidates = await this.candidates(
       organizationId,
@@ -476,15 +491,42 @@ export class FinanceSweepService {
         out
       )
     }
-    // E1 (an order paid before delivery) is NOT swept: an order has no date of its payment, and dating a late E1 by the last change of
-    // the order would post an advance that the opening balance may already hold (a prepaid order from before the books, updated
-    // since). A payment event that never reached the queue is listed as a failure by the listener and a person presses "post again"
-    // (debt of the plan: a payment date on the order, then the sweep heals E1 too).
+    // E1: an order paid (not cash on delivery, which the carrier's remittance brings in), by the day the payment became complete
+    // (`paid_at`). An order paid before that column has no day and is never swept: its advance may be in the opening balance or booked by
+    // hand, and dating it by `updatedAt` (which moves with any later write) could post it twice.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.order.findMany({
+            where: {
+              ...storeOf,
+              status: live,
+              paymentStatus: PaymentStatus.COMPLETED,
+              paymentMethod: { not: PaymentMethod.CASH_ON_DELIVERY },
+              paidAt: { gte: since }
+            },
+            select: { id: true, paidAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: order => [
+          make(
+            FinanceSourceType.ORDER,
+            order.id,
+            FinanceEventKind.PAYMENT,
+            FinancePostingKey.ORDER_PAYMENT(order.id),
+            order.paidAt ?? since,
+            order.paidAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
 
     // E4: a guide delivered (an outbound guide or the guide of a return) with something to charge. A guide with nothing to charge posts
-    // nothing, so it is not a candidate. E7 (a write-off) is NOT swept: the action leaves no date of its own, and dating a late one by the
-    // last change of the guide could post a write-off that the opening balance already holds (a guide written off before the books and
-    // touched since); a write-off that never reached the queue is listed by the listener and a person presses "post again".
+    // nothing, so it is not a candidate.
     await this.collect(
       {
         ...common,
@@ -666,10 +708,64 @@ export class FinanceSweepService {
       },
       out
     )
-    // E14 (the refund of a return) is NOT swept either: the return keeps no date of its completion (`updatedAt` moves with any later
-    // write), and a refund recorded before E14 existed may already be booked by hand, so sweeping would post it twice. A refund that never
-    // reached the queue is on the list of failures (the listener marks it) and a person presses "post again".
-    // E8 of an order that came back as a whole with no return row is NOT swept, for the reason E7 is not: its day is the day of the job.
+    // E14: the refund of a return, by the day it was recorded (`refunded_at`). A refund from before that column has no day and is never
+    // swept: it may be booked by hand already, and dating it by `updatedAt` (which moves with any later write) could post it twice.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.orderReturn.findMany({
+            where: { ...storeOf, refundAmountCents: { gt: 0 }, refundedAt: { gte: since } },
+            select: { id: true, refundedAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: row => [
+          make(
+            FinanceSourceType.RETURN,
+            row.id,
+            FinanceEventKind.RETURN_REFUND,
+            FinancePostingKey.RETURN_REFUND(row.id),
+            row.refundedAt ?? since,
+            row.refundedAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
+    // E7: the difference of a guide written off, by the day it was written off (`written_off_at`); a write-off from before the column has
+    // no day and is never swept, for the reason E14 is not.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.shipment.findMany({
+            where: {
+              ...storeOf,
+              kind: ShipmentKind.OUTBOUND,
+              codStatus: CodStatus.WRITTEN_OFF,
+              writtenOffAt: { gte: since }
+            },
+            select: { id: true, writtenOffAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: shipment => [
+          make(
+            FinanceSourceType.SHIPMENT,
+            shipment.id,
+            FinanceEventKind.COD_WRITE_OFF,
+            FinancePostingKey.SHIPMENT_WRITE_OFF(shipment.id),
+            shipment.writtenOffAt ?? since,
+            shipment.writtenOffAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
+    // E8 of an order that came back as a whole with no return row is NOT swept: its day is the day of the job.
 
     // E9: an adjustment or a count variance
     await this.collect(

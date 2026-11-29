@@ -241,6 +241,8 @@ export const Events = {
   // The worker watches the data requests (Step 7.2-H2b-2): a request near its legal deadline, one given back to the review queue, and
   // one whose closing notice never reached the person. The api tells the reviewers
   DSR_DEADLINE_APPROACHING: 'dsr.deadline_approaching',
+  // The same alert for a request of the ORGANIZATION (the data of a seller of a purchase from an excluded subject: it has no store)
+  DSR_SELLER_DEADLINE_APPROACHING: 'dsr.seller_deadline_approaching',
   DSR_RETURNED_TO_REVIEW: 'dsr.returned_to_review',
   // The api itself: a request whose person proved their mailbox waits for a reviewer (not bridged; it is born in the api)
   DSR_MANUAL_REVIEW: 'dsr.manual_review',
@@ -341,6 +343,7 @@ export const BridgedEvents = [
   Events.FISCAL_CONTINGENCY_ALERT,
   // The worker watches the data requests: the api tells whoever reviews them (ids and a reason code, never a person)
   Events.DSR_DEADLINE_APPROACHING,
+  Events.DSR_SELLER_DEADLINE_APPROACHING,
   Events.DSR_RETURNED_TO_REVIEW,
   Events.DSR_NOTICE_FAILED
 ] as const satisfies readonly EventName[]

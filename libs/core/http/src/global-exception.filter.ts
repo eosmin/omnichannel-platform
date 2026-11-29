@@ -12,6 +12,7 @@ import {
   type ErrorCode,
   ErrorCodes,
   type ErrorResponse,
+  HttpCacheDirectives,
   HttpHeaders,
   HttpStatusCodes,
   isLockTimeoutError,
@@ -284,6 +285,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         response.setHeader(HttpHeaders.RETRY_AFTER, String(seconds))
       }
     }
+    // An error answer is never kept (it can say that a document of money exists or not, and for whom). @NoStore is a Nest @Header, applied
+    // when the handler answers and not when it throws, so the filter writes it for every error answer
+    response.setHeader(HttpHeaders.CACHE_CONTROL, HttpCacheDirectives.NO_STORE)
     response.status(status).json(body)
   }
 }

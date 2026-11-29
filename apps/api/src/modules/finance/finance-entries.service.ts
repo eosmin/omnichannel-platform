@@ -7,17 +7,18 @@ import {
   EntryOrigin,
   FinanceConflicts,
   FinanceIdempotencyKey,
+  FinancePostingFailureReason,
   FinanceResourceTypes,
   PurchaseConflicts
 } from '@platform/core/domain'
-import { resourceConflict, resourceNotFound } from '@platform/core/errors'
-import { LedgerService } from '@platform/core/finance-ledger'
+import { ErrorCodes, resourceConflict, resourceNotFound } from '@platform/core/errors'
+import { financeRefusal, LedgerService } from '@platform/core/finance-ledger'
 
 import { encodeCursor } from '../customers/list-cursor'
 import type { Actor } from '../tenancy'
 
 import { FinancePostingQueue } from './finance-posting.queue'
-import type { JournalQuery } from './finance-reports.schemas'
+import type { DismissPostingBody, JournalQuery } from './finance-reports.schemas'
 import type {
   BalancesQuery,
   ListEntriesQuery,
@@ -298,6 +299,56 @@ export class FinanceEntriesService {
       userAgent: actor.userAgent
     })
     return { data: { queued: true } }
+  }
+
+  // A person leaves a failed posting as it is: the payment of a delivered order was refunded, so its sale is never posted and waiting
+  // changes nothing (the accountant books what is right by hand). The row is closed with who, when and why; the services never open
+  // it again (recordFailure, markUnposted and the sweep skip it) and the database refuses to change it or to dismiss any other reason.
+  // The update is conditional on the row still being open and not dismissed, so two people at once dismiss it once.
+  async dismissPosting(
+    organizationId: string,
+    failureId: string,
+    body: DismissPostingBody,
+    actor: Actor
+  ): Promise<{ data: { dismissed: true } }> {
+    const failure = await this.prisma.client.financePostingFailure.findFirst({
+      where: { id: failureId, organizationId, resolvedAt: null },
+      select: { reason: true, sourceType: true, eventKind: true }
+    })
+    if (failure === null) throw resourceNotFound(FinanceResourceTypes.POSTING)
+    if (failure.reason !== (FinancePostingFailureReason.PAYMENT_REFUNDED as string)) {
+      throw financeRefusal(ErrorCodes.FINANCE_POSTING_NOT_DISMISSIBLE)
+    }
+    const now = new Date()
+    const closed = await this.prisma.client.financePostingFailure.updateMany({
+      where: {
+        id: failureId,
+        organizationId,
+        resolvedAt: null,
+        dismissedAt: null,
+        reason: FinancePostingFailureReason.PAYMENT_REFUNDED
+      },
+      data: {
+        resolvedAt: now,
+        dismissedAt: now,
+        dismissedByUserId: actor.userId,
+        dismissedReason: body.reason
+      }
+    })
+    if (closed.count === 0) throw resourceNotFound(FinanceResourceTypes.POSTING)
+    // The reason is the person's own text: it stays in the row, and the audit says only who, what and which failure
+    this.audit.log({
+      action: AuditAction.FINANCE_POSTING_DISMISSED,
+      actor: { userId: actor.userId },
+      organizationId,
+      storeId: actor.storeId,
+      resourceType: FinanceResourceTypes.POSTING,
+      resourceId: failureId,
+      metadata: { sourceType: failure.sourceType, eventKind: failure.eventKind },
+      ipAddress: actor.ipAddress,
+      userAgent: actor.userAgent
+    })
+    return { data: { dismissed: true } }
   }
 
   // The sources whose automatic entry failed and wait for a person (TDD_18 §6.1), the oldest trouble last

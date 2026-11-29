@@ -7,7 +7,7 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, fiscalIssuerCredentialsAad } from '@platform/core/crypto'
 import {
   inSavepoint,
   isUniqueViolation,
@@ -708,7 +708,9 @@ export class FiscalContingencyService {
           {
             organizationId,
             contingencyId
-          }
+          },
+          false,
+          fiscalIssuerCredentialsAad(organizationId)
         )
       } catch {
         await this.markFailed(
@@ -1017,7 +1019,9 @@ export class FiscalContingencyService {
           this.logger,
           issuer.credentialsEncrypted,
           SealedValueKind.ISSUER_CREDENTIALS,
-          { organizationId, contingencyId }
+          { organizationId, contingencyId },
+          false,
+          fiscalIssuerCredentialsAad(organizationId)
         )
       } catch {
         return FiscalContingencyProbeResult.WAITING
