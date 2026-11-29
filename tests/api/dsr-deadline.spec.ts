@@ -129,7 +129,10 @@ describe('the alert of the data requests that are close to their deadline', () =
   })
 
   it('does not alert before day 25, after the request ended, before it was verified, or twice', async () => {
-    const early = await request({ status: DsrStatus.MANUAL_REVIEW, ageDays: ALERT_AFTER_DAYS - 2 })
+    const early = await request({
+      status: DsrStatus.MANUAL_REVIEW,
+      ageDays: ALERT_AFTER_DAYS - 0.5
+    })
     const ended = await request({ status: DsrStatus.COMPLETED, ageDays: 28 })
     const rejected = await request({ status: DsrStatus.REJECTED, ageDays: 28 })
     const unverified = await request({ status: DsrStatus.PENDING_VERIFICATION, ageDays: 28 })
@@ -258,7 +261,7 @@ describe('the alert of the data requests that are close to their deadline', () =
       const approved = await sellerRequest({ status: DsrStatus.IN_PROGRESS, ageDays: 27 })
       const early = await sellerRequest({
         status: DsrStatus.MANUAL_REVIEW,
-        ageDays: ALERT_AFTER_DAYS - 2
+        ageDays: ALERT_AFTER_DAYS - 0.5
       })
       const ended = await sellerRequest({ status: DsrStatus.COMPLETED, ageDays: 28 })
       const already = await sellerRequest({

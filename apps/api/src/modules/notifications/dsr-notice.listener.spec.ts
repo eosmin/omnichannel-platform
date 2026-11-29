@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common'
+
 import { Permissions } from '@platform/core/auth'
 import { AppPaths, DsrSellerResourceTypes } from '@platform/core/domain'
 import type {
@@ -140,7 +142,11 @@ describe('the day 25 alert of a request of a seller', () => {
   const payload = { organizationId: ORG, requestId: REQUEST, daysLeft: 4 }
 
   function buildSeller(
-    options: { found?: boolean; members?: { userId: string; storeId: string }[] } = {}
+    options: {
+      found?: boolean
+      members?: { userId: string; storeId: string }[]
+      membersByCall?: { userId: string; storeId: string }[][]
+    } = {}
   ) {
     const asked: Record<string, unknown>[] = []
     const members: Record<string, unknown>[] = []
@@ -156,7 +162,9 @@ describe('the day 25 alert of a request of a seller', () => {
         membership: {
           findMany: (args: Record<string, unknown>) => {
             members.push(args)
-            return Promise.resolve(options.members ?? [])
+            return Promise.resolve(
+              options.membersByCall?.[members.length - 1] ?? options.members ?? []
+            )
           }
         }
       }
@@ -208,13 +216,35 @@ describe('the day 25 alert of a request of a seller', () => {
     })
   })
 
-  it('falls back to the reviewers when nobody holds both permissions, and says so when nobody holds even that', async () => {
-    const first = buildSeller({ members: [] })
-    await first.listener.onDsrSellerDeadlineApproaching(payload)
-    expect(first.members).toHaveLength(2)
-    expect(JSON.stringify(first.members[1])).not.toContain(Permissions.FINANCE_MANAGE_PURCHASES)
-    expect(JSON.stringify(first.members[1])).toContain(Permissions.CUSTOMERS_DSR_REVIEW)
-    expect(first.sent).toEqual([])
+  it('falls back to the reviewers when nobody holds both permissions', async () => {
+    const { listener, members, sent } = buildSeller({
+      membersByCall: [[], [{ userId: 'u1', storeId: 'a' }]]
+    })
+
+    await listener.onDsrSellerDeadlineApproaching(payload)
+
+    expect(members).toHaveLength(2)
+    expect(JSON.stringify(members[1])).not.toContain(Permissions.FINANCE_MANAGE_PURCHASES)
+    expect(JSON.stringify(members[1])).toContain(Permissions.CUSTOMERS_DSR_REVIEW)
+    expect(sent.map(item => [item.userIds, item.input.storeId])).toEqual([[['u1'], 'a']])
+  })
+
+  it('logs one error, with ids only, when nobody can be told at all', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+    try {
+      const { listener, sent } = buildSeller({ membersByCall: [[], []] })
+
+      await listener.onDsrSellerDeadlineApproaching(payload)
+
+      expect(sent).toEqual([])
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(Object.keys((error.mock.calls[0]?.[0] ?? {}) as object).sort()).toEqual([
+        'organizationId',
+        'requestId'
+      ])
+    } finally {
+      error.mockRestore()
+    }
   })
 
   it('tells nobody when the request is not of the organization of the event', async () => {
