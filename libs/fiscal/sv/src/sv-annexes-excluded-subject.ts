@@ -60,7 +60,12 @@ function rowOf(
   purchase: FiscalAnnexExcludedSubjectPurchase,
   classified: boolean,
   refused: Refused,
-  counts: { withoutDocument: number; invoicePending: number; dateDiffers: number }
+  counts: {
+    withoutDocument: number
+    invoicePending: number
+    dateDiffers: number
+    replacementPending: number
+  }
 ): Row | null {
   const id = purchase.purchaseId
   // The two cells have ONE source: what the person typed on the record, or the invoice `14` accepted from it. Both at once is a record the
@@ -139,6 +144,7 @@ function rowOf(
   ) {
     counts.dateDiffers += 1
   }
+  if (invoice.replacementPending === true) counts.replacementPending += 1
   if (!hasSeries) {
     if (invoice.state === FiscalAnnexInvoiceStates.PENDING) counts.invoicePending += 1
     else counts.withoutDocument += 1
@@ -170,7 +176,7 @@ export function excludedSubjectAnnex(
   const key = periodKey(period)
   const classified = key >= SvAnnex.PURCHASE_CLASSIFICATION_FROM
   const refused: Refused = { seller: [], document: [], amounts: [], classification: [] }
-  const counts = { withoutDocument: 0, invoicePending: 0, dateDiffers: 0 }
+  const counts = { withoutDocument: 0, invoicePending: 0, dateDiffers: 0, replacementPending: 0 }
   const rows: Row[] = []
   for (const purchase of purchases) {
     if (purchase.purchasedOn.slice(0, 7) !== key) continue
@@ -206,7 +212,13 @@ export function excludedSubjectAnnex(
       : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_PENDING]: counts.invoicePending }),
     ...(counts.dateDiffers === 0
       ? {}
-      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS]: counts.dateDiffers })
+      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS]: counts.dateDiffers }),
+    ...(counts.replacementPending === 0
+      ? {}
+      : {
+          [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_REPLACEMENT_PENDING]:
+            counts.replacementPending
+        })
   }
   return Object.keys(notices).length === 0 ? file : { ...file, notices }
 }

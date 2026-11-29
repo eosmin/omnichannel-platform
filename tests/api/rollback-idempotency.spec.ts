@@ -676,6 +676,64 @@ describe('Rollbacks that are safe to run twice', () => {
     }
   })
 
+  // The rollback of the substitute invoice of an excluded subject: with ONE such invoice (a purchase document that names the one it replaces) it
+  // refuses on purpose and changes nothing; with none it gives the check, the index and the scope trigger their former forms and runs a second
+  // time on the result. Rows are written with the triggers off for the transaction, never committed.
+  it('20270310100000_fiscal_purchase_replace_first.rollback.sql refuses while a substitute invoice exists, and runs twice when none does', async () => {
+    const sql = body('20270310100000_fiscal_purchase_replace_first.rollback.sql')
+    const hasIndex = async (name: string): Promise<boolean> =>
+      (await client.query('SELECT 1 FROM pg_indexes WHERE indexname = $1', [name])).rowCount === 1
+    const allowsSubstitute = async (): Promise<boolean> =>
+      (
+        await client.query<{ allows: boolean }>(
+          `SELECT pg_get_constraintdef(oid) LIKE '%purchase%' AS allows FROM pg_constraint WHERE conname = 'chk_fiscal_documents_replaces_only_sale'`
+        )
+      ).rows[0]?.allows === true
+    const indexDef = async (name: string): Promise<string> =>
+      (
+        await client.query<{ def: string }>(
+          'SELECT indexdef AS def FROM pg_indexes WHERE indexname = $1',
+          [name]
+        )
+      ).rows[0]?.def ?? ''
+    const triggerChecksSubstitute = async (): Promise<boolean> =>
+      (
+        await client.query<{ named: boolean }>(
+          `SELECT prosrc LIKE '%same purchase%' AS named FROM pg_proc WHERE proname = 'check_fiscal_document_scope'`
+        )
+      ).rows[0]?.named === true
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(true)
+      expect(await indexDef('uq_fiscal_documents_live_purchase')).toContain('replaces_document_id')
+      expect(await allowsSubstitute()).toBe(true)
+      expect(await triggerChecksSubstitute()).toBe(true)
+      await client.query('SAVEPOINT with_substitute')
+      await client.query(
+        `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, replaces_document_id, kind, sequence_number, document_type, status,
+           provider_id, environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
+         VALUES ('rb-doc-s', 'o', 's', NULL, 'rb-purchase', 'rb-doc-o', 'purchase', 987654324, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+      )
+      await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
+      await client.query('ROLLBACK TO SAVEPOINT with_substitute')
+      // Nothing was touched by the refusal
+      expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(true)
+      await client.query(sql)
+      expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(false)
+      expect(await hasIndex('uq_fiscal_documents_live_purchase')).toBe(true)
+      // The index of the live invoice of a record has the predicate it had before the migration: it counts the substitutes too
+      expect(await indexDef('uq_fiscal_documents_live_purchase')).not.toContain(
+        'replaces_document_id'
+      )
+      expect(await allowsSubstitute()).toBe(false)
+      expect(await triggerChecksSubstitute()).toBe(false)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
   // The rollback of the lots given up: with a lot that was only held, the first run takes the two columns away and the second finds it done; with
   // a lot that a person gave up, it FAILS and nothing changes (the record of that decision is never dropped). Rows are written with the foreign
   // keys and the triggers off for the transaction, never committed.
