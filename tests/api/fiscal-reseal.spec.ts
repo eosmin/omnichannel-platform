@@ -760,7 +760,7 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
 
     it('has exactly the expected definer functions that name a fiscal document or contingency, a trigger function or any other form included', async () => {
       const found = await raw.query<{ name: string }>(MENTIONING)
-      expect(found.rows.map(row => row.name)).toEqual(EXPECTED)
+      expect(found.rows.map(row => row.name).sort()).toEqual(EXPECTED)
       // The criterion sees what the old one could not: a definer function of the owner, trigger or not, that writes in a form no regex of
       // INSERT/UPDATE/DELETE catches. Made and rolled back here.
       await raw.query('BEGIN')
@@ -776,7 +776,7 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
              AS $f$ BEGIN EXECUTE format('UPDATE %I SET updated_at = now()', 'fiscal_documents'); RETURN NEW; END $f$`
         )
         const probed = await raw.query<{ name: string }>(MENTIONING)
-        expect(probed.rows.map(row => row.name)).toEqual(
+        expect(probed.rows.map(row => row.name).sort()).toEqual(
           [...EXPECTED, 'zz_probe_only', 'zz_probe_trigger'].sort()
         )
       } finally {

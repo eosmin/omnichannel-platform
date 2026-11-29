@@ -317,6 +317,11 @@ describe('A void and a live invoice of one record never coexist (the database)',
         await client.query("SET LOCAL session_replication_role = 'replica'")
         await seed(client)
         await client.query("SET LOCAL session_replication_role = 'origin'")
+        // The triggers are back on for the statement under test: a green result must not come from triggers that stayed off
+        const role = await client.query<{ role: string }>(
+          "SELECT current_setting('session_replication_role') AS role"
+        )
+        expect(role.rows[0]?.role).toBe('origin')
         try {
           await statement(client)
           return undefined
