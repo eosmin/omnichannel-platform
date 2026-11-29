@@ -218,10 +218,10 @@ describe('The history of the decisions about the unreadable sellers', () => {
       await app.end()
     }
     await expect(
-      owner.$executeRaw`UPDATE excluded_subject_seller_index_decisions SET reason = 'other_reason' WHERE purchase_id = ${purchaseId}`
+      owner.$executeRaw`UPDATE excluded_subject_seller_index_decisions SET reason = 'other_reason' WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
     ).rejects.toThrow(IMMUTABLE)
     await expect(
-      owner.$executeRaw`DELETE FROM excluded_subject_seller_index_decisions WHERE purchase_id = ${purchaseId}`
+      owner.$executeRaw`DELETE FROM excluded_subject_seller_index_decisions WHERE organization_id = ${ctx.orgA.id} AND purchase_id = ${purchaseId}`
     ).rejects.toThrow(IMMUTABLE)
     // On a connection of its own and in a transaction that is always rolled back: with the trigger missing the TRUNCATE would empty the shared table
     const raw = new pg.Client({ connectionString: connectionUrls().owner })
