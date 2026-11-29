@@ -503,6 +503,45 @@ describe('Customers through the plugin API', () => {
       expect(rest.headers[PaginationHeaders.NEXT_CURSOR]).toBeUndefined()
     })
 
+    it('gives no cursor when the notes fill the last page exactly, and pages notes of the same instant by id', async () => {
+      const mine = await mkA()
+      const sameInstant = new Date('2026-01-01T00:00:00.000Z')
+      await owner.customerNote.createMany({
+        data: Array.from({ length: 4 }, (_, index) => ({
+          customerId: mine.id,
+          authorId: ctx.agentA.id,
+          content: `same ${index}`,
+          createdAt: sameInstant
+        }))
+      })
+      const expected = (
+        await owner.customerNote.findMany({
+          where: { customerId: mine.id },
+          orderBy: { id: 'desc' },
+          select: { content: true }
+        })
+      ).map(row => row.content)
+      const route = PluginApiRoutes.customers.notes(mine.id)
+
+      const first = await asA('get', `${route}?limit=2`).expect(OK)
+      const cursor = first.headers[PaginationHeaders.NEXT_CURSOR]
+      const second = await asA('get', `${route}?limit=2&cursor=${cursor}`).expect(OK)
+
+      expect(typeof cursor).toBe('string')
+      expect(
+        [...(first.body as { content: string }[]), ...(second.body as { content: string }[])].map(
+          note => note.content
+        )
+      ).toEqual(expected)
+      expect(second.headers[PaginationHeaders.NEXT_CURSOR]).toBeUndefined()
+    })
+
+    it('ignores a query parameter it does not know when reading notes, as it always did', async () => {
+      const mine = await mkA()
+
+      await asA('get', `${PluginApiRoutes.customers.notes(mine.id)}?_=1700000000`).expect(OK)
+    })
+
     it('refuses a limit out of range and a cursor of another api when reading notes', async () => {
       const mine = await mkA()
       const route = PluginApiRoutes.customers.notes(mine.id)

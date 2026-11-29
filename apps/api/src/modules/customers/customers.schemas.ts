@@ -80,8 +80,9 @@ export const listNotesQuerySchema = z.strictObject({
   limit: queryIntSchema(1, PaginationLimits.MAX).default(PaginationLimits.DEFAULT)
 })
 
-// The same for a plugin, whose list was an array of everything before: with no limit it gets as much as one page can hold
-export const pluginListNotesQuerySchema = z.strictObject({
+// The same for a plugin, whose list was an array of everything before: with no limit it gets as much as one page can hold. It was
+// open to any query parameter (a plugin may add one to dodge a cache), so unknown keys are ignored and not refused: a 200 must stay a 200
+export const pluginListNotesQuerySchema = z.object({
   cursor: cursorSchema.optional(),
   limit: queryIntSchema(1, PaginationLimits.MAX).default(PaginationLimits.MAX)
 })

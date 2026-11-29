@@ -1457,8 +1457,10 @@ above is a failing test that passes, and no code outside `libs/core/finance` wri
       list of customer data with no cap (`notes.service.ts`). `GET /customers/:id/notes` now answers the `CursorPage` envelope (`limit` 1-100,
       default 25, `cursor`); nothing read it as an array (the web and the api-client only POST/DELETE notes, one test read it). `GET /plugin-api/customers/:id/notes`
       stays an array (a public contract): `limit` default and max `PaginationLimits.MAX`, and the header `x-next-cursor` (`PaginationHeaders`) says where the
-      rest starts. The other 66 lists were read: 25 already had a `take`; the rest are settings of a bounded size (stores, roles, accounts, tags) or bounded
-      by their parent (revisions of one message, images of one product), so they stay as they are.
+      rest starts. Of the other 66 lists, 25 were checked by tracing the controller to its query and already have a `take`; the rest were classified by what
+      they list (settings of a bounded size such as stores, roles, accounts and tags, or bounded by their parent such as the revisions of one
+      message and the images of one product) and not each one by a query read: a list that grows without a bound and was missed is a defect to report
+      against this note. The plugin route ignores unknown query parameters (documented in `TDD_10` §6.4.2).
 - [ ] **Q7-B / Q7-C (owner: next PRs of this lane):** a format version for the CSV of finance (B) and for the exports of the worker (C): a constant in `libs/core`,
       an HTTP header from a constant, and a test that fails when a column changes without a new version; the bytes of the file do not change (the accountant reads them).
 

@@ -970,6 +970,66 @@ describe('The customers of a store', () => {
       expect(last.nextCursor).toBeNull()
     })
 
+    it('pages notes written at the same instant by their id, so no note is repeated or lost at the edge of a page', async () => {
+      const customer = await create({ name: 'Notas del mismo instante' })
+      const sameInstant = new Date('2026-01-01T00:00:00.000Z')
+      await owner.customerNote.createMany({
+        data: Array.from({ length: 5 }, (_, index) => ({
+          customerId: customer.id,
+          authorId: ctx.adminA.id,
+          content: `empate ${index}`,
+          createdAt: sameInstant
+        }))
+      })
+      const expected = (
+        await owner.customerNote.findMany({
+          where: { customerId: customer.id },
+          orderBy: { id: 'desc' },
+          select: { id: true }
+        })
+      ).map(row => row.id)
+      type Page = { data: { id: string }[]; nextCursor: string | null; hasMore: boolean }
+      const route = ApiRoutes.customers.notes(customer.id)
+
+      const seen: string[] = []
+      let cursor: string | null = null
+      let pages = 0
+      do {
+        const query: string = cursor === null ? 'limit=2' : `limit=2&cursor=${cursor}`
+        const page = (await asAdmin().get(`${route}?${query}`)).body as Page
+        seen.push(...page.data.map(note => note.id))
+        cursor = page.nextCursor
+        pages += 1
+      } while (cursor !== null && pages < 10)
+
+      expect(seen).toEqual(expected)
+      expect(pages).toBe(3)
+    })
+
+    it('says there is no more when the notes fill the last page exactly', async () => {
+      const customer = await create({ name: 'Notas que caben justo' })
+      const base = Date.parse('2026-01-01T00:00:00.000Z')
+      await owner.customerNote.createMany({
+        data: [0, 1, 2, 3].map(index => ({
+          customerId: customer.id,
+          authorId: ctx.adminA.id,
+          content: `justo ${index}`,
+          createdAt: new Date(base + index * 1000)
+        }))
+      })
+      type Page = { data: unknown[]; nextCursor: string | null; hasMore: boolean }
+      const route = ApiRoutes.customers.notes(customer.id)
+
+      const first = (await asAdmin().get(`${route}?limit=2`)).body as Page
+      const second = (await asAdmin().get(`${route}?limit=2&cursor=${first.nextCursor}`))
+        .body as Page
+
+      expect(first.hasMore).toBe(true)
+      expect(second.data).toHaveLength(2)
+      expect(second.hasMore).toBe(false)
+      expect(second.nextCursor).toBeNull()
+    })
+
     it('refuses a limit out of range and a cursor that is not of this api when listing notes', async () => {
       const customer = await create({ name: 'Limites de notas' })
       const route = ApiRoutes.customers.notes(customer.id)
