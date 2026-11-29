@@ -57,7 +57,9 @@ the rotation described here does not touch it). Each stored value names its key 
 NEW value in the api and the worker in one deploy. Nothing else is needed: the nightly sweep of the worker (`JobNames.SELLER_INDEX_SWEEP`) opens
 the sealed seller of each row whose hash is missing or names another key and makes it again under the new one (compare-and-swap, one short unit per
 row, a page per run). Until it has finished, the requests for a seller's data are REFUSED with `seller_index_incomplete` (a partial index would find
-a person's rows in part and say nothing), and the number of rows still to do is a count by the name of the key, with nothing opened. Rotating
+a person's rows in part and say nothing), and the number of rows still to do is a count by the name of the key, with nothing opened. Losing the key
+with no replacement is the same as rotating it: the sealed seller opens with the key of the credentials, so the sweep makes every hash again under the new
+key and no data is lost while `CREDENTIALS_ENCRYPTION_KEY` is sound (the requests are refused with `seller_index_incomplete` until it has finished). Rotating
 `JWT_SECRET` where `SELLER_INDEX_KEY` is not set is the same event (the derived key changes), which is why a deployed environment is refused without
 its own key.
 
