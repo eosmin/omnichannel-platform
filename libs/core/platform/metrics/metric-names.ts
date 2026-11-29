@@ -20,6 +20,10 @@ export const MetricNames = {
   // 1 while the role the worker connects with can skip row-level security (BYPASSRLS), 0 when it cannot (TDD_01 §3.2)
   WORKER_ROLE_BYPASSES_RLS: 'platform_worker_role_bypasses_rls',
 
+  // 1 when the key of the credentials at start is the one that sealed what the platform holds (or a rotation is on), 0 when it is not: a wrong key
+  // puts every connection in error (a gauge: it clears itself once the key is right and the process restarts)
+  PLATFORM_CREDENTIALS_KEY_OK: 'platform_credentials_key_ok',
+
   // Inventory (TDD_16 §3)
   INVENTORY_RECONCILIATION_MISMATCHES: 'platform_inventory_reconciliation_mismatches_total',
 

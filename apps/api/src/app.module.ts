@@ -1,7 +1,11 @@
 import { Module } from '@nestjs/common'
 
 import { AuditModule } from '@platform/core/audit-module'
-import { BullBoardPlatformModule, HttpPlatformModule } from '@platform/core/http'
+import {
+  BullBoardPlatformModule,
+  CredentialsKeyCheckModule,
+  HttpPlatformModule
+} from '@platform/core/http'
 import { officialRedactedKeys } from '@platform/plugins/runtime'
 
 import { AnalyticsModule } from './modules/analytics/analytics.module'
@@ -54,6 +58,7 @@ import { WidgetModule } from './modules/widget/widget.module'
 @Module({
   imports: [
     HttpPlatformModule.forRoot({ redactedKeys: officialRedactedKeys() }),
+    CredentialsKeyCheckModule,
     AuditModule,
     TenancyModule,
     CacheInvalidationModule,
