@@ -231,6 +231,11 @@ describe('bridgedPayload', () => {
       type: 'access',
       daysLeft: 5
     },
+    [Events.DSR_SELLER_DEADLINE_APPROACHING]: {
+      organizationId: randomUUID(),
+      requestId: randomUUID(),
+      daysLeft: 5
+    },
     [Events.DSR_RETURNED_TO_REVIEW]: {
       storeId: randomUUID(),
       requestId: randomUUID(),
