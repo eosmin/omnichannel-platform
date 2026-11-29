@@ -875,6 +875,7 @@ model Order {
   updatedAt                        DateTime  @updatedAt @map("updated_at")
   shippedAt                        DateTime? @map("shipped_at")
   deliveredAt                      DateTime? @map("delivered_at")
+  paidAt                           DateTime? @map("paid_at") // When the payment became COMPLETED (E1): null before the sweep read it, so the sweep never reads old rows
   cancelledAt                      DateTime? @map("cancelled_at")
 
   store              Store                  @relation(fields: [storeId], references: [id]) // No cascade: tax retention

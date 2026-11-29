@@ -618,6 +618,11 @@ export class OrdersStatusService {
         where: { id: orderId, storeId },
         data: {
           paymentStatus: body.status,
+          // The day the payment became complete, for the sweep of the books (E1). A payment leaves COMPLETED only for REFUNDED, which is
+          // final (`PaymentStatusTransitions`), so it completes once and a repeat of the status keeps the day
+          ...(body.status === PaymentStatus.COMPLETED && from !== PaymentStatus.COMPLETED
+            ? { paidAt: new Date() }
+            : {}),
           // What the record does not say stays as it was: a reference added later to a payment that is still pending
           ...(body.reference === undefined ? {} : { paymentReference: body.reference }),
           ...(body.proofMediaId === undefined ? {} : { paymentProofMediaId: body.proofMediaId })
