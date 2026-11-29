@@ -12,6 +12,7 @@ import type { FinancePostingService } from '@platform/core/finance-ledger'
 
 import { FinancePostingListener } from './finance-posting.listener'
 import type { FinancePostingQueue } from './finance-posting.queue'
+import { StoreOrganizations } from './store-organizations.service'
 
 const ORG = 'org-1'
 const STORE = 'store-1'
@@ -57,7 +58,8 @@ function build(options: { organization?: string | null; queueFails?: boolean } =
     } as unknown as EventContext,
     logger as unknown as PinoLogger,
     queue as unknown as FinancePostingQueue,
-    posting as unknown as FinancePostingService
+    posting as unknown as FinancePostingService,
+    new StoreOrganizations(prisma as never, logger as unknown as PinoLogger)
   )
   return { listener, queued, unposted }
 }

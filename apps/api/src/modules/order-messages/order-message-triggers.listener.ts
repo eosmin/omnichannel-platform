@@ -2,7 +2,12 @@ import { Injectable, type OnModuleDestroy } from '@nestjs/common'
 import { OnEvent } from '@nestjs/event-emitter'
 import { PinoLogger } from 'nestjs-pino'
 
-import { EventContext, JobContextGoneError, PrismaService } from '@platform/core/database'
+import {
+  EventContext,
+  EventContextDelegated,
+  JobContextGoneError,
+  PrismaService
+} from '@platform/core/database'
 import {
   customerMessageOfShipment,
   FailedAttemptMessagePolicy,
@@ -86,6 +91,9 @@ export class OrderMessageListener implements OnModuleDestroy {
   // A status a person set by hand: its box starts from the `autoSend` of the template of the kind, and the person may change it.
   // A status the order reached by following its shipment is told by the shipment's own message.
   @OnEvent(Events.ORDER_STATUS_CHANGED)
+  @EventContextDelegated(
+    'OrderMessagesService.send opens the context of the store for each step, so no transaction stays open during the provider, the e-mail or the retry sleeps'
+  )
   onOrderStatusChanged(payload: OrderStatusChangedPayload): Promise<void> {
     return this.track(async () => {
       const { storeId, orderId, actor, to } = payload
