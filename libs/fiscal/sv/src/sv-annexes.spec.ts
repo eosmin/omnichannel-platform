@@ -9,7 +9,7 @@ import { svAnnexes } from './sv-annex-exporter'
 import { annexMoney } from './sv-annexes'
 import { buildDocument } from './sv-build'
 import { SvAnnexErrors, SvAnnexIds, SvProviderDataKeys } from './sv-constants'
-import { BUSINESS, credited, line, sale } from './testing/sv-fixtures'
+import { BUSINESS, credited, line, purchase, sale } from './testing/sv-fixtures'
 
 // The annexes of the F-07 (manual of annexes V14, January 2025). Every column is pinned with the page of the manual it comes from, in the
 // code under test.
@@ -285,6 +285,56 @@ describe('annex of voided documents (columns A to J)', () => {
       [id.numeroControl, '4', '0', '0', '01', 'D', SEAL, '0', '0', U1.toUpperCase()]
     ])
     expect(rowsOf(build(SvAnnexIds.VOIDED, { year: 2026, month: 12 }, [doc]).content)).toEqual([])
+  })
+})
+
+describe('the invoice of an excluded subject (14) in the annexes of the documents', () => {
+  const excluded = (how: Made): FiscalAnnexDocument => {
+    const built = buildDocument(purchase({ documentUuid: how.uuid, issuedAt: how.issuedAt }))
+    return {
+      documentType: built.documentType,
+      externalNumber: null,
+      providerData: { [SvProviderDataKeys.RECEPTION_SEAL]: how.seal ?? SEAL },
+      payload: built.payload,
+      issuedAt: new Date(how.issuedAt),
+      voidedAt: how.voidedAt === undefined ? null : new Date(how.voidedAt)
+    }
+  }
+
+  it('lists the 14 invalidated in the month in the annex of the voided ones, with its seal and its code with dashes', () => {
+    const doc = excluded({
+      uuid: U1,
+      issuedAt: '2026-10-20T12:00:00.000Z',
+      voidedAt: '2026-11-18T12:00:00.000Z'
+    })
+    const id = doc.payload['identificacion'] as { numeroControl: string }
+    expect(rowsOf(build(SvAnnexIds.VOIDED, NOV, [doc]).content)).toEqual([
+      [id.numeroControl, '4', '0', '0', '14', 'D', SEAL, '0', '0', U1.toUpperCase()]
+    ])
+    expect(rowsOf(build(SvAnnexIds.VOIDED, { year: 2026, month: 12 }, [doc]).content)).toEqual([])
+  })
+
+  it('does not list a 14 that is not voided, and keeps it out of the sales annexes whether it is voided or not', () => {
+    const live = excluded({ uuid: U1, issuedAt: '2026-11-17T12:00:00.000Z' })
+    const voided = excluded({
+      uuid: U2,
+      issuedAt: '2026-11-17T13:00:00.000Z',
+      voidedAt: '2026-12-02T12:00:00.000Z'
+    })
+    expect(rowsOf(build(SvAnnexIds.VOIDED, NOV, [live]).content)).toEqual([])
+    for (const id of [SvAnnexIds.SALES_CONSUMERS, SvAnnexIds.SALES_TAXPAYERS]) {
+      expect(rowsOf(build(id, NOV, [live, voided]).content)).toEqual([])
+    }
+  })
+
+  it('refuses a voided 14 that has no seal, like any other document', () => {
+    const doc = excluded({
+      uuid: U1,
+      issuedAt: '2026-11-17T12:00:00.000Z',
+      voidedAt: '2026-11-18T12:00:00.000Z',
+      seal: ''
+    })
+    expect(() => build(SvAnnexIds.VOIDED, NOV, [doc])).toThrow(FiscalAnnexError)
   })
 })
 
