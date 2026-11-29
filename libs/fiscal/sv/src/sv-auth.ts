@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { type FiscalEnvironment } from '@platform/core/domain'
+import { type FiscalEnvironment, type LoginRefusalMemory } from '@platform/core/domain'
 
 import { SvAnswerStates, SvAuthentication, SvEndpoints } from './sv-constants'
 import { callSv, recordOf, SvTransportError, textOf, type SvFetch } from './sv-http'
@@ -23,12 +23,35 @@ export interface SvAuthOptions {
   readonly userAgent: string
   readonly timeoutMs: number
   readonly endpoints?: typeof SvEndpoints
+  // What the other processes of the deployment saw the authority refuse (Redis in a deployment). Without it, or while it fails, only this process's
+  // own memory counts: never a reason to hold a document back
+  readonly refusals?: LoginRefusalMemory
+  // The wait between two asks for the turn (the specs give one that does not wait)
+  readonly sleep?: (ms: number) => Promise<void>
 }
 
 interface Cached {
   readonly token: string
   readonly renewAt: number
 }
+
+// The shared memory gets a short time to answer: past it the call is given up (it rejects) and the login goes on without it
+function withinTime<T>(call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('the shared memory of refused logins did not answer in time'))
+    }, SvAuthentication.SHARED_MEMORY_TIMEOUT_MS)
+  })
+  return Promise.race([call, late]).finally(() => {
+    clearTimeout(timer)
+  })
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve, ms)
+  })
 
 export class SvAuthenticator {
   private readonly tokens = new Map<string, Cached>()
@@ -73,11 +96,120 @@ export class SvAuthenticator {
     }
     const running = this.inFlight.get(key)
     if (running !== undefined) return running
-    const attempt = this.request(key, environment, nit, password).finally(() => {
+    const attempt = this.askOnce(key, environment, nit, password).finally(() => {
       this.inFlight.delete(key)
     })
     this.inFlight.set(key, attempt)
     return attempt
+  }
+
+  // A refusal another process met stops this one too, and only one process at a time sends a login of the same credentials (the refusal is known
+  // after the answer, so two that ask together would each send the wrong password). When the shared memory cannot be read the login goes on (a
+  // store that is down must not hold the documents back, and the memory of this process still counts)
+  private async askOnce(
+    key: string,
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string
+  ): Promise<SvLogin> {
+    const refusals = this.options.refusals
+    if (refusals === undefined) return this.request(key, environment, nit, password)
+    const turnMs = this.options.timeoutMs + SvAuthentication.TURN_MARGIN_MS
+    const asks = Math.ceil(turnMs / SvAuthentication.TURN_POLL_MS)
+    const sleep = this.options.sleep ?? defaultSleep
+    let token: string | null = null
+    let unknown = false
+    for (let ask = 0; ask < asks; ask += 1) {
+      const left = await this.refusedLeft(refusals, environment, nit, password)
+      if (left > 0) return this.rejectedFor(key, left)
+      const turn = await this.askTurn(refusals, environment, nit, password, turnMs)
+      if (turn.kind === 'unknown') {
+        unknown = true
+        break
+      }
+      if (turn.kind === 'taken') {
+        token = turn.token
+        break
+      }
+      await sleep(SvAuthentication.TURN_POLL_MS)
+    }
+    // The wait ended without a turn (the one that held it never freed it): its refusal may have been written in the last moments, so it is read
+    // once more before this process sends the login without a turn
+    if (token === null && !unknown) {
+      const left = await this.refusedLeft(refusals, environment, nit, password)
+      if (left > 0) return this.rejectedFor(key, left)
+    }
+    try {
+      return await this.request(key, environment, nit, password)
+    } finally {
+      if (token !== null) await this.giveTurnBack(refusals, environment, nit, password, token)
+    }
+  }
+
+  // Kept here for what is left of the shared entry, no longer: if the shared memory goes down within the window this process still never sends the
+  // refused password, and when the shared entry ends so does this copy
+  private rejectedFor(key: string, left: number): SvLogin {
+    this.refused.set(key, this.options.now() + left)
+    return { kind: 'rejected' }
+  }
+
+  private async refusedLeft(
+    refusals: LoginRefusalMemory,
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string
+  ): Promise<number> {
+    try {
+      return await withinTime(refusals.refusedFor(environment, nit, password))
+    } catch {
+      return 0
+    }
+  }
+
+  // 'unknown': the store failed, the login goes on without a turn
+  private async askTurn(
+    refusals: LoginRefusalMemory,
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string,
+    turnMs: number
+  ): Promise<{ kind: 'taken'; token: string } | { kind: 'busy' } | { kind: 'unknown' }> {
+    try {
+      const token = await withinTime(refusals.takeTurn(environment, nit, password, turnMs))
+      return token === null ? { kind: 'busy' } : { kind: 'taken', token }
+    } catch {
+      return { kind: 'unknown' }
+    }
+  }
+
+  private async giveTurnBack(
+    refusals: LoginRefusalMemory,
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string,
+    token: string
+  ): Promise<void> {
+    try {
+      await withinTime(refusals.endTurn(environment, nit, password, token))
+    } catch {
+      // The turn ends by itself
+    }
+  }
+
+  private async tellOthers(
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string
+  ): Promise<void> {
+    const refusals = this.options.refusals
+    if (refusals === undefined) return
+    try {
+      await withinTime(
+        refusals.refuse(environment, nit, password, SvAuthentication.REJECTED_MEMORY_MS)
+      )
+    } catch {
+      // Only this process remembers: the answer is the same, and the login is never tried again because of it
+    }
   }
 
   // The token the authority did not accept: the next call asks for another one. Only that token is dropped: a newer one that another call
@@ -132,6 +264,7 @@ export class SvAuthenticator {
         (result.status === 400 || result.status === 401 || result.status === 403)
       ) {
         this.refused.set(key, this.options.now() + SvAuthentication.REJECTED_MEMORY_MS)
+        await this.tellOthers(environment, nit, password)
         return { kind: 'rejected' }
       }
       return { kind: 'unavailable' }

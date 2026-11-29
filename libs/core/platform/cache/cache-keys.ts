@@ -185,6 +185,16 @@ export const CacheKeys = {
       `carrier-locations:${storeId}:${connectionId}`
   },
 
+  // A login the authority of a fiscal provider refused, under the prefix of the environment and a keyed fingerprint of the login (never the password
+  // nor a plain hash of it), shared by the api and the workers (Step 4B.7c-3 debt (c))
+  fiscal: {
+    loginRefused: (environmentPrefix: string, fingerprint: string) =>
+      `${environmentPrefix}:fiscal:login-refused:${fingerprint}`,
+    // The turn to send a login of those credentials: one process at a time (it ends by itself)
+    loginTurn: (environmentPrefix: string, fingerprint: string) =>
+      `${environmentPrefix}:fiscal:login-turn:${fingerprint}`
+  },
+
   // What the pickup scheduler has done for a connection on a day of the store (TDD_17 §4.10): the cutoff reminder is raised once, and
   // the guides of an `autoPickup` run are asked for once, however many times the minute job looks again
   pickup: {
