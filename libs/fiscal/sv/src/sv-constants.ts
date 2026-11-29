@@ -1,4 +1,9 @@
-import { FiscalEnvironment, FiscalVoidKind, PaymentMethod } from '@platform/core/domain'
+import {
+  FiscalAnnexRefusals,
+  FiscalEnvironment,
+  FiscalVoidKind,
+  PaymentMethod
+} from '@platform/core/domain'
 
 // What this package knows about the electronic tax documents of El Salvador (the Sistema de Transmisión of the Ministerio de Hacienda).
 // The platform knows none of it: core reads the manifest of the provider and nothing else. The sources are the public technical manual
@@ -641,16 +646,16 @@ export const SvAnnexErrors = {
   // A purchase of the month whose supplier's document breaks a rule of the manual (it is checked again here: what was saved before the issuer
   // existed was not), whose supplier has no tax number the annex can write, or whose tax is not the credit of its taxed operations: the ids of the
   // receipts go with the code, so the staff can find them
-  PURCHASE_DOCUMENT: 'annex_purchase_document',
-  PURCHASE_SUPPLIER: 'annex_purchase_supplier',
-  PURCHASE_AMOUNTS: 'annex_purchase_amounts',
+  PURCHASE_DOCUMENT: FiscalAnnexRefusals.PURCHASE_DOCUMENT_INVALID,
+  PURCHASE_SUPPLIER: FiscalAnnexRefusals.PURCHASE_SUPPLIER_INVALID,
+  PURCHASE_AMOUNTS: FiscalAnnexRefusals.PURCHASE_AMOUNTS_INVALID,
   // The annex 5: a purchase whose seller's document or name the file cannot write, whose document of the DTE is incomplete or malformed, or
   // whose amount or VAT withheld the column cannot hold (the ids go with the code; never the seller)
-  EXCLUDED_SELLER: 'annex_excluded_subject_seller',
-  EXCLUDED_DOCUMENT: 'annex_excluded_subject_document',
-  EXCLUDED_AMOUNTS: 'annex_excluded_subject_amounts',
+  EXCLUDED_SELLER: FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_INVALID,
+  EXCLUDED_DOCUMENT: FiscalAnnexRefusals.EXCLUDED_SUBJECT_DOCUMENT_INVALID,
+  EXCLUDED_AMOUNTS: FiscalAnnexRefusals.EXCLUDED_SUBJECT_AMOUNTS_INVALID,
   // The type of operation, the classification, the sector or the type of cost is not one the loader accepts together
-  EXCLUDED_CLASSIFICATION: 'annex_excluded_subject_classification'
+  EXCLUDED_CLASSIFICATION: FiscalAnnexRefusals.EXCLUDED_SUBJECT_CLASSIFICATION_INVALID
 } as const
 
 // The supplier's document in the annex of purchases of the return (manual of annexes F-07 v14, annex 3): the class and the type of the

@@ -1,5 +1,9 @@
 import { ApiError } from '@platform/api-client'
-import { FiscalAnnexRefusals, FiscalConflictReasons } from '@platform/core/domain'
+import {
+  type FiscalAnnexRefusal,
+  FiscalAnnexRefusals,
+  FiscalConflictReasons
+} from '@platform/core/domain'
 import { HttpStatusCodes } from '@platform/core/errors'
 
 // Why the file of a month was not handed over, as the screen has words for it. The refusal carries a code, a count and the first ids of the
@@ -14,10 +18,34 @@ export const AnnexFailureKinds = {
   OTHER: 'other'
 } as const
 
+// Where the staff goes to fix what a refusal names: the receipts of the purchases, or the records of the purchases from excluded subjects
+export const AnnexRefusalTargets = {
+  RECEIPTS: 'receipts',
+  EXCLUDED_SUBJECT: 'excluded_subject'
+} as const
+export type AnnexRefusalTarget = (typeof AnnexRefusalTargets)[keyof typeof AnnexRefusalTargets]
+
+// One entry per refusal of the core: a new refusal does not compile until it says where it is fixed
+const TARGET_OF: Readonly<Record<FiscalAnnexRefusal, AnnexRefusalTarget>> = {
+  [FiscalAnnexRefusals.PURCHASE_DOCUMENT_MISSING]: AnnexRefusalTargets.RECEIPTS,
+  [FiscalAnnexRefusals.PURCHASE_LINES_INCONSISTENT]: AnnexRefusalTargets.RECEIPTS,
+  [FiscalAnnexRefusals.PURCHASE_DOCUMENT_INVALID]: AnnexRefusalTargets.RECEIPTS,
+  [FiscalAnnexRefusals.PURCHASE_SUPPLIER_INVALID]: AnnexRefusalTargets.RECEIPTS,
+  [FiscalAnnexRefusals.PURCHASE_AMOUNTS_INVALID]: AnnexRefusalTargets.RECEIPTS,
+  [FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_UNREADABLE]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+  [FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_INVALID]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+  [FiscalAnnexRefusals.EXCLUDED_SUBJECT_DOCUMENT_INVALID]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+  [FiscalAnnexRefusals.EXCLUDED_SUBJECT_AMOUNTS_INVALID]: AnnexRefusalTargets.EXCLUDED_SUBJECT,
+  [FiscalAnnexRefusals.EXCLUDED_SUBJECT_CLASSIFICATION_INVALID]:
+    AnnexRefusalTargets.EXCLUDED_SUBJECT
+}
+
 export type AnnexFailure =
   | {
       kind: typeof AnnexFailureKinds.REFUSED
-      code: string | null
+      code: FiscalAnnexRefusal | null
+      // Null for a code the screen has no words for: it does not know where that is fixed, so it points nowhere
+      target: AnnexRefusalTarget | null
       count: number | null
       ids: string[]
     }
@@ -31,7 +59,8 @@ export type AnnexFailure =
 
 // The api names the first 20; a longer list is cut here too
 const MAX_IDS_SHOWN = 20
-const KNOWN_REFUSALS: readonly string[] = Object.values(FiscalAnnexRefusals)
+const refusalOf = (code: unknown): FiscalAnnexRefusal | null =>
+  Object.values(FiscalAnnexRefusals).find(known => known === code) ?? null
 
 const idsOf = (value: unknown): string[] =>
   Array.isArray(value)
@@ -56,10 +85,12 @@ export function annexFailureOf(error: unknown): AnnexFailure {
     if (reason === FiscalConflictReasons.ANNEX_REFUSED) {
       const code = error.metadata['code']
       const count = error.metadata['count']
+      const known = refusalOf(code)
       return {
         kind: AnnexFailureKinds.REFUSED,
         // A code of a provider the screen has no words for is still a refusal: it is told in general terms
-        code: typeof code === 'string' && KNOWN_REFUSALS.includes(code) ? code : null,
+        code: known,
+        target: known === null ? null : TARGET_OF[known],
         count: typeof count === 'number' && Number.isInteger(count) && count > 0 ? count : null,
         ids: idsOf(error.metadata['ids'])
       }
