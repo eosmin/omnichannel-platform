@@ -32,10 +32,11 @@ export const DSR_SELLER_EXPORT_EXCLUDED = [
   'files that were not scanned clean, or that the platform no longer has (they are listed, with the reason)'
 ] as const
 
-// Said to the seller inside the file, so that the copy is not read as an erasure: what the buyer keeps, and why. The legal basis and the term are the
-// reading of the project (`inference` in the plan, owner the accountant or the lawyer), not a quotation
+// Said to the seller inside the file, so that the copy is not read as an erasure. It states no article and no term as fact: the legal basis and the
+// ten years are a reading of the project (`inference` in the plan, owner the accountant or the lawyer), so the file says only that the buyer keeps
+// its records for the period the law requires of it
 export const DSR_SELLER_EXPORT_NOTICE =
-  'This file is a copy of the records the buyer keeps about your sales to it. Receiving it does not erase them: the buyer keeps the purchase records and the invoices of an excluded subject for ten years from the issue of each document (Codigo Tributario, art. 147), and the records are only removed after that term.'
+  'This file is a copy of the records the buyer keeps about your sales to it. Receiving it does not erase them: the buyer keeps its accounting and tax records for the period the law requires of it, and removes them only after that period.'
 
 // A document that stands (accepted or voided) is owed to the seller with its file; one that has no clean file yet makes the export WAIT (the
 // scan or the keeping of the evidence may be a minute behind), never go out with a hole: a partial file would pass for the whole

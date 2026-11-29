@@ -325,7 +325,9 @@ describe('The export of the data of a seller of purchases from an excluded subje
     }
     expect(manifest.counts).toMatchObject({ purchases: 3, documents: 2, files: 2 })
     // The copy says it is not an erasure, and why the buyer keeps the records
-    expect(manifest.notice).toContain('art. 147')
+    expect(manifest.notice).toContain('does not erase')
+    // No article and no term as fact: that reading is the accountant's, in the plan
+    expect(manifest.notice).not.toMatch(/art\.|ten years|147/)
     expect(manifest.notIncluded.join(' ')).toContain('proof of identity')
     expect(Object.keys(files).filter(name => name.startsWith('files/'))).toHaveLength(2)
 
