@@ -284,7 +284,7 @@ export class DsrExportRunner {
       const content = await collectDsrExport(tx, storeId, row.subjectCustomerIds, {
         head: key => this.storage.head(key),
         // The fiscal values are sealed with the credentials key (the one being rotated included)
-        open: sealed => this.cipher.openRotating(sealed).credentials
+        open: (sealed, aad) => this.cipher.openRotating(sealed, aad).credentials
       })
       const key = StorageKeys.dsrExport(requestId)
       // The ZIP goes to the bucket as it is made: the files are never held whole. The object first, the row after: a death in between leaves an

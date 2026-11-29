@@ -168,8 +168,8 @@ copied to another row, another store or another column then does not open. The b
 the procedure for the ones that exist. Today: the secret of the webhooks of a store, the credentials of the connections of the channels and the
 token of the session of the login with a provider, the credentials and the webhook secret of the connections of the carriers, the secrets of the
 installations of the plugins (the one that signs what is sent to them and the one that signs the commands to a remote channel, with the previous
-one) and the job that the public form of the data requests queues (the next PRs of the step add the address of the closing mail of a request and
-the fiscal values).
+one) and the job that the public form of the data requests queues, the tax data of the customers and the credentials of the issuer (the next PRs of the step add the address of the closing mail of a request and
+the other fiscal values).
 
 **One switch.** `SEALED_BINDING_ENABLED` (env of the api AND of the worker; `false` by default everywhere; it was called
 `SEALED_BINDING_SWEEP_ENABLED` in the first PR of the step, which nobody had deployed: a deployment that has the old name in its secrets must replace it, the old one is ignored and reads as off). While it is OFF nothing is written bound: the columns
@@ -204,6 +204,8 @@ is: the build with the switch off writes exactly what the old build wrote.
    UNBOUND while the switch stays off, and the sweep binds it again when the switch is turned on. So turn it off only knowing that.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
+
+**Fiscal values (S18 PR 3).** The tax data of a customer and the credentials of the issuer follow the same switch: deploy every pod of the api and of the worker before turning it on, because from then on editing an issuer or the data of a customer writes format 2 and a pod of the old build cannot open it. Going back to an older build needs those values sealed again in format 1 first. The fiscal sweep runs inside the nightly check of the books of each organization (not at 05:15 UTC), and logs once per organization.
 
 The guard of the repository (`pnpm validate:sealed-aad`) is a brake, not a border: it counts the calls that seal without the data, but an alias of the
 cipher, a call that passes `undefined` as the data and a direct `encrypt()` are not seen. Until the last step (below) a value of format 1 copied from
