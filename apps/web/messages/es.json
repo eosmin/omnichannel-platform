@@ -9207,7 +9207,8 @@
           "cancel": "Cancelar",
           "submit": "Dejar fuera",
           "submitting": "Guardando…",
-          "done": "Decisión guardada."
+          "done": "Decisión guardada.",
+          "outOfDate": "Otra persona decidió antes sobre este vendedor. La lista se actualizó."
         },
         "decidedNoReason": "Decidido el {day}.",
         "refreshFailed": "No se pudo actualizar el estado del índice. Lo que se muestra puede estar desactualizado.",

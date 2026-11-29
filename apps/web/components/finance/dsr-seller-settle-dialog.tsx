@@ -4,7 +4,9 @@ import { useTranslations } from 'next-intl'
 import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react'
 
 import { SELLER_INDEX_SETTLE_REASONS, type SellerIndexSettleReason } from '@platform/core/domain'
+import { ClientErrorCodes } from '@platform/core/errors'
 
+import { errorCodeOf } from '../../lib/error-message'
 import { useSettleDsrSellerIndexMark } from '../../lib/finance/use-dsr-seller'
 import { useSubmitGuard } from '../../lib/submit-guard'
 import { toast } from '../../lib/toast'
@@ -36,14 +38,26 @@ export function DsrSellerSettleDialog({
   onOpenChange: (open: boolean) => void
 }): ReactElement {
   const t = useTranslations('finance.dsrSeller.index.settle')
+  // The decision goes on while the request is in flight: Esc, the overlay and the X are ignored until it ends, so its answer is always seen
+  const [busy, setBusy] = useState(false)
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog
+      open
+      onOpenChange={open => {
+        if (!busy) onOpenChange(open)
+      }}
+    >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description', { id: label })}</DialogDescription>
         </DialogHeader>
-        <SettleForm storeId={storeId} purchaseId={purchaseId} onDone={() => onOpenChange(false)} />
+        <SettleForm
+          storeId={storeId}
+          purchaseId={purchaseId}
+          onBusyChange={setBusy}
+          onDone={() => onOpenChange(false)}
+        />
       </DialogContent>
     </Dialog>
   )
@@ -52,10 +66,12 @@ export function DsrSellerSettleDialog({
 function SettleForm({
   storeId,
   purchaseId,
+  onBusyChange,
   onDone
 }: {
   storeId: string
   purchaseId: string
+  onBusyChange: (busy: boolean) => void
   onDone: () => void
 }): ReactElement {
   const t = useTranslations('finance.dsrSeller.index.settle')
@@ -66,8 +82,11 @@ function SettleForm({
   const [problem, setProblem] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
-  const { reset } = settling
+  const { reset, isPending } = settling
   useEffect(() => reset, [reset])
+  useEffect(() => {
+    onBusyChange(isPending)
+  }, [isPending, onBusyChange])
   useEffect(() => {
     form.current?.querySelector<HTMLElement>(`[data-field="${REASON_FIELD}"]`)?.focus()
   }, [])
@@ -90,7 +109,13 @@ function SettleForm({
           toast.success(t('done'))
           onDone()
         },
-        onError: error => setRefusal(errorText(error)),
+        // A conflict is somebody who decided first (the status is read again): it has its own words
+        onError: error =>
+          setRefusal(
+            errorCodeOf(error) === ClientErrorCodes.RESOURCE_CONFLICT
+              ? t('outOfDate')
+              : errorText(error)
+          ),
         onSettled: guard.leave
       }
     )

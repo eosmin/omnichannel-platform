@@ -4,6 +4,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+import { ApiError } from '@platform/api-client'
 import { ClientPermissions } from '@platform/core/auth'
 import { SellerIndexSettleReasons } from '@platform/core/domain'
 
@@ -139,5 +140,36 @@ describe('the unreadable sellers of the index', () => {
     fireEvent.click(screen.getByRole('button', { name: 'submit' }))
     expect(await screen.findByText('generic-error')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'submit' })).toBeTruthy()
+  })
+})
+
+describe('the settle dialog', () => {
+  const open = async (): Promise<void> => {
+    serve(1, mark('aaaaaaaa-1111'))
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.settle/ }))
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: SellerIndexSettleReasons.KEY_LOST }
+    })
+  }
+
+  it('says in its own words that somebody decided first (a conflict)', async () => {
+    mockSettle.mockRejectedValue(new ApiError(409, 'RESOURCE_CONFLICT', 'conflict'))
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    expect(await screen.findByText('outOfDate')).toBeTruthy()
+    expect(screen.queryByText('generic-error')).toBeNull()
+  })
+
+  it('ignores Escape while the request is in flight and closes after it ends', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    mockSettle.mockReturnValue(new Promise(resolve => (finish = resolve)))
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    await waitFor(() => expect(mockSettle).toHaveBeenCalled())
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    finish(mark('aaaaaaaa-1111'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 })

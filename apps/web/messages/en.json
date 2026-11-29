@@ -9207,7 +9207,8 @@
           "cancel": "Cancel",
           "submit": "Leave out",
           "submitting": "Saving…",
-          "done": "Decision saved."
+          "done": "Decision saved.",
+          "outOfDate": "Somebody decided this seller first. The list was refreshed."
         },
         "decidedNoReason": "Decided on {day}.",
         "refreshFailed": "The state of the index could not be refreshed. What is shown may be out of date.",
