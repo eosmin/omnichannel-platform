@@ -52,6 +52,8 @@ const PHASE_4_TABLES = [
   'purchase_receipts',
   'excluded_subject_purchases',
   'excluded_subject_purchase_lines',
+  'excluded_subject_purchase_voids',
+  'excluded_subject_document_codes',
   'purchase_receipt_documents',
   'purchase_receipt_lines',
   'supplier_payments',

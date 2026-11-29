@@ -11,6 +11,7 @@ import {
   FiscalLimits,
   FiscalVoidKind
 } from './fiscal-constants'
+import { PURCHASE_RECTIFICATION_REASONS } from './purchase-constants'
 import { lowercasedUuidSchema, queryIntSchema, singleLineText } from './validation'
 
 // The bodies and the query of the fiscal routes (TDD_18 §8, §12). They live here, not in the api, so the web form that sends one is
@@ -146,7 +147,10 @@ export const voidFiscalDocumentSchema = z
     responsible: voidPartySchema.optional(),
     requester: voidPartySchema.optional(),
     // The accepted document that takes the place of this one (the authority wants it first for a correction)
-    replacementDocumentId: fiscalIdSchema.optional()
+    replacementDocumentId: fiscalIdSchema.optional(),
+    // Invalidating the invoice of an excluded subject (kind `purchase`) of a record that an exported annex held is a rectification: the
+    // reason of a closed list, for who holds the fiscal permission of every store. Ignored for the other kinds, which never ask for it
+    rectification: z.strictObject({ reason: z.enum(PURCHASE_RECTIFICATION_REASONS) }).optional()
   })
   .strict()
 export type VoidFiscalDocumentBody = z.output<typeof voidFiscalDocumentSchema>

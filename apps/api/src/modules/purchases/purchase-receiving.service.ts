@@ -4,7 +4,6 @@ import { Injectable } from '@nestjs/common'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { Permissions } from '@platform/core/auth'
 import { type PrismaTransaction, PrismaService } from '@platform/core/database'
 import {
   AccountRole,
@@ -48,8 +47,8 @@ import { financeRefusal, LedgerService } from '@platform/core/finance-ledger'
 import { InventoryService } from '@platform/core/inventory'
 import { FiscalPurchaseDocumentService } from '@platform/fiscal/runtime'
 
-import { storesOf } from '../counts/counts.support'
 import { lockScope } from '../finance/finance.support'
+import { assertRectifier, monthsOf } from '../fiscal/fiscal-rectifier'
 import type { Actor } from '../tenancy'
 
 import { PurchaseOrdersService } from './purchase-orders.service'
@@ -450,11 +449,7 @@ export class PurchaseReceivingService {
           where: { organizationId, receiptId: receipt.id },
           select: { export: { select: { year: true, month: true } } }
         })
-        exportedMonths = [
-          ...new Set(
-            held.map(item => `${item.export.year}-${String(item.export.month).padStart(2, '0')}`)
-          )
-        ].sort()
+        exportedMonths = monthsOf(held)
       }
       if (exportedMonths.length > 0) {
         if (body.rectification === undefined) {
@@ -466,7 +461,7 @@ export class PurchaseReceivingService {
             }
           )
         }
-        await this.assertRectifier(tx, organizationId, actor)
+        await assertRectifier(tx, organizationId, actor.userId)
       }
       if ('fiscalDocument' in body) {
         await this.checkDocument(
@@ -533,27 +528,6 @@ export class PurchaseReceivingService {
       userAgent: actor.userAgent
     })
     return this.orders.get(organizationId, orderId, actor)
-  }
-
-  // Rectifying what was declared is more than capturing it: the person holds the fiscal permission of the documents in EVERY store, as the
-  // one who takes the annex out does (a declaration is the organization's)
-  private async assertRectifier(
-    tx: PrismaTransaction,
-    organizationId: string,
-    actor: Actor
-  ): Promise<void> {
-    const [stores, held] = await Promise.all([
-      tx.store.findMany({ where: { organizationId }, select: { id: true } }),
-      storesOf(tx, organizationId, actor.userId, Permissions.FISCAL_MANAGE)
-    ])
-    const reached = new Set(held)
-    if (stores.length === 0 || stores.some(store => !reached.has(store.id))) {
-      throw new PlatformException(
-        ErrorCodes.PERMISSION_DENIED,
-        'a rectification of a declared document is for who manages the fiscal documents of every store',
-        HttpStatusCodes.FORBIDDEN
-      )
-    }
   }
 
   // The rules of the provider on the document, and that its code of generation is on no other receipt of the organization

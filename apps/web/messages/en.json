@@ -7972,7 +7972,10 @@
         },
         "conflicts": {
           "excluded_subject_key_reused": "This send was already used for a different purchase. Edit the form again and send it once more.",
-          "excluded_subject_generation_code_in_use": "That electronic invoice is already recorded in another purchase. It cannot be declared twice."
+          "excluded_subject_generation_code_in_use": "That electronic invoice is already recorded in another purchase. It cannot be declared twice.",
+          "purchase_record_voided": "This purchase was already voided and cannot be voided or invoiced again. To correct it, record the purchase again with a new send.",
+          "purchase_has_live_invoice": "This purchase still has an invoice that is not voided. Void the invoice first, then void the purchase.",
+          "purchase_record_exported": "A monthly annex already declared this purchase. Voiding it needs a rectification, which only someone who manages the fiscal documents of every store can make."
         },
         "rules": {
           "seller_document_type_invalid": "The type of document of the seller is not accepted.",
@@ -8475,7 +8478,9 @@
         "purchase_already_invoiced": "This purchase already has an invoice.",
         "purchase_already_documented": "This purchase already carries the electronic document of an invoice made elsewhere.",
         "purchase_document_unsupported": "The provider of the issuer makes no invoice of an excluded subject.",
-        "purchase_seller_unreadable": "The seller of this purchase cannot be read."
+        "purchase_seller_unreadable": "The seller of this purchase cannot be read.",
+        "purchase_record_voided": "This purchase was voided: no invoice is made from it.",
+        "purchase_invoice_exported": "A monthly annex already declared the purchase of this invoice. Voiding the invoice needs a rectification, which only someone who manages the fiscal documents of every store can make."
       },
       "receiver": {
         "title": "Fix the receiver of document No. {number}",

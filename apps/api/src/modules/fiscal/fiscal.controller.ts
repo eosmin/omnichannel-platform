@@ -45,6 +45,7 @@ import {
 import { FiscalEvidenceUrlsService } from './fiscal-evidence-urls.service'
 import { type FiscalDeliveryView, FiscalHandDeliveryService } from './fiscal-hand-delivery.service'
 import { FiscalReachService } from './fiscal-reach.service'
+import { assertRectifier } from './fiscal-rectifier'
 import { FiscalSubmissionQueue } from './fiscal-submission.queue'
 import {
   type ConfirmIssuerChangeBody,
@@ -446,7 +447,16 @@ export class FiscalController {
           ...(body.requester === undefined ? {} : { requester: body.requester }),
           ...(body.replacementDocumentId === undefined
             ? {}
-            : { replacementDocumentId: body.replacementDocumentId })
+            : { replacementDocumentId: body.replacementDocumentId }),
+          // The invoice of an exported record is invalidated with this (D20b-3); the service asks for it only for that kind
+          ...(body.rectification === undefined
+            ? {}
+            : {
+                rectification: {
+                  reason: body.rectification.reason,
+                  assertRectifier: tx => assertRectifier(tx, organization.id, user.id)
+                }
+              })
         }
       )
     }

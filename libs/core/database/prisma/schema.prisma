@@ -61,6 +61,8 @@ model Organization {
   purchaseReceipts               PurchaseReceipt[]
   purchaseReceiptDocuments       PurchaseReceiptDocument[]
   excludedSubjectPurchases       ExcludedSubjectPurchase[]
+  excludedSubjectPurchaseVoids   ExcludedSubjectPurchaseVoid[]
+  excludedSubjectDocumentCodes   ExcludedSubjectDocumentCode[]
   excludedSubjectPurchaseLines   ExcludedSubjectPurchaseLine[]
   supplierPayments               SupplierPayment[]
   supplierPaymentReturns         SupplierPaymentReturn[]
@@ -2994,12 +2996,45 @@ model ExcludedSubjectPurchase {
   lines        ExcludedSubjectPurchaseLine[]
   documents    FiscalDocument[]
   exportItems  FiscalAnnexExportPurchaseItem[]
+  void         ExcludedSubjectPurchaseVoid?
+  documentCode ExcludedSubjectDocumentCode?
 
-  // The partial unique index on the code of generation and the index of the month are raw SQL of the migration
+  // The index of the month is raw SQL of the migration; the code of generation is on one record that is not voided: a unique constraint on the table `excluded_subject_document_codes` (raw SQL of 20270227100000, fed by two triggers: a record that stands holds its code, a void releases it)
   @@unique([organizationId, id])
   @@unique([organizationId, clientKey])
   @@index([organizationId, sellerDocumentHash], map: "excluded_subject_purchases_org_seller_hash_idx")
   @@map("excluded_subject_purchases")
+}
+
+// The electronic document a record that stands holds (D20b-3): the constraint that keeps it on one record. Written by two triggers (a record holds its
+// code, a void releases it), never by the application directly.
+model ExcludedSubjectDocumentCode {
+  organizationId String @map("organization_id")
+  generationCode String @map("generation_code")
+  purchaseId     String @map("purchase_id")
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  purchase     ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([organizationId, generationCode])
+  @@unique([organizationId, purchaseId])
+  @@map("excluded_subject_document_codes")
+}
+
+// The void of a record (D20b-3): final, one per record, append-only. The record stays (it may have been declared); the annex 5 and the list read it as voided.
+model ExcludedSubjectPurchaseVoid {
+  id             String   @id @default(uuid())
+  organizationId String   @map("organization_id")
+  purchaseId     String   @map("purchase_id")
+  reason         String // a closed list (ExcludedSubjectVoidReasons), checked by the database too
+  voidedBy       String   @map("voided_by")
+  voidedAt       DateTime @default(now()) @map("voided_at")
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  purchase     ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, purchaseId])
+  @@map("excluded_subject_purchase_voids")
 }
 
 // What one concept of the purchase paid for: goods or a service (the income tax is withheld on services only).

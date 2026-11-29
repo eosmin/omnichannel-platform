@@ -3,7 +3,11 @@ import { z } from 'zod'
 import { FiscalAnnexLimits } from './fiscal-constants'
 import { fiscalAddressSchema, FiscalFieldLimits } from './fiscal-schemas'
 import { isIsoDate } from './ledger-days'
-import { PurchaseLimits } from './purchase-constants'
+import {
+  PURCHASE_RECTIFICATION_REASONS,
+  PurchaseLimits,
+  PurchaseRectificationReasons
+} from './purchase-constants'
 import { purchaseIdempotencyKey } from './purchase-schemas'
 import { PaymentMethod } from './status-enums'
 import { singleLineText } from './validation'
@@ -69,8 +73,29 @@ export const ExcludedSubjectConflicts = {
   // The key of a request that made another purchase: a retry sends the same content, never another
   KEY_REUSED: 'excluded_subject_key_reused',
   // The electronic document is already on another purchase of the organization: it would be declared twice
-  GENERATION_CODE_IN_USE: 'excluded_subject_generation_code_in_use'
+  GENERATION_CODE_IN_USE: 'excluded_subject_generation_code_in_use',
+  // The record was voided already: a voided record is final (to correct it, capture a new one with a new key)
+  RECORD_VOIDED: 'purchase_record_voided',
+  // The record has an invoice that is not voided (any other state, a refused one included): the invoice is invalidated first
+  HAS_LIVE_INVOICE: 'purchase_has_live_invoice',
+  // An exported annex held the record: it is not voided without a rectification (a person with the fiscal permission of every store, a reason)
+  RECORD_EXPORTED: 'purchase_record_exported'
 } as const
+
+// Why a record is voided (a closed list: no free text, which could carry personal data into the audit row and the table). The reasons of a
+// rectification of a purchase document, and `correction`: voided to capture the record again, right
+export const ExcludedSubjectVoidReasons = {
+  ...PurchaseRectificationReasons,
+  CORRECTION: 'correction',
+  // The operation was rescinded (the authority's own kind of invalidation for it): the record of why a purchase no longer stands
+  OPERATION_RESCINDED: 'operation_rescinded'
+} as const
+export type ExcludedSubjectVoidReason =
+  (typeof ExcludedSubjectVoidReasons)[keyof typeof ExcludedSubjectVoidReasons]
+export const EXCLUDED_SUBJECT_VOID_REASONS = Object.values(ExcludedSubjectVoidReasons) as [
+  ExcludedSubjectVoidReason,
+  ...ExcludedSubjectVoidReason[]
+]
 
 export interface ExcludedSubjectLine {
   kind: ExcludedSubjectLineKind
@@ -162,3 +187,11 @@ export const issueExcludedSubjectInvoiceSchema = z.strictObject({
   paymentReference: singleLineText(FiscalFieldLimits.CODE, 1).optional()
 })
 export type IssueExcludedSubjectInvoiceBody = z.output<typeof issueExcludedSubjectInvoiceSchema>
+
+// Voiding a record (D20b-3 PR2). The reason is of a closed list. A record that an exported annex held also needs the rectification (the reason
+// of what is rectified, for who holds the fiscal permission of every store): the annex is made again and the month is exported again
+export const voidExcludedSubjectPurchaseSchema = z.strictObject({
+  reason: z.enum(EXCLUDED_SUBJECT_VOID_REASONS),
+  rectification: z.strictObject({ reason: z.enum(PURCHASE_RECTIFICATION_REASONS) }).optional()
+})
+export type VoidExcludedSubjectPurchaseBody = z.output<typeof voidExcludedSubjectPurchaseSchema>
