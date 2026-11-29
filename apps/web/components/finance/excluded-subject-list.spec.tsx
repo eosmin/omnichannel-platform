@@ -37,10 +37,15 @@ jest.mock('next-intl', () => ({
     )
 }))
 
-const row = (id: string, purchasedOn: string, voided = false): object => ({
+const row = (
+  id: string,
+  purchasedOn: string,
+  voided = false,
+  nameMasked: string | null = 'J*** P***'
+): object => ({
   id,
   purchasedOn,
-  seller: { nameMasked: 'J*** P***', documentType: '13', documentMasked: '****5678' },
+  seller: { nameMasked, documentType: '13', documentMasked: '****5678' },
   lines: [{}],
   amountCents: 1000,
   incomeTaxWithheldCents: 100,
@@ -92,7 +97,22 @@ describe('the list of the purchases from an excluded subject', () => {
     )
     expect(new Set(names).size).toBe(2)
     expect(names[0]).toContain('aaaaaaaa')
+    expect(names[0]).toContain('J*** P***')
     expect(names[1]).toContain('bbbbbbbb')
+  })
+
+  it('says the seller is not available when the mask is missing, never "null"', async () => {
+    mockPage.mockResolvedValue({
+      data: [row('aaaaaaaa-1', '2027-03-01', false, null)],
+      nextCursor: null,
+      hasMore: false
+    })
+    renderList()
+    const label = (await screen.findByRole('button', { name: /^voidActionLabel/ })).getAttribute(
+      'aria-label'
+    )
+    expect(label).toContain('noMask')
+    expect(label).not.toContain('null')
   })
 
   it('puts the focus on the title of the list after a purchase is voided, since its button is gone', async () => {
