@@ -85,6 +85,7 @@ export const RlsPolicyTables: readonly string[] = [
   'excluded_subject_purchases',
   'excluded_subject_purchase_lines',
   'excluded_subject_purchase_voids',
+  'cod_remittance_line_settlements',
   'excluded_subject_document_codes',
   'purchase_receipt_documents',
   'purchase_receipt_lines',

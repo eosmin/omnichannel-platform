@@ -298,6 +298,68 @@ describe('Rollbacks that are safe to run twice', () => {
     })
   })
 
+  // The rollback of the settlements of the lines of the remittances REFUSES to run while a row exists (the entries that later remittances and write-offs posted
+  // depend on it); with none it drops the append-only table and its functions, and runs a second time on the result. A temporary table of the same name covers
+  // the shared one for the transaction, which is rolled back.
+  describe('20270306100000_cod_remittance_line_settlements.rollback.sql', () => {
+    const sql = body('20270306100000_cod_remittance_line_settlements.rollback.sql')
+    const cover = async (): Promise<void> => {
+      await client.query('SET LOCAL search_path = pg_temp, public')
+      await client.query(
+        'CREATE TEMP TABLE cod_remittance_line_settlements (LIKE public.cod_remittance_line_settlements INCLUDING ALL)'
+      )
+    }
+    const covered = async (): Promise<boolean> =>
+      (
+        await client.query<{ found: string | null }>(
+          `SELECT to_regclass('pg_temp.cod_remittance_line_settlements') AS found`
+        )
+      ).rows[0]?.found != null
+    const functions = async (): Promise<number> =>
+      (
+        await client.query(
+          `SELECT 1 FROM pg_proc WHERE proname IN ('forbid_cod_remittance_line_settlement_change', 'check_cod_remittance_line_settlement')`
+        )
+      ).rowCount ?? -1
+
+    it('refuses while a settlement exists and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        await client.query(
+          `INSERT INTO cod_remittance_line_settlements (id, organization_id, store_id, remittance_id, line_id, shipment_id, entry_id, reported_cents, deducted_cents, cleared_cents, kept_fee)
+           VALUES ('rb-s1', 'o', 's', 'r', 'l', 'sh', 'e', 100, 10, 110, true)`
+        )
+        await client.query('SAVEPOINT before_rollback')
+        await expect(client.query(sql)).rejects.toThrow(/a settlement of a line .* exists/u)
+        await client.query('ROLLBACK TO SAVEPOINT before_rollback')
+        expect(await covered()).toBe(true)
+        expect(await functions()).toBe(2)
+        expect(
+          (await client.query(`SELECT 1 FROM cod_remittance_line_settlements WHERE id = 'rb-s1'`))
+            .rowCount
+        ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('drops the table and its functions when no settlement exists, and runs a second time on the result', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        await client.query('DROP TABLE public.cod_remittance_line_settlements')
+        await client.query(sql)
+        expect(await covered()).toBe(false)
+        expect(await functions()).toBe(0)
+        await client.query('SET LOCAL search_path = pg_temp')
+        await client.query(sql)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
   // The rollback of the voids of the records REFUSES to run while a void exists (it is the evidence that a record that may have been declared no longer
   // stands); with none it drops the append-only table and its function, and runs a second time on the result. A temporary table of the same name covers
   // the shared one for the transaction, which is rolled back.

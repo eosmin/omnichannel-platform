@@ -9,6 +9,7 @@ import {
   type RemittanceLineFacts,
   replaySettlements,
   type RoleAccounts,
+  settledBefore,
   settleRemittanceLine
 } from './index'
 
@@ -736,6 +737,55 @@ describe('replaySettlements', () => {
   it('does not count a fee of nothing as the payable settled, so a later remittance may settle it', () => {
     const replay = replaySettlements([{ reportedCents: 1000, reportedFeeCents: 0 }], guide)
     expect(replay).toMatchObject({ clearedCents: 1000, feeSettled: false })
+  })
+})
+
+// A12: what E5 and E7 count as cleared is what the entry POSTED (the stored settlement), never rebuilt from rows and flags that may have changed since
+describe('settledBefore', () => {
+  const guide = { estimateCents: 413, deductsFee: true, grossCents: 2515 }
+  const posted = { reportedCents: 2400, deductedCents: 115, keptFee: true }
+
+  it('reads a posted line as it was, whatever the flag and the row say now', () => {
+    // The row now says 1000 and the connection no longer deducts its fee: the posted figure is what counts
+    const row = { reportedCents: 1000, reportedFeeCents: null, settlement: posted }
+    const now = settledBefore([row], { ...guide, deductsFee: false })
+    expect(now).toEqual({
+      settled: [{ reportedCents: 2400, deductedCents: 115 }],
+      clearedCents: 2515,
+      feeSettled: true
+    })
+    expect(settledBefore([row], guide)).toEqual(now)
+  })
+
+  it('replays only the legacy lines (no posted row) and adds the posted ones', () => {
+    const legacy = { reportedCents: 1000, reportedFeeCents: null, settlement: null }
+    const stored = {
+      reportedCents: 9,
+      reportedFeeCents: null,
+      settlement: { reportedCents: 500, deductedCents: 0, keptFee: false }
+    }
+    const result = settledBefore([legacy, stored], guide)
+    // legacy: 1000 reported + 413 kept out of the cash; posted: 500
+    expect(result.clearedCents).toBe(1000 + 413 + 500)
+    expect(result.feeSettled).toBe(true)
+    expect(result.settled).toEqual([
+      { reportedCents: 1000, deductedCents: 413 },
+      { reportedCents: 500, deductedCents: 0 }
+    ])
+  })
+
+  it('a posted line that kept no fee leaves the payable open; one that kept it settles it', () => {
+    const none = {
+      reportedCents: 0,
+      reportedFeeCents: null,
+      settlement: { ...posted, keptFee: false }
+    }
+    expect(settledBefore([none], guide).feeSettled).toBe(false)
+    expect(settledBefore([{ ...none, settlement: posted }], guide).feeSettled).toBe(true)
+  })
+
+  it('says nothing was cleared for a guide with no earlier line', () => {
+    expect(settledBefore([], guide)).toEqual({ settled: [], clearedCents: 0, feeSettled: false })
   })
 })
 

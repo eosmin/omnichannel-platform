@@ -246,6 +246,54 @@ export function replaySettlements(
   return { settlements, clearedCents, feeSettled }
 }
 
+// What a confirmed line of an earlier remittance cleared, as the books POSTED it (the row of `cod_remittance_line_settlements`), or null for a line
+// posted before that table existed (legacy): only those are replayed from their current figures, as before. A posted row is never computed again, so
+// voiding another remittance, or flipping the flag of the connection, cannot move what a later entry counts as cleared (A12, debt (ay) of 4B.6b-1).
+export interface PostedSettlement {
+  reportedCents: number
+  deductedCents: number
+  keptFee: boolean
+}
+
+export interface PriorLine extends GuideLineRow {
+  settlement: PostedSettlement | null
+}
+
+// What the earlier lines of ONE guide (confirmed ones, in the order they were confirmed) left cleared: the legacy ones replayed first, then the
+// posted ones as they were. A legacy line is always older than a posted one (rows are written only from the migration on), so this order is the
+// order of the facts; the one known limit is a legacy remittance posted after the table existed, which gets its row then.
+export function settledBefore(
+  rows: readonly PriorLine[],
+  guide: { estimateCents: number; deductsFee: boolean; grossCents: number | null }
+): {
+  settled: { reportedCents: number; deductedCents: number }[]
+  clearedCents: number
+  feeSettled: boolean
+} {
+  const legacy = replaySettlements(
+    rows.filter(row => row.settlement === null),
+    guide
+  )
+  const settled: { reportedCents: number; deductedCents: number }[] = legacy.settlements.map(
+    settlement => ({
+      reportedCents: settlement.reportedCents,
+      deductedCents: settlement.deductedCents
+    })
+  )
+  let clearedCents = legacy.clearedCents
+  let feeSettled = legacy.feeSettled
+  for (const row of rows) {
+    if (row.settlement === null) continue
+    settled.push({
+      reportedCents: row.settlement.reportedCents,
+      deductedCents: row.settlement.deductedCents
+    })
+    clearedCents += row.settlement.reportedCents + row.settlement.deductedCents
+    if (row.settlement.keptFee) feeSettled = true
+  }
+  return { settled, clearedCents, feeSettled }
+}
+
 export function remittanceLines(input: {
   accounts: RoleAccounts
   // The account the owner chose on the confirm screen (already checked), or null for the role BANK_DEFAULT

@@ -22,6 +22,8 @@ const DEFINER_FUNCTIONS: Readonly<Record<string, readonly string[] | typeof TRIG
   hold_excluded_subject_document_code: TRIGGER,
   release_excluded_subject_document_code: TRIGGER,
   apply_journal_line_to_balance: TRIGGER,
+  // binds the row of what a remittance cleared to its line and to the entry of its confirmation (4B.8b-2c): reads, writes nothing
+  check_cod_remittance_line_settlement: TRIGGER,
   // the purge of the audit trail: the worker only
   purge_audit_logs: [WORKER],
   // resolvers that find their store before any context exists

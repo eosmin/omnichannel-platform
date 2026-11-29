@@ -329,6 +329,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
       'excluded_subject_purchases',
       'excluded_subject_purchase_lines',
       'excluded_subject_purchase_voids',
+      'cod_remittance_line_settlements',
       'fiscal_annex_export_purchase_items',
       'fiscal_annex_export_items',
       'fiscal_annex_exports',

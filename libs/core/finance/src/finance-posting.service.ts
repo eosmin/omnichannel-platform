@@ -60,8 +60,10 @@ import {
   chargeLines,
   guidePurchaseLines,
   remittanceLines,
+  keptAFee,
+  type PriorLine,
   type RemittanceLineSettlement,
-  replaySettlements,
+  settledBefore,
   settleRemittanceLine
 } from './carrier-entry-rules'
 import type { DraftLine } from './entry-rules'
@@ -108,6 +110,8 @@ type Candidate =
       key: string
       memo: string
       result: AutoEntry
+      // Written in the SAME transaction as the entry, only when this call wrote it (never on a replay): the facts the entry's figures depend on
+      afterPost?: (tx: PrismaTransaction, entryId: string) => Promise<void>
     }
   | { kind: 'nothing' }
   | { kind: 'failed'; reason: FinancePostingFailureReason }
@@ -475,6 +479,9 @@ export class FinancePostingService {
       },
       tx
     )
+    if (!posted.replayed && candidate.afterPost !== undefined) {
+      await candidate.afterPost(tx, posted.id)
+    }
     return this.done(
       posted.replayed ? FinancePostingOutcome.REPLAYED : FinancePostingOutcome.POSTED,
       posted.id
@@ -942,7 +949,12 @@ export class FinancePostingService {
         remittance: { storeId: shipment.storeId, status: RemittanceStatus.CONFIRMED }
       },
       orderBy: [{ remittance: { confirmedAt: 'asc' } }, { remittanceId: 'asc' }],
-      select: { remittanceId: true, reportedCents: true, reportedFeeCents: true }
+      select: {
+        remittanceId: true,
+        reportedCents: true,
+        reportedFeeCents: true,
+        settlement: { select: { reportedCents: true, deductedCents: true, keptFee: true } }
+      }
     })
     // What each remittance cleared is in its entry: one that is not posted yet makes this wait
     const wanted = [
@@ -964,15 +976,12 @@ export class FinancePostingService {
     )
     if (estimate === null) return failed(FinancePostingFailureReason.SOURCE_NOT_READY)
     const deducts = shipment.connection.remittanceDeductsFee
-    const replay = replaySettlements(lines, {
+    // What each remittance cleared is what its entry posted (the stored figure), never rebuilt from rows that may have changed since (A12)
+    const settled: SettledLine[] = settledBefore(lines, {
       estimateCents: estimate,
       deductsFee: deducts,
       grossCents: shipment.codAmountCents
-    })
-    const settled: SettledLine[] = replay.settlements.map(settlement => ({
-      reportedCents: settlement.reportedCents,
-      deductedCents: settlement.deductedCents
-    }))
+    }).settled
     const accounts = await this.accountsOf(tx, input.organizationId)
     return {
       kind: 'entry',
@@ -1658,6 +1667,7 @@ export class FinancePostingService {
       },
       orderBy: { position: 'asc' },
       select: {
+        id: true,
         shipmentId: true,
         reportedCents: true,
         reportedFeeCents: true,
@@ -1716,21 +1726,52 @@ export class FinancePostingService {
       },
       // In the order the remittances were confirmed: what each one cleared depends on what the ones before it left
       orderBy: [{ remittance: { confirmedAt: 'asc' } }, { remittanceId: 'asc' }],
-      select: { shipmentId: true, reportedCents: true, reportedFeeCents: true }
+      select: {
+        shipmentId: true,
+        remittanceId: true,
+        reportedCents: true,
+        reportedFeeCents: true,
+        remittance: { select: { confirmedAt: true } },
+        settlement: { select: { reportedCents: true, deductedCents: true, keptFee: true } }
+      }
     })
+    // What an earlier remittance of a guide cleared is its entry's figure: one that is not posted yet makes this wait, or this one would be settled as if it
+    // were first and its figure written down as a fact (one confirmed before the books began has no entry and is never waited for)
+    const needed = earlier.filter(
+      row =>
+        row.remittance.confirmedAt !== null &&
+        dayInZone(row.remittance.confirmedAt, remittance.store.timezone) >= accountingStartDate
+    )
+    if (needed.length > 0) {
+      const wanted = [
+        ...new Set(needed.map(row => FinancePostingKey.REMITTANCE_CONFIRM(row.remittanceId)))
+      ]
+      const postedEarlier = await tx.journalEntry.count({
+        where: { organizationId: input.organizationId, idempotencyKey: { in: wanted } }
+      })
+      if (postedEarlier < wanted.length) return failed(FinancePostingFailureReason.SOURCE_NOT_READY)
+    }
     // Each guide's earlier lines, grouped once: a file can carry thousands of guides and this runs under the lock of the books
-    const earlierOf = new Map<
-      string,
-      { reportedCents: number; reportedFeeCents: number | null }[]
-    >()
+    const earlierOf = new Map<string, PriorLine[]>()
     for (const row of earlier) {
       if (row.shipmentId === null) continue
       const rows = earlierOf.get(row.shipmentId) ?? []
-      rows.push({ reportedCents: row.reportedCents, reportedFeeCents: row.reportedFeeCents })
+      rows.push({
+        reportedCents: row.reportedCents,
+        reportedFeeCents: row.reportedFeeCents,
+        settlement: row.settlement
+      })
       earlierOf.set(row.shipmentId, rows)
     }
     const deducts = remittance.connection.remittanceDeductsFee
     const settlements: RemittanceLineSettlement[] = []
+    // What each line cleared, kept to be written with the entry (same transaction, same lock of the books): the figure the later ones read
+    const facts: {
+      lineId: string
+      shipmentId: string
+      settlement: RemittanceLineSettlement
+      keptFee: boolean
+    }[] = []
     for (const line of lines) {
       if (line.shipmentId === null || line.shipment === null) continue
       const estimate = this.estimateOf(
@@ -1743,22 +1784,27 @@ export class FinancePostingService {
       // An earlier confirmed remittance that kept a fee for the guide cleared its payable already (a guide settled again after a
       // difference); one whose file said the carrier kept nothing did not, and this one may. The same walk gives what they cleared of the
       // receivable, which is what is left for this one to be taken out of.
-      const before = replaySettlements(earlierOf.get(line.shipmentId) ?? [], {
+      const before = settledBefore(earlierOf.get(line.shipmentId) ?? [], {
         estimateCents: estimate,
         deductsFee: deducts,
         grossCents: line.shipment.codAmountCents
       })
-      settlements.push(
-        settleRemittanceLine({
-          reportedCents: line.reportedCents,
-          reportedFeeCents: line.reportedFeeCents,
-          estimateCents: estimate,
-          deductsFee: deducts,
-          grossCents: line.shipment.codAmountCents,
-          clearedBeforeCents: before.clearedCents,
-          feeAlreadySettled: before.feeSettled
-        })
-      )
+      const settlement = settleRemittanceLine({
+        reportedCents: line.reportedCents,
+        reportedFeeCents: line.reportedFeeCents,
+        estimateCents: estimate,
+        deductsFee: deducts,
+        grossCents: line.shipment.codAmountCents,
+        clearedBeforeCents: before.clearedCents,
+        feeAlreadySettled: before.feeSettled
+      })
+      settlements.push(settlement)
+      facts.push({
+        lineId: line.id,
+        shipmentId: line.shipmentId,
+        settlement,
+        keptFee: !before.feeSettled && keptAFee(line.reportedFeeCents, estimate, deducts)
+      })
     }
     const accounts = await this.accountsOf(tx, input.organizationId)
     return {
@@ -1774,7 +1820,24 @@ export class FinancePostingService {
         carrierConnectionId: remittance.connectionId,
         storeId: remittance.storeId,
         lines: settlements
-      })
+      }),
+      afterPost: async (writer, entryId) => {
+        if (facts.length === 0) return
+        await writer.codRemittanceLineSettlement.createMany({
+          data: facts.map(fact => ({
+            organizationId: input.organizationId,
+            storeId: remittance.storeId,
+            remittanceId: remittance.id,
+            lineId: fact.lineId,
+            shipmentId: fact.shipmentId,
+            entryId,
+            reportedCents: fact.settlement.reportedCents,
+            deductedCents: fact.settlement.deductedCents,
+            clearedCents: fact.settlement.clearedCents,
+            keptFee: fact.keptFee
+          }))
+        })
+      }
     }
   }
 
