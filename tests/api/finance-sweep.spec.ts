@@ -506,6 +506,112 @@ describe('The sweep of the books and the guard of the close', () => {
       ])
     })
 
+    it('does not find a refund of zero or of none, a write-off of a return guide, or a day older than the window (E14, E7)', async () => {
+      const day = new Date()
+      const before = (await sweep.sweep(ctx.orgA.id)).examined
+      const zero = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const none = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const old = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      await owner.orderReturn.update({
+        where: { id: zero.id },
+        data: { refundAmountCents: 0, refundedAt: day }
+      })
+      await owner.orderReturn.update({ where: { id: none.id }, data: { refundedAt: day } })
+      const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000)
+      await owner.orderReturn.update({
+        where: { id: old.id },
+        data: { refundAmountCents: 500, refundedAt: longAgo }
+      })
+      // The guide a return travels in, written off with a day: the write-off of a guide is of an outbound one
+      const ofReturn = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const header = await owner.orderReturn.findUniqueOrThrow({
+        where: { id: ofReturn.id },
+        select: { orderId: true }
+      })
+      const back = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY),
+        returnOf: { returnId: ofReturn.id, orderId: header.orderId }
+      })
+      await owner.shipment.update({
+        where: { id: back.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: day }
+      })
+      const oldGuide = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY)
+      })
+      await owner.shipment.update({
+        where: { id: oldGuide.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: longAgo }
+      })
+      const after = await sweep.sweep(ctx.orgA.id)
+      // Not even looked at: a refund of zero is no candidate (the preview would drop it, so the count is what shows it)
+      expect(after.examined).toBe(before)
+      const jobs = after.toQueue
+      for (const id of [zero.id, none.id, old.id, back.id, oldGuide.id]) {
+        expect(
+          jobs.filter(
+            job =>
+              job.sourceId === id &&
+              (job.kind === FinanceEventKind.RETURN_REFUND ||
+                job.kind === FinanceEventKind.COD_WRITE_OFF)
+          )
+        ).toEqual([])
+      }
+    })
+
+    it('never reads the refund or the write-off of another organization (E14, E7)', async () => {
+      const before = (await sweep.sweep(ctx.orgA.id)).examined
+      const theirReturn = await createReturn(owner, { storeId: ctx.storeB.id, status: 'completed' })
+      await owner.orderReturn.update({
+        where: { id: theirReturn.id },
+        data: { refundAmountCents: 500, refundedAt: new Date() }
+      })
+      const theirGuide = await createShipment(owner, {
+        storeId: ctx.storeB.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY)
+      })
+      await owner.shipment.update({
+        where: { id: theirGuide.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: new Date() }
+      })
+      const seen = await sweep.sweep(ctx.orgA.id)
+      expect(seen.examined).toBe(before)
+      const mine = seen.toQueue
+      expect(mine.some(job => [theirReturn.id, theirGuide.id].includes(job.sourceId))).toBe(false)
+      // The control: the organization that owns them finds both
+      const theirs = (await sweep.sweep(ctx.orgB.id)).toQueue
+      expect(
+        theirs
+          .filter(job => [theirReturn.id, theirGuide.id].includes(job.sourceId))
+          .map(job => job.kind)
+          .sort()
+      ).toEqual([FinanceEventKind.COD_WRITE_OFF, FinanceEventKind.RETURN_REFUND])
+      // The other organization is left as it was (a later case needs it empty): the rows of this one go, children first
+      const orders = await owner.shipment.findMany({
+        where: { id: theirGuide.id },
+        select: { orderId: true }
+      })
+      const returnOrder = await owner.orderReturn.findUniqueOrThrow({
+        where: { id: theirReturn.id },
+        select: { orderId: true }
+      })
+      await owner.shipmentEvent.deleteMany({ where: { shipmentId: theirGuide.id } })
+      await owner.shipment.delete({ where: { id: theirGuide.id } })
+      await owner.orderReturnLine.deleteMany({ where: { returnId: theirReturn.id } })
+      await owner.orderReturn.delete({ where: { id: theirReturn.id } })
+      await owner.order.deleteMany({
+        where: { id: { in: [...orders.map(row => row.orderId), returnOrder.orderId] } }
+      })
+    })
+
     it('never reads another organization', async () => {
       const id = await deliveredOrder()
       await withCarrier(id)
