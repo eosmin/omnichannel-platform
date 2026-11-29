@@ -297,7 +297,7 @@ describe('the kind of document, chosen from the list of the provider when it has
     expect(document.activeElement).toBe(screen.getByLabelText('documentType.label'))
   })
 
-  it('does not send a code typed before the list arrived, and shows the select empty', async () => {
+  it('does not send a code typed before the list arrived, and shows the select empty', () => {
     mockProvider = undefined
     const view = renderForm()
     type('documentType.label', '13')
