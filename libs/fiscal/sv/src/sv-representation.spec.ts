@@ -411,17 +411,9 @@ describe('the representation of the invoice of an excluded subject (14)', () => 
       'Compras'
     ])
     expect(rep?.table?.columns[rep.table.wideColumn]).toBe('Descripción')
+    expect(rep?.table?.numericColumns).toEqual([0, 1, 5, 6, 7])
     expect(rep?.table?.rows).toEqual([
-      [
-        '1',
-        '3',
-        expect.any(String),
-        SvRepresentation.EMPTY,
-        'Café en grano',
-        '12.50',
-        '0.00',
-        '37.50'
-      ]
+      ['1', '3', 'Unidad', SvRepresentation.EMPTY, 'Café en grano', '12.50', '0.00', '37.50']
     ])
     expect(rep?.totals.map(row => row.label)).toEqual([
       'Total de Operaciones',
@@ -456,6 +448,16 @@ describe('the representation of the invoice of an excluded subject (14)', () => 
     expect(rep?.qrUrl).toContain(`codGen=${rep?.name}`)
     // The sandbox environment of the fixture: the same notice as every other type
     expect(rep?.notices).toEqual([SvRepresentation.TEST_NOTICE])
+  })
+
+  it('shows the code of an item when the document has one', () => {
+    const doc = excluded()
+    const body = (doc.payload['cuerpoDocumento'] as Record<string, unknown>[]).map(item => ({
+      ...item,
+      codigo: 'CAF-01'
+    }))
+    const rep = representDocument({ ...doc, payload: { ...doc.payload, cuerpoDocumento: body } })
+    expect(rep?.table?.rows[0]?.[3]).toBe('CAF-01')
   })
 
   it('is the same bytes every time it is drawn', () => {

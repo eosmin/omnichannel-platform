@@ -118,7 +118,7 @@ describe('the PDF of a representation', () => {
           ],
           wideColumn: 4,
           numericColumns: [0, 1, 5, 6, 7],
-          rows: [['1', '3', 'Unidad', '-', 'Café en grano', '12.50', '0.00', '37.50']]
+          rows: [['1', '3', 'Unidad', '-', 'Café en grano '.repeat(12), '12.50', '0.00', '37.50']]
         },
         totals: [
           { label: 'Total de Operaciones', value: '37.50' },

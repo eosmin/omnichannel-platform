@@ -12,7 +12,7 @@ import {
   FiscalAnnexLimits,
   FiscalAnnexNotices,
   FiscalAnnexRefusals,
-  excludedSubjectInvoiceStamp,
+  excludedSubjectInvoicesStamp,
   FiscalConflictReasons,
   FiscalDocumentKind,
   FiscalDocumentStatus,
@@ -66,7 +66,7 @@ export interface FiscalAnnexPurchaseDigest {
   readonly included: boolean
   readonly invoiceState: FiscalAnnexInvoiceState
   readonly invoiceDocumentId: string | null
-  // The state of the live invoice 14 when the file was read (see `excludedSubjectInvoiceStamp`), or '-' when there is none: the export checks it
+  // The state of the live invoice 14 when the file was read (see `excludedSubjectInvoicesStamp`), or '-' when there is none: the export checks it
   // again under its lock
   readonly invoiceStamp: string
 }
@@ -343,28 +343,49 @@ export class FiscalAnnexService {
           providerData: true,
           voidClaimKey: true,
           voidEventCode: true,
+          replacesDocumentId: true,
           issuedAt: true,
           createdAt: true
         }
       })
     )
+    // A record has ONE live invoice, or TWO while a substitute made first stands beside the original (the authority holds the original as
+    // valid until it is invalidated): the original is the one declared, whatever the order the rows were read in, and the stamp covers both
+    const byPurchase = new Map<string, typeof documents>()
     for (const document of documents) {
       if (document.purchaseId === null) continue
+      byPurchase.set(document.purchaseId, [
+        ...(byPurchase.get(document.purchaseId) ?? []),
+        document
+      ])
+    }
+    for (const [purchaseId, group] of byPurchase) {
+      // Two live rows always include the original; with none (a repair of the data) the lowest id is declared, so the choice never depends on the
+      // order the rows were read in
+      const document =
+        group.find(row => row.replacesDocumentId === null) ??
+        [...group].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]
+      if (document === undefined) continue
+      const replacementPending = group.length > 1
+      const stamp = excludedSubjectInvoicesStamp(group)
       const final =
         (document.status as FiscalDocumentStatus) === FiscalDocumentStatus.ACCEPTED &&
         document.voidClaimKey === null &&
         document.voidEventCode === null
       if (!final) {
-        found.set(document.purchaseId, {
+        found.set(purchaseId, {
           invoice: {
             state: FiscalAnnexInvoiceStates.PENDING,
             seal: null,
             generationCode: null,
             issuedAt: null
           },
-          digest: `${FiscalAnnexInvoiceStates.PENDING}:${document.id}`,
+          digest: `${FiscalAnnexInvoiceStates.PENDING}:${group
+            .map(row => row.id)
+            .sort()
+            .join(',')}`,
           documentId: document.id,
-          stamp: excludedSubjectInvoiceStamp(document)
+          stamp
         })
         continue
       }
@@ -372,21 +393,24 @@ export class FiscalAnnexService {
         document.providerData === null ? null : record(toJson(document.providerData)),
         fiscalDocumentUuid(organizationId, document.id)
       ) ?? { seal: null, generationCode: null, issuedAt: null }
-      found.set(document.purchaseId, {
+      found.set(purchaseId, {
         invoice: {
           state: FiscalAnnexInvoiceStates.ACCEPTED,
           ...reference,
-          issuedAt: document.issuedAt ?? document.createdAt
+          issuedAt: document.issuedAt ?? document.createdAt,
+          ...(replacementPending ? { replacementPending } : {})
         },
         digest: [
           FiscalAnnexInvoiceStates.ACCEPTED,
           document.id,
           reference.seal ?? '-',
           reference.generationCode ?? '-',
-          (document.issuedAt ?? document.createdAt).toISOString()
+          (document.issuedAt ?? document.createdAt).toISOString(),
+          // Only a record with a substitute carries the mark: what was digested before it existed is unchanged for every other record
+          ...(replacementPending ? [group.length] : [])
         ].join(':'),
         documentId: document.id,
-        stamp: excludedSubjectInvoiceStamp(document)
+        stamp
       })
     }
     return found
