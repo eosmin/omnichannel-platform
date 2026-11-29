@@ -647,6 +647,16 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(await functions()).toBe(0)
       expect(
         await count(
+          `SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE 'chk_dsr_seller%'`
+        )
+      ).toBe(0)
+      expect(
+        await count(
+          `SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'uq_dsr_seller_open'`
+        )
+      ).toBe(0)
+      expect(
+        await count(
           `SELECT (to_regclass('excluded_subject_seller_index_marks') IS NOT NULL)::int AS n`
         )
       ).toBe(0)

@@ -237,7 +237,10 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       expect(await sweeper(key).pending(ctx.orgB.id)).toBe(before - 1)
       await expect(sweeper(key).reconcile(ctx.orgB.id)).resolves.toBeUndefined()
       // The decision was taken under this key: after a rotation of the index key the seller is pending again and waits for a new decision
-      expect(await sweeper(nextKey).pending(ctx.orgB.id)).toBeGreaterThanOrEqual(1)
+      // The decision holds under this key (the row does not count) and not under the next one (it does)
+      expect(await sweeper(nextKey).pending(ctx.orgB.id)).toBeGreaterThan(
+        await sweeper(key).pending(ctx.orgB.id)
+      )
       const [decided] = await owner.excludedSubjectSellerIndexMark.findMany({
         where: { purchaseId: lost }
       })
@@ -250,7 +253,9 @@ describe('The blind index of the seller of a purchase from an excluded subject',
   it('does not mark a row whose seal cannot be tried because the key is missing: the job stops', async () => {
     const row = await makeRow(cipher, '343434343', { organizationId: ctx.orgB.id })
     const broken = new CredentialCipher(Buffer.alloc(16))
-    await expect(sweeper(key, broken).run(ctx.orgB.id)).rejects.toThrow()
+    await expect(sweeper(key, broken).run(ctx.orgB.id)).rejects.toMatchObject({
+      failure: 'key_missing'
+    })
     expect(await owner.excludedSubjectSellerIndexMark.count({ where: { purchaseId: row } })).toBe(0)
   })
 

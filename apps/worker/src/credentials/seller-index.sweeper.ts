@@ -157,7 +157,11 @@ export class SellerIndexSweeper {
   // The job of one organization: runs the sweep and fails when a row could not be done, so the queue retries and the log tells the operator
   async reconcile(organizationId: string): Promise<void> {
     const report = await this.run(organizationId)
-    const failed = Object.values(report.failed).reduce((sum, n) => sum + n, 0)
+    // A mark that could not be written is the same row failing twice: it is not a second seller
+    const failed = Object.entries(report.failed).reduce(
+      (sum, [code, n]) => (code === MARK_FAILED ? sum : sum + n),
+      0
+    )
     if (report.scanned > 0) {
       this.logger.info({ organizationId, ...report }, 'the index of the sellers was checked')
     }

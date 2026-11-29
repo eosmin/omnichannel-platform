@@ -7,7 +7,7 @@ import { dsrExportPasswordAad } from '@platform/core/compliance'
 import { CredentialCipher, DecryptionFailure } from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
-import { SealedTargetIds } from '@platform/core/domain'
+import { DAY_MS, DsrStatus, DsrType, SealedTargetIds } from '@platform/core/domain'
 import { invitationOutboxAad } from '@platform/core/email'
 
 import {
@@ -250,11 +250,41 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
 
   it('seals again every sealed column of the list, opens only with the new key to the same content, audits without a value, and a second run changes nothing', async () => {
     await sealAllWithOldKey()
+    // The proof of identity of a request for a seller's data (an organization request: no store), and one that ended (no proof left)
+    const sellerBase = {
+      organizationId: ctx.orgA.id,
+      storeId: null,
+      type: DsrType.EXCLUDED_SUBJECT_SELLER,
+      subjectType: DsrType.EXCLUDED_SUBJECT_SELLER,
+      deadlineAt: new Date(Date.now() + 30 * DAY_MS)
+    }
+    const withProof = await owner.dataSubjectRequest.create({
+      data: {
+        ...sellerBase,
+        status: DsrStatus.MANUAL_REVIEW,
+        sellerDocumentHash: `s${'1'.repeat(8)}:${'a'.repeat(64)}`,
+        sellerIdentityProofSealed: new Uint8Array(oldCipher.seal({ proof: 'seen in person' }))
+      },
+      select: { id: true }
+    })
+    const ended = await owner.dataSubjectRequest.create({
+      data: { ...sellerBase, status: DsrStatus.COMPLETED },
+      select: { id: true }
+    })
 
     const report = await service(rotated()).run(ctx.orgA.id, unitOf(ctx.orgA.id))
 
     expect(report).toMatchObject({ enabled: true, failed: {}, truncated: false })
-    expect(report.resealed).toBeGreaterThanOrEqual(10)
+    expect(report.resealed).toBeGreaterThanOrEqual(11)
+    const proof = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: withProof.id } })
+    expect(newCipher.open(proof.sellerIdentityProofSealed as Uint8Array)).toEqual({
+      proof: 'seen in person'
+    })
+    expect(() => oldCipher.open(proof.sellerIdentityProofSealed as Uint8Array)).toThrow()
+    expect(
+      (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: ended.id } }))
+        .sellerIdentityProofSealed
+    ).toBeNull()
     const rows = await columns()
     const json = (k: string, aad?: string): unknown => newCipher.open(rows[k] as Uint8Array, aad)
     expect(json('webhook')).toEqual({ secret: SECRET })

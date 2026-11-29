@@ -12,7 +12,7 @@ import {
 } from '@platform/core/compliance'
 import { CredentialCipher } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
-import { DAY_MS, DsrStatus, DsrType } from '@platform/core/domain'
+import { DAY_MS, DsrStatus, DsrType, retentionEndsOn } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 
 import { actorWithPermissions } from '../helpers/actors'
@@ -197,11 +197,20 @@ describe('The data requests of the seller of a purchase from an excluded subject
     })
 
     it('reads the same seller written with hyphens, spaces and another case', async () => {
-      const seller = await freshSeller()
-      const spelled = `${seller.number.slice(0, 4)} ${seller.number.slice(4)}`
-      const response = await open(ctx.adminA, bodyOf(spelled))
-      expect(response.status).toBe(CREATED)
-      expect((response.body as RequestBody).purchaseIds).toHaveLength(2)
+      const written = 'ab123456-7'
+      const first = await purchaseOf(ctx.orgA.id, { number: written })
+      const second = await purchaseOf(ctx.orgA.id, { number: 'AB1234567' })
+      for (const spelled of ['AB 123456 7', 'ab-1234567', ' Ab1234567 ']) {
+        const response = await open(ctx.adminA, bodyOf(spelled))
+        expect(response.status).toBe(CREATED)
+        expect([...(response.body as RequestBody).purchaseIds].sort()).toEqual(
+          [first, second].sort()
+        )
+        // One open request per seller: the next spelling is the same seller
+        await api(app, ctx.adminA, ctx.storeA)
+          .post(ApiRoutes.compliance.dsrSellerReject((response.body as RequestBody).id))
+          .send({ reason: REASON })
+      }
     })
 
     it('never mixes organizations: the same document in another organization is another seller', async () => {
@@ -255,10 +264,18 @@ describe('The data requests of the seller of a purchase from an excluded subject
       )
       expect((await open(ctx.adminA, { ...bodyOf(), name: 'Ana' })).status).toBe(BAD_REQUEST)
       expect((await open(ctx.adminA, bodyOf('9'.repeat(40)))).status).toBe(BAD_REQUEST)
+      // The number is read from the body and from nowhere else: a complete body with the number ALSO in the address is still the body's number
+      const seller = await freshSeller()
       const inQuery = await asAdmin()
         .post(`${ApiRoutes.compliance.dsrSeller}?documentNumber=${NUMBER_DIGITS}`)
+        .send(bodyOf(seller.number))
+      expect(inQuery.status).toBe(CREATED)
+      expect((inQuery.body as RequestBody).purchaseIds).toHaveLength(2)
+      // and the address alone is not a number: without it in the body the request is refused
+      const onlyQuery = await asAdmin()
+        .post(`${ApiRoutes.compliance.dsrSeller}?documentNumber=${seller.number}`)
         .send({ documentType: DOCUMENT_TYPE, identityProof: PROOF })
-      expect(inQuery.status).toBe(BAD_REQUEST)
+      expect(onlyQuery.status).toBe(BAD_REQUEST)
     })
   })
 
@@ -479,9 +496,15 @@ describe('The data requests of the seller of a purchase from an excluded subject
         purchases: 3,
         documents: 0
       })
-      // Ten years after the last of the records (the day the last purchase was written is today; the date of the purchase is earlier)
-      const year = new Date().getUTCFullYear() + 10
-      expect(view.retainedRecordsSummary?.retentionEndsOn.startsWith(String(year))).toBe(true)
+      // Ten years after the LAST record: the latest day any of the records was written (or dated)
+      const written = await owner.excludedSubjectPurchase.findMany({
+        where: { id: { in: view.purchaseIds } },
+        select: { createdAt: true, purchasedOn: true }
+      })
+      const last = new Date(
+        Math.max(...written.flatMap(p => [p.createdAt.getTime(), p.purchasedOn.getTime()]))
+      )
+      expect(view.retainedRecordsSummary?.retentionEndsOn).toBe(retentionEndsOn(last, 10))
       // Nothing was erased: the purchases are all there
       expect(
         await owner.excludedSubjectPurchase.count({ where: { id: { in: view.purchaseIds } } })

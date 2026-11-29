@@ -8120,6 +8120,12 @@ describe('Tenant isolation', () => {
         const after = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: theirs.id } })
         expect(after.notes).toBe(DSR_FIXTURE_NOTE)
         expect(after.reviewedBy).toBeNull()
+        // What a decision destroys is still there, and the request has not moved
+        expect(after.status).toBe(
+          decision.name === 'close' ? DsrStatus.IN_PROGRESS : DsrStatus.MANUAL_REVIEW
+        )
+        expect(after.completedAt).toBeNull()
+        expect(after.sellerDocumentHash).not.toBeNull()
         // Naming the other organization's store in the header is refused before the request is looked at
         expect(
           (
