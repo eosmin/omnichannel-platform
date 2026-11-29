@@ -82,6 +82,16 @@ export const FiscalAnnexRefusals = {
   EXCLUDED_SUBJECT_SELLER_UNREADABLE: 'annex_excluded_subject_seller_unreadable'
 } as const
 
+// Where the invoice `14` of a purchase from an excluded subject stands for the annex 5 (D20c-2): none made (or only a voided one), made but
+// not final (never counted as accepted), or accepted and in force
+export const FiscalAnnexInvoiceStates = {
+  NONE: 'none',
+  PENDING: 'pending',
+  ACCEPTED: 'accepted'
+} as const
+export type FiscalAnnexInvoiceState =
+  (typeof FiscalAnnexInvoiceStates)[keyof typeof FiscalAnnexInvoiceStates]
+
 // What an annex leaves out on purpose and counts (the response header and the audit row carry the counts, never a row): the accountant sees
 // them. A receipt left out WITH a document is counted apart, so a documented purchase is never hidden quietly
 export const FiscalAnnexNotices = {
@@ -91,6 +101,12 @@ export const FiscalAnnexNotices = {
   // A purchase from an excluded subject that has no seal and no code of generation yet (the invoice `14` is not issued from the platform
   // yet): it goes in the file with those two cells empty, counted so the accountant completes them
   EXCLUDED_SUBJECT_WITHOUT_DOCUMENT: 'excluded_subject_without_document',
+  // A purchase from an excluded subject whose invoice `14` is made but not accepted yet (in flight, refused, or with an invalidation not
+  // answered): it goes in the file with the two cells empty, counted apart from the ones with no invoice at all
+  EXCLUDED_SUBJECT_INVOICE_PENDING: 'excluded_subject_invoice_pending',
+  // A purchase whose seal and code come from its invoice `14` and whose invoice was made on another day than `purchasedOn`, the day the row
+  // is declared under: the manual ties column D to the date of the document, so the accountant looks at them before loading the file
+  EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS: 'excluded_subject_invoice_date_differs',
   // The month was exported before: how many of its receipts changed, came in or went out of the file since the last export (the accountant
   // re-files the month, or knows why the figures moved)
   RE_EXPORT: 're_export',

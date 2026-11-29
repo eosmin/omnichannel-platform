@@ -448,3 +448,43 @@ describe('the exporter', () => {
     )
   })
 })
+
+describe('the invoice of an excluded subject (type 14) in the documents of the organization', () => {
+  // The runtime hands every accepted document of the organization to the sales annexes, the 14 made from a purchase among them: none of the
+  // sales annexes may count it, refuse for it or change by it (it is a purchase, declared by the annex 5)
+  it('changes none of the sales annexes', () => {
+    const sales = [
+      made({}, { uuid: U1, issuedAt: '2026-11-17T12:00:00.000Z' }),
+      made({}, { uuid: U2, issuedAt: '2026-11-18T12:00:00.000Z' })
+    ]
+    const excluded: FiscalAnnexDocument = {
+      documentType: '14',
+      externalNumber: null,
+      providerData: { [SvProviderDataKeys.RECEPTION_SEAL]: SEAL },
+      payload: {
+        identificacion: {
+          tipoDte: '14',
+          fecEmi: '2026-11-18',
+          horEmi: '10:00:00',
+          numeroControl: 'DTE-14-00000000-000000000000001',
+          codigoGeneracion: U4.toUpperCase()
+        },
+        resumen: { totalCompra: 100 }
+      },
+      issuedAt: new Date('2026-11-18T16:00:00.000Z'),
+      voidedAt: null
+    }
+    const ids = svAnnexes.ids.filter(
+      id =>
+        svAnnexes.purchaseIds?.includes(id) !== true &&
+        svAnnexes.excludedSubjectIds?.includes(id) !== true
+    )
+    expect(ids.length).toBeGreaterThan(0)
+    for (const id of ids) {
+      const alone = build(id, NOV, sales)
+      const withIt = build(id, NOV, [...sales, excluded])
+      expect(withIt.content).toBe(alone.content)
+      expect(withIt.rows).toBe(alone.rows)
+    }
+  })
+})
