@@ -26,6 +26,8 @@ export interface SvAuthOptions {
   // What the other processes of the deployment saw the authority refuse (Redis in a deployment). Without it, or while it fails, only this process's
   // own memory counts: never a reason to hold a document back
   readonly refusals?: LoginRefusalMemory
+  // The wait between two asks for the turn (the specs give one that does not wait)
+  readonly sleep?: (ms: number) => Promise<void>
 }
 
 interface Cached {
@@ -45,6 +47,11 @@ function withinTime<T>(call: Promise<T>): Promise<T> {
     clearTimeout(timer)
   })
 }
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve, ms)
+  })
 
 export class SvAuthenticator {
   private readonly tokens = new Map<string, Cached>()
@@ -96,33 +103,83 @@ export class SvAuthenticator {
     return attempt
   }
 
-  // A refusal another process met stops this one too; when the shared memory cannot be read the login goes on (a store that is down must not hold
-  // the documents back, and the memory of this process still counts)
+  // A refusal another process met stops this one too, and only one process at a time sends a login of the same credentials (the refusal is known
+  // after the answer, so two that ask together would each send the wrong password). When the shared memory cannot be read the login goes on (a
+  // store that is down must not hold the documents back, and the memory of this process still counts)
   private async askOnce(
     key: string,
     environment: FiscalEnvironment,
     nit: string,
     password: string
   ): Promise<SvLogin> {
-    if (await this.refusedByOthers(environment, nit, password)) {
-      // Remembered here too: if the shared memory goes down within the window, this process still never sends the refused password
-      this.refused.set(key, this.options.now() + SvAuthentication.REJECTED_MEMORY_MS)
-      return { kind: 'rejected' }
+    const refusals = this.options.refusals
+    if (refusals === undefined) return this.request(key, environment, nit, password)
+    const turnMs = this.options.timeoutMs + SvAuthentication.TURN_MARGIN_MS
+    const asks = Math.ceil(turnMs / SvAuthentication.TURN_POLL_MS)
+    const sleep = this.options.sleep ?? defaultSleep
+    let held = false
+    for (let ask = 0; ask < asks; ask += 1) {
+      const left = await this.refusedLeft(refusals, environment, nit, password)
+      if (left > 0) {
+        // Kept here for what is left of the shared entry, no longer: if the shared memory goes down within the window this process still never sends
+        // the refused password, and when the shared entry ends so does this copy
+        this.refused.set(key, this.options.now() + left)
+        return { kind: 'rejected' }
+      }
+      const turn = await this.askTurn(refusals, environment, nit, password, turnMs)
+      if (turn !== 'busy') {
+        held = turn === 'taken'
+        break
+      }
+      await sleep(SvAuthentication.TURN_POLL_MS)
     }
-    return this.request(key, environment, nit, password)
+    try {
+      return await this.request(key, environment, nit, password)
+    } finally {
+      if (held) await this.giveTurnBack(refusals, environment, nit, password)
+    }
   }
 
-  private async refusedByOthers(
+  private async refusedLeft(
+    refusals: LoginRefusalMemory,
     environment: FiscalEnvironment,
     nit: string,
     password: string
-  ): Promise<boolean> {
-    const refusals = this.options.refusals
-    if (refusals === undefined) return false
+  ): Promise<number> {
     try {
-      return await withinTime(refusals.isRefused(environment, nit, password))
+      return await withinTime(refusals.refusedFor(environment, nit, password))
     } catch {
-      return false
+      return 0
+    }
+  }
+
+  // 'unknown': the store failed, the login goes on without a turn
+  private async askTurn(
+    refusals: LoginRefusalMemory,
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string,
+    turnMs: number
+  ): Promise<'taken' | 'busy' | 'unknown'> {
+    try {
+      return (await withinTime(refusals.takeTurn(environment, nit, password, turnMs)))
+        ? 'taken'
+        : 'busy'
+    } catch {
+      return 'unknown'
+    }
+  }
+
+  private async giveTurnBack(
+    refusals: LoginRefusalMemory,
+    environment: FiscalEnvironment,
+    nit: string,
+    password: string
+  ): Promise<void> {
+    try {
+      await withinTime(refusals.endTurn(environment, nit, password))
+    } catch {
+      // The turn ends by itself
     }
   }
 

@@ -7,8 +7,9 @@ import {
 
 // What the memory needs of a Redis client (the specs give a fake)
 export interface LoginRefusalStore {
-  set(key: string, value: string, mode: 'PX', ttlMs: number): Promise<unknown>
-  exists(key: string): Promise<number>
+  set(key: string, value: string, mode: 'PX', ttlMs: number, nx?: 'NX'): Promise<unknown>
+  pttl(key: string): Promise<number>
+  del(key: string): Promise<number>
 }
 
 // What this needs of the cipher of the credentials: a keyed fingerprint
@@ -27,21 +28,31 @@ export class RedisLoginRefusals implements LoginRefusalMemory {
     private readonly prefix: string
   ) {}
 
-  private keyOf(environment: FiscalEnvironment, user: string, password: string): string {
+  private fingerprintOf(environment: FiscalEnvironment, user: string, password: string): string {
     // The length of each part goes first, so that two different (user, password) pairs never write the same text
     const text = [environment, user, password].map(part => `${part.length}:${part}`).join('|')
+    return this.cipher.fingerprint(FiscalLoginRefusal.FINGERPRINT_LABEL, text)
+  }
+
+  private refusedKey(environment: FiscalEnvironment, user: string, password: string): string {
     return CacheKeys.fiscal.loginRefused(
       this.prefix,
-      this.cipher.fingerprint(FiscalLoginRefusal.FINGERPRINT_LABEL, text)
+      this.fingerprintOf(environment, user, password)
     )
   }
 
-  async isRefused(
+  private turnKey(environment: FiscalEnvironment, user: string, password: string): string {
+    return CacheKeys.fiscal.loginTurn(this.prefix, this.fingerprintOf(environment, user, password))
+  }
+
+  async refusedFor(
     environment: FiscalEnvironment,
     user: string,
     password: string
-  ): Promise<boolean> {
-    return (await this.redis.exists(this.keyOf(environment, user, password))) > 0
+  ): Promise<number> {
+    // -2: no key; -1: a key with no end, which this never writes: neither is a refusal to honor
+    const left = await this.redis.pttl(this.refusedKey(environment, user, password))
+    return left > 0 ? left : 0
   }
 
   async refuse(
@@ -50,6 +61,22 @@ export class RedisLoginRefusals implements LoginRefusalMemory {
     password: string,
     ttlMs: number
   ): Promise<void> {
-    await this.redis.set(this.keyOf(environment, user, password), '1', 'PX', ttlMs)
+    await this.redis.set(this.refusedKey(environment, user, password), '1', 'PX', ttlMs)
+  }
+
+  async takeTurn(
+    environment: FiscalEnvironment,
+    user: string,
+    password: string,
+    ttlMs: number
+  ): Promise<boolean> {
+    return (
+      (await this.redis.set(this.turnKey(environment, user, password), '1', 'PX', ttlMs, 'NX')) ===
+      'OK'
+    )
+  }
+
+  async endTurn(environment: FiscalEnvironment, user: string, password: string): Promise<void> {
+    await this.redis.del(this.turnKey(environment, user, password))
   }
 }

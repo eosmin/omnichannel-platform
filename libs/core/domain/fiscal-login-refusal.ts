@@ -4,9 +4,9 @@ import type { FiscalEnvironment } from './fiscal-constants'
 // few wrong logins counts every process's attempt, so a refusal one process met must stop the others too. The memory never holds the password
 // nor a plain hash of it: the adapter keeps a keyed fingerprint (HMAC under a key derived from the key of the credentials).
 export interface LoginRefusalMemory {
-  // True when some process of the deployment saw the authority refuse this login and the memory of the refusal has not ended. May reject (the
-  // store is down): the caller then goes on with its own memory only.
-  isRefused(environment: FiscalEnvironment, user: string, password: string): Promise<boolean>
+  // The milliseconds that are left of the memory of a refusal some process of the deployment saw for this login (0: none, or it ended). May reject
+  // (the store is down): the caller then goes on with its own memory only.
+  refusedFor(environment: FiscalEnvironment, user: string, password: string): Promise<number>
   // Remembers a refusal for `ttlMs`. May reject; the caller never retries the login because of it.
   refuse(
     environment: FiscalEnvironment,
@@ -14,6 +14,16 @@ export interface LoginRefusalMemory {
     password: string,
     ttlMs: number
   ): Promise<void>
+  // One process at a time sends a login of the same credentials: the authority counts every wrong one, and the refusal is known only after the
+  // answer. True when this process got the turn (it ends by itself after `ttlMs` if the process dies); false when another holds it. May reject.
+  takeTurn(
+    environment: FiscalEnvironment,
+    user: string,
+    password: string,
+    ttlMs: number
+  ): Promise<boolean>
+  // Gives the turn back. May reject (the turn then ends by itself).
+  endTurn(environment: FiscalEnvironment, user: string, password: string): Promise<void>
 }
 
 export const FiscalLoginRefusal = {

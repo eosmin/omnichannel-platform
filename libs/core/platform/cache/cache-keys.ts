@@ -189,7 +189,10 @@ export const CacheKeys = {
   // nor a plain hash of it), shared by the api and the workers (Step 4B.7c-3 debt (c))
   fiscal: {
     loginRefused: (environmentPrefix: string, fingerprint: string) =>
-      `${environmentPrefix}:fiscal:login-refused:${fingerprint}`
+      `${environmentPrefix}:fiscal:login-refused:${fingerprint}`,
+    // The turn to send a login of those credentials: one process at a time (it ends by itself)
+    loginTurn: (environmentPrefix: string, fingerprint: string) =>
+      `${environmentPrefix}:fiscal:login-turn:${fingerprint}`
   },
 
   // What the pickup scheduler has done for a connection on a day of the store (TDD_17 §4.10): the cutoff reminder is raised once, and

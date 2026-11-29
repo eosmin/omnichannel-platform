@@ -122,35 +122,60 @@ describe('SvAuthenticator probe', () => {
 describe('SvAuthenticator with the refusals of the deployment shared', () => {
   const refusedAnswer = () => answer(401, { status: SvAnswerStates.ERROR })
   const ok = () => answer(200, { status: SvAnswerStates.OK, body: { token: 'Bearer abc' } })
+  const noWait = () => Promise.resolve()
 
   // The memory of the deployment: the specs of two processes share one
-  const sharedMemory = () => {
+  const sharedMemory = (clock: { now: number } = { now: 1_000_000 }) => {
     const kept = new Map<string, number>()
+    const turns = new Set<string>()
     const writes: number[] = []
+    const idOf = (environment: string, user: string, password: string) =>
+      `${environment}:${user}:${password}`
     const memory: LoginRefusalMemory = {
-      isRefused: (environment, user, password) =>
-        Promise.resolve(kept.has(`${environment}:${user}:${password}`)),
+      refusedFor: (environment, user, password) => {
+        const until = kept.get(idOf(environment, user, password))
+        return Promise.resolve(until === undefined ? 0 : Math.max(0, until - clock.now))
+      },
       refuse: (environment, user, password, ttlMs) => {
-        kept.set(`${environment}:${user}:${password}`, ttlMs)
+        kept.set(idOf(environment, user, password), clock.now + ttlMs)
         writes.push(ttlMs)
+        return Promise.resolve()
+      },
+      takeTurn: (environment, user, password) => {
+        const id = idOf(environment, user, password)
+        if (turns.has(id)) return Promise.resolve(false)
+        turns.add(id)
+        return Promise.resolve(true)
+      },
+      endTurn: (environment, user, password) => {
+        turns.delete(idOf(environment, user, password))
         return Promise.resolve()
       }
     }
-    return { memory, writes }
+    return { memory, writes, turns }
   }
-  const node = (respond: () => ReturnType<SvFetch>, refusals: LoginRefusalMemory) => {
+  const node = (
+    respond: () => ReturnType<SvFetch>,
+    refusals: LoginRefusalMemory,
+    clock: { now: number } = { now: 1_000_000 }
+  ) => {
     let calls = 0
     const auth = new SvAuthenticator({
       fetch: () => {
         calls += 1
         return respond()
       },
-      now: () => 1_000_000,
+      now: () => clock.now,
       userAgent: 'test',
       timeoutMs: 1000,
-      refusals
+      refusals,
+      sleep: noWait
     })
     return { auth, calls: () => calls }
+  }
+  const idle: Pick<LoginRefusalMemory, 'takeTurn' | 'endTurn'> = {
+    takeTurn: () => Promise.resolve(true),
+    endTurn: () => Promise.resolve()
   }
 
   it('counts one refusal for two processes: the second never sends the password', async () => {
@@ -171,6 +196,77 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
     expect(shared.writes).toEqual([SvAuthentication.REJECTED_MEMORY_MS])
   })
 
+  it('counts one refusal for two processes that ask at the same time: the second waits for the first', async () => {
+    const shared = sharedMemory()
+    const first = node(refusedAnswer, shared.memory)
+    const second = node(refusedAnswer, shared.memory)
+    const [a, b] = await Promise.all([
+      first.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD),
+      second.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)
+    ])
+    expect(a).toEqual({ kind: 'rejected' })
+    expect(b).toEqual({ kind: 'rejected' })
+    expect(first.calls() + second.calls()).toBe(1)
+    expect(shared.turns.size).toBe(0)
+  })
+
+  it('lets the next process log in once the turn is free and nothing was refused', async () => {
+    const shared = sharedMemory()
+    const first = node(ok, shared.memory)
+    const second = node(ok, shared.memory)
+    const [a, b] = await Promise.all([
+      first.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD),
+      second.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)
+    ])
+    expect(a).toEqual({ kind: 'token', token: 'Bearer abc' })
+    expect(b).toEqual({ kind: 'token', token: 'Bearer abc' })
+    expect(shared.turns.size).toBe(0)
+  })
+
+  it('frees the turn when the login fails or the authority does not answer', async () => {
+    const shared = sharedMemory()
+    const only = node(() => answer(503, { status: SvAnswerStates.ERROR }), shared.memory)
+    await only.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)
+    expect(shared.turns.size).toBe(0)
+  })
+
+  it('goes on after waiting for a turn that is never freed, and never takes the turn it did not get', async () => {
+    let freed = 0
+    const stuck: LoginRefusalMemory = {
+      refusedFor: () => Promise.resolve(0),
+      refuse: () => Promise.resolve(),
+      takeTurn: () => Promise.resolve(false),
+      endTurn: () => {
+        freed += 1
+        return Promise.resolve()
+      }
+    }
+    const only = node(ok, stuck)
+    expect(await only.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)).toEqual({
+      kind: 'token',
+      token: 'Bearer abc'
+    })
+    expect(freed).toBe(0)
+  })
+
+  it('keeps a refusal learned from others only for what is left of it', async () => {
+    const clock = { now: 1_000_000 }
+    const shared = sharedMemory(clock)
+    const first = node(refusedAnswer, shared.memory, clock)
+    const second = node(ok, shared.memory, clock)
+    await first.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)
+    clock.now += SvAuthentication.REJECTED_MEMORY_MS - 60_000
+    expect(await second.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)).toEqual({
+      kind: 'rejected'
+    })
+    // the shared entry ends 60 s later: the local copy must end then too, not 15 minutes after it was learned
+    clock.now += 61_000
+    expect(await second.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)).toEqual({
+      kind: 'token',
+      token: 'Bearer abc'
+    })
+  })
+
   it('does not write a refusal for an answer that says nothing about the credentials', async () => {
     const shared = sharedMemory()
     const only = node(() => answer(503, { status: SvAnswerStates.ERROR }), shared.memory)
@@ -182,8 +278,10 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
 
   it('logs in when the shared memory cannot be read', async () => {
     const down: LoginRefusalMemory = {
-      isRefused: () => Promise.reject(new Error('redis is down')),
-      refuse: () => Promise.reject(new Error('redis is down'))
+      refusedFor: () => Promise.reject(new Error('redis is down')),
+      refuse: () => Promise.reject(new Error('redis is down')),
+      takeTurn: () => Promise.reject(new Error('redis is down')),
+      endTurn: () => Promise.reject(new Error('redis is down'))
     }
     const only = node(ok, down)
     expect(await only.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)).toEqual({
@@ -194,7 +292,8 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
 
   it('keeps its own memory, and never sends the login again, when the shared one cannot be written', async () => {
     const readOnly: LoginRefusalMemory = {
-      isRefused: () => Promise.resolve(false),
+      ...idle,
+      refusedFor: () => Promise.resolve(0),
       refuse: () => Promise.reject(new Error('redis is down'))
     }
     const only = node(refusedAnswer, readOnly)
@@ -209,7 +308,9 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
   it('keeps the refusal another process wrote when the shared memory goes down afterwards', async () => {
     let down = false
     const flaky: LoginRefusalMemory = {
-      isRefused: () => (down ? Promise.reject(new Error('redis is down')) : Promise.resolve(true)),
+      ...idle,
+      refusedFor: () =>
+        down ? Promise.reject(new Error('redis is down')) : Promise.resolve(600_000),
       refuse: () => Promise.resolve()
     }
     const only = node(ok, flaky)
@@ -225,8 +326,10 @@ describe('SvAuthenticator with the refusals of the deployment shared', () => {
 
   it('goes on without a shared memory that does not answer in time', async () => {
     const stuck: LoginRefusalMemory = {
-      isRefused: () => new Promise<boolean>(() => undefined),
-      refuse: () => new Promise<void>(() => undefined)
+      refusedFor: () => new Promise<number>(() => undefined),
+      refuse: () => new Promise<void>(() => undefined),
+      takeTurn: () => new Promise<boolean>(() => undefined),
+      endTurn: () => new Promise<void>(() => undefined)
     }
     const only = node(ok, stuck)
     expect(await only.auth.login(FiscalEnvironment.SANDBOX, NIT, PASSWORD)).toEqual({
