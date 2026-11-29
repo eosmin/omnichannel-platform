@@ -90,6 +90,13 @@ export class BooksReconciler {
       connectionId: row.connectionId,
       differenceCents: Number(row.differenceCents)
     }))
+    if (differences === NOT_COMPARABLE) {
+      // The series of an organization that is not compared must not keep the number it had when it was: it goes away, so an alert on it ends
+      this.findings.remove({
+        organization_id: organizationId,
+        kind: BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE
+      })
+    }
     if (differences !== null && differences !== NOT_COMPARABLE) {
       set(BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE, differences.length)
       for (const row of differences) {
@@ -161,10 +168,11 @@ export class BooksReconciler {
       where: { organizationId },
       select: { recognizeSaleOn: true }
     })
-    // No books set up: there is no receivable to compare either
+    // No books set up: there is no receivable to compare, and the answer is no difference (the one path that sets the gauge, to zero, without
+    // having compared anything)
     if (settings === null) return []
     if (settings.recognizeSaleOn === String(SaleRecognition.SHIPPED)) {
-      this.logger.info(
+      this.logger.debug(
         { organizationId },
         'the receivable of the carriers is not compared: the sale is recognized when it ships'
       )
@@ -196,7 +204,7 @@ export class BooksReconciler {
       LEFT JOIN (
         SELECT cs.shipment_id, SUM(cs.cleared_cents) AS cleared
         FROM cod_remittance_line_settlements cs
-        JOIN cod_remittances rm ON rm.id = cs.remittance_id
+        JOIN cod_remittances rm ON rm.id = cs.remittance_id AND rm.store_id = cs.store_id
         WHERE cs.organization_id = ${organizationId}
           AND rm.status = ${RemittanceStatus.CONFIRMED}
         GROUP BY cs.shipment_id

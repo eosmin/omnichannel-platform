@@ -44,9 +44,11 @@ describe('The read-only checks of the books', () => {
   let storeId: string
   let organizationId: string
   const gauge: { labels: Record<string, string>; value: number }[] = []
+  const removed: Record<string, string>[] = []
   const logger = {
     setContext: () => undefined,
     info: () => undefined,
+    debug: () => undefined,
     warn: () => undefined,
     error: () => undefined
   } as unknown as PinoLogger
@@ -55,7 +57,8 @@ describe('The read-only checks of the books', () => {
       createGuardedWorkerPrisma(),
       new JobContext(createGuardedWorkerPrisma()),
       {
-        set: (labels: Record<string, string>, value: number) => gauge.push({ labels, value })
+        set: (labels: Record<string, string>, value: number) => gauge.push({ labels, value }),
+        remove: (labels: Record<string, string>) => removed.push(labels)
       } as never,
       logger
     )
@@ -130,6 +133,69 @@ describe('The read-only checks of the books', () => {
     expect(lastOf(BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE)).toBe(1)
   })
 
+  // The guide side is the GROSS the guide collects (`cod_amount_cents`), not what it is expected to remit net of the carrier's fee
+  // (`cod_expected_cents`): E3 debits the gross and a remittance clears the gross (what it reported and what it kept)
+  it('compares on the gross of the guide, with a partial confirmed remittance taken out of it', async () => {
+    const whole = await createCarrierConnection(owner, { storeId, prefix: 'GRS1' })
+    const partial = await createCarrierConnection(owner, { storeId, prefix: 'GRS2' })
+    for (const connection of [whole, partial]) {
+      await createShipment(owner, {
+        storeId,
+        connectionId: connection.id,
+        codAmountCents: 3000,
+        codStatus: CodStatus.PENDING_REMITTANCE,
+        // Net of the 3.00 the carrier keeps: the books never owe the carrier this figure
+        codExpectedCents: 2700
+      })
+    }
+    // The first owes the whole 30.00; the second had 10.00 cleared by a confirmed remittance, so 20.00
+    await receivable(whole.id, 3000)
+    await receivable(partial.id, 2000)
+    const guide = await owner.shipment.findFirstOrThrow({
+      where: { connectionId: partial.id },
+      select: { id: true }
+    })
+    const remittance = await createRemittance(owner, {
+      storeId,
+      connectionId: partial.id,
+      withLine: true
+    })
+    await owner.codRemittance.update({
+      where: { id: remittance.id },
+      data: {
+        status: RemittanceStatus.CONFIRMED,
+        confirmedAt: new Date(),
+        confirmedBy: 'books-reconciler-suite'
+      }
+    })
+    const posted = await postTestEntry(
+      owner,
+      simpleEntry(books, 1000, { idempotencyKey: `books-reconciler:${randomUUID()}` })
+    )
+    // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
+    await owner.$transaction(async tx => {
+      await tx.$executeRaw`SET LOCAL session_replication_role = replica`
+      await tx.codRemittanceLineSettlement.create({
+        data: {
+          organizationId,
+          storeId,
+          remittanceId: remittance.id,
+          lineId: remittance.lineId ?? '',
+          shipmentId: guide.id,
+          entryId: posted.id,
+          reportedCents: 1000,
+          deductedCents: 0,
+          clearedCents: 1000,
+          keptFee: false
+        }
+      })
+    })
+    const report = await reconciler().reconcile(organizationId)
+    const named = report.carrierReceivable.map(row => row.connectionId)
+    expect(named).not.toContain(whole.id)
+    expect(named).not.toContain(partial.id)
+  })
+
   it('reads the net of the receivable account and nothing from a line of another account that names the same carrier', async () => {
     const connection = await createCarrierConnection(owner, { storeId, prefix: 'NET1' })
     await createShipment(owner, {
@@ -192,7 +258,11 @@ describe('The read-only checks of the books', () => {
     try {
       const report = await reconciler().reconcile(organizationId)
       expect(report.carrierReceivable).toEqual([])
-      // It says nothing about the kind instead of a number that means nothing
+      // It says nothing about the kind instead of a number that means nothing, and the series it had before goes away
+      expect(removed).toContainEqual({
+        organization_id: organizationId,
+        kind: BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE
+      })
       expect(
         gauge
           .slice(before)
