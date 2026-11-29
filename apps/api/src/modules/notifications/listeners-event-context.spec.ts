@@ -6,15 +6,12 @@ import * as ts from 'typescript'
 // Every handler of a domain event runs after the commit, outside the transaction that made the event true, so with RLS_CONTEXT on it
 // reads no row (or fails WITH CHECK) unless its work is wrapped in the context of the store or organization the event carries
 // (EventContext, #745: @InEventStore / @InEventOrganization). This reads the source of EVERY listener of apps/ and libs/ (it needs no
-// database). A listener of the notifications module must be fully wrapped. The others are listed in PENDING with the number of bare
-// handlers each still has: the list can only SHRINK (a new bare handler, or a bigger number, fails; a smaller count fails too until the
-// entry is lowered or removed), so nobody adds a listener with no context and each PR that wraps one closes its line.
-// A handler counts as wrapped with the decorator OR when its own body REACHES a call `x.inStore(` / `inEventStore(` / `inOrganization(` /
-// `inOrganizationOfStore(` / `inUser(` / `forStore(` / `forOrganization(` (read from the TypeScript syntax tree: a comment, a string,
-// a branch that never runs (`if (false)`) or the code after a `return` / `throw` does not count). It cannot see a context opened by
-// another method the handler delegates to: such a handler stays listed, with the reason (order-message-triggers 2 and
-// shipment-effects 1 are covered by delegation, B1 #776: `this.send` / `effects.follow` open it per step so no transaction stays open
-// during the provider, the e-mail or the retry sleeps; they are not debt of B3).
+// database). EVERY handler must declare its coverage: there is no list of exceptions (it was emptied in Q6; a new bare handler fails).
+// A handler counts as wrapped with the decorator (@InEventStore / @InEventOrganization), OR when its body REACHES a call `x.inStore(` /
+// `inEventStore(` / `inOrganization(` / `inOrganizationOfStore(` / `inUser(` / `forStore(` / `forOrganization(` on ANOTHER object (read from the
+// TypeScript syntax tree: a comment, a string, a branch that never runs (`if (false)`) or the code after a `return` / `throw` does not count), or
+// through a method of its own class that opens one: `this.helper(` counts only when the helper itself opens, so a helper named `inStore` that just
+// runs the work covers nothing.
 // A handler marked `@EventContextNotNeeded('reason')` (it only moves a socket or Redis) counts as declared when the reason is not empty and
 // neither the handler (signature included) nor a method of its class that it calls through `this.` names prisma* / PrismaService / tenantTransaction / transaction / client / db / repo.
 // Limits of the walk, to be read in review (it proves a context CAN be opened, not that every path opens it): a call needs a receiver
@@ -24,17 +21,12 @@ import * as ts from 'typescript'
 // called still count. The marker is a declaration checked by name only (the four names above): a handler marked as socket-only that reads
 // the database through another member (`this.orders.findMany()`) passes, so a reviewer reads every marked handler.
 // A handler that hands the work to an object that opens the context for each step (`@EventContextDelegated('reason')`, in libs/core/database) is covered
-// when the object is one the class holds, its class is in the repository and opens a context in one of its methods (so it is not a logger or a queue).
-// A context opened in a method the handler reaches through `this.` counts like one in its own body (the same limits: any branch, an uncalled closure).
+// when the call is `this.<held object>.<method>(` (a constructor parameter), its class is in the repository and THAT METHOD opens a context (its body, or a
+// method of its class that opens: see methodOpens), and the handler reads no table itself. Said so, a logger, a queue or an object that is not held fails.
 // NOT covered by this check: a listener registered with `emitter.on(...)` / `onAny(...)` (WebhookDispatcher), tracked in the plan.
 // Debt with owners: docs/IMPLEMENTATION_PLAN.md, "Event listeners with no context".
 const ROOT = join(__dirname, '..', '..', '..', '..', '..')
 const WRAPPERS = new Set(['InEventStore', 'InEventOrganization'])
-// Bare handlers per file today: none. (Fiscal and widget-delivery open their context in the body; cache-invalidation and realtime-events carry
-// the marker that says they need none (B3b); finance-posting reads only `stores`, a table with no row policy, through StoreOrganizations, and
-// carries the same marker; shipment-effects and order-message-triggers hand the work to an object that opens the context for each step and carry
-// the marker of delegation.) The list stays so that a new bare handler fails, and it can only shrink.
-const PENDING: Readonly<Record<string, number>> = {}
 interface Handler {
   file: string
   line: number
@@ -76,15 +68,17 @@ const endsFlow = (node: ts.Node): boolean =>
   ts.isContinueStatement(node)
 
 // Does this code REACH a call that opens a context: not one in a comment or a string (they are no nodes), not one under a constant
-// false condition, not one after a return or a throw in the same block
-function reachesOpeningCall(root: ts.Node): boolean {
+// false condition, not one after a return or a throw in the same block. A call that is named like an opening (`inStore(`) opens only when its
+// receiver is another object (`this.events.inStore(`): on `this` it is a helper of the class, and it opens only if the helper itself opens
+// (`opensThis` says so): a helper that just runs the work (`return work()`) does not make a handler covered. `opensThis` also resolves the other
+// calls on `this`, so `track(() => this.preferencesOf(id))` is covered when `preferencesOf` opens.
+function reachesOpeningCall(root: ts.Node, opensThis?: (name: string) => boolean): boolean {
   const visit = (node: ts.Node): boolean => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      OPENING_CALLS.has(node.expression.name.text)
-    ) {
-      return true
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const name = node.expression.name.text
+      const onThis = node.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      if (OPENING_CALLS.has(name) && !onThis) return true
+      if (onThis && opensThis?.(name) === true) return true
     }
     if (ts.isIfStatement(node)) {
       if (isConstantFalse(node.expression)) {
@@ -104,9 +98,9 @@ function reachesOpeningCall(root: ts.Node): boolean {
   return visit(root)
 }
 
-// The same walk through the methods of the class that the handler calls through `this.`, to any depth: `track(() => this.preferencesOf(id))`
-// is covered when `preferencesOf` opens the context. It follows only `this.method(`; what is called on another object is not followed.
-const reachesOpeningThroughClass = (method: ts.MethodDeclaration): boolean => {
+// Does this method of a class open a context: in its own body, or through a method of its class that it calls through `this.`, to any depth
+// (the same limits: a branch, a closure that never runs). What is called on another object is not followed.
+const methodOpens = (method: ts.MethodDeclaration): boolean => {
   const owner = method.parent
   const methods = new Map<string, ts.MethodDeclaration>()
   if (ts.isClassLike(owner)) {
@@ -117,28 +111,15 @@ const reachesOpeningThroughClass = (method: ts.MethodDeclaration): boolean => {
     }
   }
   const seen = new Set<ts.MethodDeclaration>()
-  const walk = (current: ts.MethodDeclaration): boolean => {
+  const opens = (current: ts.MethodDeclaration): boolean => {
     if (seen.has(current) || current.body === undefined) return false
     seen.add(current)
-    if (reachesOpeningCall(current.body)) return true
-    const called: string[] = []
-    const collect = (node: ts.Node): void => {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword
-      ) {
-        called.push(node.expression.name.text)
-      }
-      ts.forEachChild(node, collect)
-    }
-    collect(current.body)
-    return called.some(name => {
+    return reachesOpeningCall(current.body, name => {
       const next = methods.get(name)
-      return next !== undefined && walk(next)
+      return next !== undefined && opens(next)
     })
   }
-  return walk(method)
+  return opens(method)
 }
 
 const decoratorName = (decorator: ts.Decorator): string | undefined => {
@@ -272,19 +253,22 @@ const heldTypes = (owner: ts.ClassLikeDeclaration): Map<string, string> => {
   return held
 }
 
-// Does a method of this class (or of one of its classes of the same name) open a context somewhere in its body?
-const classOpensAContext = (name: string, classes: ClassIndex): boolean =>
-  (classes.get(name) ?? []).some(declaration =>
+// Does the method NAMED so, of the class held (or of a class of the same name), open a context (see methodOpens)?
+const heldMethodOpens = (typeName: string, methodName: string, classes: ClassIndex): boolean =>
+  (classes.get(typeName) ?? []).some(declaration =>
     declaration.members.some(
       member =>
         ts.isMethodDeclaration(member) &&
-        member.body !== undefined &&
-        reachesOpeningCall(member.body)
+        ts.isIdentifier(member.name) &&
+        member.name.text === methodName &&
+        methodOpens(member)
     )
   )
 
 // The objects the handler calls a method of, through `this.` and the methods of its class to any depth: `this.effects.follow(` gives `effects`
-const collaboratorsCalled = (method: ts.MethodDeclaration): string[] => {
+const collaboratorsCalled = (
+  method: ts.MethodDeclaration
+): { holder: string; method: string }[] => {
   const owner = method.parent
   const methods = new Map<string, ts.MethodDeclaration>()
   if (ts.isClassLike(owner)) {
@@ -295,7 +279,7 @@ const collaboratorsCalled = (method: ts.MethodDeclaration): string[] => {
     }
   }
   const seen = new Set<ts.MethodDeclaration>()
-  const collaborators: string[] = []
+  const collaborators: { holder: string; method: string }[] = []
   const walk = (current: ts.MethodDeclaration): void => {
     if (seen.has(current) || current.body === undefined) return
     seen.add(current)
@@ -309,7 +293,7 @@ const collaboratorsCalled = (method: ts.MethodDeclaration): string[] => {
           ts.isPropertyAccessExpression(callee) &&
           callee.expression.kind === ts.SyntaxKind.ThisKeyword
         ) {
-          collaborators.push(callee.name.text)
+          collaborators.push({ holder: callee.name.text, method: node.expression.name.text })
         }
       }
       ts.forEachChild(node, visit)
@@ -336,9 +320,9 @@ const isDeclaredDelegated = (
   const owner = method.parent
   if (!ts.isClassLike(owner)) return false
   const held = heldTypes(owner)
-  return collaboratorsCalled(method).some(name => {
-    const type = held.get(name)
-    return type !== undefined && classOpensAContext(type, classes())
+  return collaboratorsCalled(method).some(call => {
+    const type = held.get(call.holder)
+    return type !== undefined && heldMethodOpens(type, call.method, classes())
   })
 }
 
@@ -366,7 +350,7 @@ function handlersIn(
           decorators.some(decorator => WRAPPERS.has(decoratorName(decorator) ?? '')) ||
           isDeclaredNotNeeded(decorators, node) ||
           isDeclaredDelegated(decorators, node, classes) ||
-          reachesOpeningThroughClass(node)
+          methodOpens(node)
         for (const listener of listeners) {
           const { line } = tree.getLineAndCharacterOfPosition(listener.getStart(tree))
           found.push({ file, line: line + 1, event: eventOf(listener, tree), wrapped })
@@ -406,30 +390,16 @@ describe('the listeners of domain events open the context of their event', () =>
     expect(files).toEqual(
       expect.arrayContaining([
         'apps/api/src/modules/notifications/notifications-events.listener.ts',
-        'apps/api/src/modules/notifications/notifications-inbox.listener.ts',
-        ...Object.keys(PENDING)
+        'apps/api/src/modules/notifications/notifications-inbox.listener.ts'
       ])
     )
     expect(HANDLERS.flatMap(entry => entry.handlers).length).toBeGreaterThan(100)
   })
 
-  it.each(HANDLERS.map(entry => entry.file))(
-    '%s: no handler without a context beyond the pending list',
-    file => {
-      const bare = bareOf(file)
-      const allowed = PENDING[file] ?? 0
-      // Fewer bare handlers than listed: lower the entry (or remove it) so the list keeps shrinking
-      expect({ file, bare: bare.length }).toEqual({ file, bare: Math.min(bare.length, allowed) })
-      if (bare.length === allowed) return
-      expect(bare.map(handler => `${handler.file}:${handler.line} ${handler.event}`)).toEqual([])
-    }
-  )
-
-  it('lists in PENDING only files that exist and still have a bare handler', () => {
-    const stale = Object.entries(PENDING)
-      .filter(([file, count]) => bareOf(file).length !== count)
-      .map(([file]) => file)
-    expect(stale).toEqual([])
+  it.each(HANDLERS.map(entry => entry.file))('%s: no handler without a declared context', file => {
+    expect(bareOf(file).map(handler => `${handler.file}:${handler.line} ${handler.event}`)).toEqual(
+      []
+    )
   })
 
   it('reads the handlers from the syntax tree', () => {
@@ -437,11 +407,15 @@ describe('the listeners of domain events open the context of their event', () =>
       'class Effects {',
       '  async follow(p: P): Promise<void> { await this.context.inStore(p.storeId, async () => {}) }',
       '}',
+      'class Weak {',
+      '  async follow(p: P): Promise<void> { await this.inEventStore(p.storeId, async () => {}) }',
+      '  private async inEventStore(id: string, work: () => Promise<void>): Promise<void> { await work() }',
+      '}',
       'class Quiet {',
       '  info(p: P): void { console.log(p) }',
       '}',
       'class L {',
-      '  constructor(private readonly effects: Effects, private readonly logger: Quiet) {}',
+      '  constructor(private readonly effects: Effects, private readonly weak: Weak, private readonly logger: Quiet) {}',
       '  @OnEvent(Events.A)',
       '  async onA(p: P): Promise<void> {}',
       '  @OnEvent(',
@@ -550,6 +524,21 @@ describe('the listeners of domain events open the context of their event', () =>
       '  async onHp(p: P): Promise<void> { await this.one(p) }',
       '  private async one(p: P): Promise<void> { await this.two(p) }',
       '  private async two(p: P): Promise<void> { await this.effects.follow(p) }',
+      '  @OnEvent(Events.WK)',
+      "  @EventContextDelegated('the helper of the held object only runs the work')",
+      '  async onWk(p: P): Promise<void> { await this.weak.follow(p) }',
+      '  @OnEvent(Events.UH)',
+      "  @EventContextDelegated('an object the class does not hold')",
+      '  async onUh(p: P): Promise<void> { await this.unheld.follow(p) }',
+      '  @OnEvent(Events.SP)',
+      "  @EventContextDelegated('   ')",
+      '  async onSp(p: P): Promise<void> { await this.effects.follow(p) }',
+      '  @OnEvent(Events.NM)',
+      "  @EventContextDelegated('a method of the held object that does not exist')",
+      '  async onNm(p: P): Promise<void> { await this.effects.gone(p) }',
+      '  @OnEvent(Events.HN)',
+      '  async onHn(p: P): Promise<void> { await this.inStore(p.storeId, async () => {}) }',
+      '  private async inStore(id: string, work: () => Promise<void>): Promise<void> { await work() }',
       '  @OnEvent(Events.Y)',
       '  async onY(p: P): Promise<void> { await this.opens(p) }',
       '  private async opens(p: P): Promise<void> { await this.events.inStore(p.storeId, async () => {}) }',
@@ -596,6 +585,11 @@ describe('the listeners of domain events open the context of their event', () =>
       'Events.X:true',
       'Events.LG:false',
       'Events.HP:true',
+      'Events.WK:false',
+      'Events.UH:false',
+      'Events.SP:false',
+      'Events.NM:false',
+      'Events.HN:false',
       'Events.Y:true',
       'Events.Z:false'
     ])
