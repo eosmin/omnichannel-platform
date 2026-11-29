@@ -246,6 +246,26 @@ describe('CarrierRegistry', () => {
     expect(codeOf(() => build().register(plugin))).toBe(ErrorCodes.PLUGIN_CONTRACT_VIOLATION)
   })
 
+  it.each([
+    'https://c807.com',
+    'c807.com/path',
+    'C807.com',
+    '*.c807.com',
+    'c807.com:8443',
+    'localhost',
+    'user@c807.com',
+    ''
+  ])('rejects the tracking host %j', host => {
+    expect(codeOf(() => build().register(carrier({ trackingHosts: [host] })))).toBe(
+      ErrorCodes.PLUGIN_CONTRACT_VIOLATION
+    )
+  })
+
+  it('accepts declared tracking hosts, or none', () => {
+    expect(() => build().register(carrier({ trackingHosts: ['track.example.com'] }))).not.toThrow()
+    expect(() => build().register(carrier({ trackingHosts: [] }))).not.toThrow()
+  })
+
   it.each([0, -1, 1.5, Number.NaN])('rejects maxConcurrency %s', maxConcurrency => {
     expect(codeOf(() => build().register(carrier({ maxConcurrency })))).toBe(
       ErrorCodes.PLUGIN_CONTRACT_VIOLATION
