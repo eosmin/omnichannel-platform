@@ -2085,6 +2085,7 @@ model Shipment {
   codExpectedCents   Int?      @map("cod_expected_cents") // Written when the shipment is delivered (§4.15)
   codRemittedCents   Int?      @map("cod_remitted_cents")
   codRemittanceId    String?   @map("cod_remittance_id") // The confirmed remittance that settled it (Step 4.13)
+  writtenOffAt       DateTime? @map("written_off_at") // When the difference of its remittance was written off (E7): null before the sweep existed
   deliveredAt        DateTime? @map("delivered_at") // When the carrier delivered it: the age of what it owes (§4.15)
   currency           String
   packageCount       Int       @default(1) @map("package_count")
@@ -2316,6 +2317,7 @@ model OrderReturn {
   replacementOrderId String?   @map("replacement_order_id") // Exchange: the new order
   returnShipmentId   String?   @map("return_shipment_id")
   refundAmountCents  Int?      @map("refund_amount_cents")
+  refundedAt         DateTime? @map("refunded_at") // When the refund was recorded (E14): null before the sweep existed, so the sweep never reads old rows
   notes              String?
   createdBy          String    @map("created_by")
   createdAt          DateTime  @default(now()) @map("created_at")
