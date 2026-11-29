@@ -220,10 +220,13 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       await raw.query('BEGIN')
       try {
         await raw.query(`SET LOCAL ROLE ${DatabaseRoles.APP}`)
-        await raw.query("SELECT set_config('app.organization_ids', $1, true)", [ctx.orgB.id])
+        await raw.query(
+          "SELECT set_config('app.organization_ids', $1, true), set_config('app.user_id', $2, true)",
+          [ctx.orgB.id, ctx.adminB.id]
+        )
         const settled = await raw.query<{ changed: boolean }>(
-          'SELECT fiscal_settle_unreadable_seller($1, $2, $3, $4, $5) AS changed',
-          [ctx.orgB.id, lost, key.id, 'someone', 'key_lost']
+          'SELECT fiscal_settle_unreadable_seller($1, $2, $3, $4) AS changed',
+          [ctx.orgB.id, lost, key.id, 'key_lost']
         )
         expect(settled.rows[0]?.changed).toBe(true)
         await raw.query('COMMIT')
@@ -233,9 +236,22 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       }
       expect(await sweeper(key).pending(ctx.orgB.id)).toBe(before - 1)
       await expect(sweeper(key).reconcile(ctx.orgB.id)).resolves.toBeUndefined()
+      // The decision was taken under this key: after a rotation of the index key the seller is pending again and waits for a new decision
+      expect(await sweeper(nextKey).pending(ctx.orgB.id)).toBeGreaterThanOrEqual(1)
+      const [decided] = await owner.excludedSubjectSellerIndexMark.findMany({
+        where: { purchaseId: lost }
+      })
+      expect(decided).toMatchObject({ settledBy: ctx.adminB.id, settledKeyId: key.id })
     } finally {
       published.mockRestore()
     }
+  })
+
+  it('does not mark a row whose seal cannot be tried because the key is missing: the job stops', async () => {
+    const row = await makeRow(cipher, '343434343', { organizationId: ctx.orgB.id })
+    const broken = new CredentialCipher(Buffer.alloc(16))
+    await expect(sweeper(key, broken).run(ctx.orgB.id)).rejects.toThrow()
+    expect(await owner.excludedSubjectSellerIndexMark.count({ where: { purchaseId: row } })).toBe(0)
   })
 
   it('makes each row once when two sweeps run at the same time, and stops at the cap of a run', async () => {

@@ -21,6 +21,8 @@ export interface SellerIndexMarkView {
   settledAt: string | null
   settledBy: string | null
   settleReason: string | null
+  // false for a decision taken under a key that is no longer the current one (a rotation made it stale): the seller waits for a new decision
+  needsDecision: boolean
 }
 
 // How complete the blind index of the sellers is, and the sellers that the nightly index cannot read, by id (never by what they hold)
@@ -73,7 +75,8 @@ export class DsrSellerIndexService {
           flaggedAt: true,
           settledAt: true,
           settledBy: true,
-          settleReason: true
+          settleReason: true,
+          settledKeyId: true
         }
       })
       return {
@@ -84,7 +87,8 @@ export class DsrSellerIndexService {
           flaggedAt: mark.flaggedAt.toISOString(),
           settledAt: mark.settledAt === null ? null : mark.settledAt.toISOString(),
           settledBy: mark.settledBy,
-          settleReason: mark.settleReason
+          settleReason: mark.settleReason,
+          needsDecision: mark.settledAt === null || mark.settledKeyId !== this.indexKey.id
         })),
         hasMore: marks.length > LIST_CAP
       }
@@ -106,7 +110,7 @@ export class DsrSellerIndexService {
       })
       if (known === null) throw resourceNotFound('unreadable seller')
       const answer = await tx.$queryRaw<{ changed: boolean }[]>`
-        SELECT fiscal_settle_unreadable_seller(${organizationId}, ${purchaseId}, ${this.indexKey.id}, ${actor.userId}, ${body.reason}) AS changed`
+        SELECT fiscal_settle_unreadable_seller(${organizationId}, ${purchaseId}, ${this.indexKey.id}, ${body.reason}) AS changed`
       if (answer[0]?.changed !== true) {
         throw resourceConflict('the seller is not waiting for a decision')
       }
@@ -118,7 +122,8 @@ export class DsrSellerIndexService {
           flaggedAt: true,
           settledAt: true,
           settledBy: true,
-          settleReason: true
+          settleReason: true,
+          settledKeyId: true
         }
       })
     })
@@ -140,7 +145,8 @@ export class DsrSellerIndexService {
       flaggedAt: mark.flaggedAt.toISOString(),
       settledAt: mark.settledAt === null ? null : mark.settledAt.toISOString(),
       settledBy: mark.settledBy,
-      settleReason: mark.settleReason
+      settleReason: mark.settleReason,
+      needsDecision: mark.settledAt === null || mark.settledKeyId !== this.indexKey.id
     }
   }
 }

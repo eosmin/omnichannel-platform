@@ -3018,6 +3018,7 @@ model ExcludedSubjectSellerIndexMark {
   settledBy      String?   @map("settled_by")
   settledAt      DateTime? @map("settled_at")
   settleReason   String?   @map("settle_reason")
+  settledKeyId   String?   @map("settled_key_id") // the index key the decision was taken under: a rotation makes it stale
 
   purchase ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
 

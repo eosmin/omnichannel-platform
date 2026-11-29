@@ -7,16 +7,24 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher, DecryptionError, failureOf } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  DecryptionError,
+  DecryptionFailure,
+  failureOf
+} from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   SELLER_INDEX_UNREADABLE,
   SellerIndexOutcome,
   SellerIndexSweep
 } from '@platform/core/domain'
+import { errorName } from '@platform/core/errors'
 import { DomainEvents } from '@platform/core/event-bus'
 import { Events } from '@platform/core/events'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
+
+const MARK_FAILED = 'mark_failed'
 
 // What one run of one organization did. Counts only: never a document, never a hash, never a fragment of one.
 export interface SellerIndexReport {
@@ -123,7 +131,14 @@ export class SellerIndexSweeper {
           if (code === null) throw error
           report.failed[code] = (report.failed[code] ?? 0) + 1
           // The mark is what lets a person of the organization see the row and decide it (the index stays incomplete until they do)
-          await this.flag(organizationId, row.id, code)
+          // A mark that cannot be written does not hide the failure of the row: it is counted below and logged by code, and the run goes on
+          await this.flag(organizationId, row.id, code).catch((flagError: unknown) => {
+            report.failed[MARK_FAILED] = (report.failed[MARK_FAILED] ?? 0) + 1
+            this.logger.error(
+              { organizationId, rowId: row.id, errorName: errorName(flagError) },
+              'the mark of an unreadable seller was not written'
+            )
+          })
           if (logged < SellerIndexSweep.MAX_LOGGED_FAILURES) {
             logged += 1
             // The id of the row and the code: never the seller, the document or the hash
@@ -147,7 +162,13 @@ export class SellerIndexSweeper {
       this.logger.info({ organizationId, ...report }, 'the index of the sellers was checked')
     }
     if (failed > 0) {
-      await this.alert(organizationId)
+      // The alert is a courtesy to the people: its failure must not replace the error that tells the operator which rows failed
+      await this.alert(organizationId).catch((alertError: unknown) => {
+        this.logger.error(
+          { organizationId, errorName: errorName(alertError) },
+          'the alert of the unreadable sellers was not raised'
+        )
+      })
       throw new Error(`${failed} sellers were not indexed (see the log by code)`)
     }
   }
@@ -209,6 +230,11 @@ class SellerUnreadableError extends Error {
 // The code of a failure: the one of the cipher for a seal that does not open, ours for the rest (never the message)
 function failureCodeOf(error: unknown): string | null {
   if (error instanceof SellerUnreadableError) return SELLER_INDEX_UNREADABLE
-  if (error instanceof DecryptionError) return failureOf(error)
+  // A key that is not there is the configuration's fault, not the row's: the job stops (a mark would let a person give up sellers that fixing the key
+  // would have made readable)
+  if (error instanceof DecryptionError) {
+    const failure = failureOf(error)
+    return failure === DecryptionFailure.KEY_MISSING ? null : failure
+  }
   return null
 }

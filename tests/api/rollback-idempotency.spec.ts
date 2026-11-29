@@ -625,7 +625,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('SET LOCAL session_replication_role = replica')
       await client.query(
         `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
-         VALUES ('rb-dsr-seller', 'o', NULL, 'excluded_subject_seller', 'manual_review', 'excluded_subject_seller', now(), 's12345678:' || repeat('a', 64)),
+         VALUES ('rb-dsr-seller', 'o', NULL, 'excluded_subject_seller', 'completed', 'excluded_subject_seller', now(), 's12345678:' || repeat('a', 64)),
                 ('rb-dsr-customer', 'o', 's', 'erasure', 'manual_review', 'customer', now(), NULL)`
       )
       await client.query(
@@ -633,6 +633,15 @@ describe('Rollbacks that are safe to run twice', () => {
       )
       expect(await columns()).toBe(4)
       expect(await functions()).toBe(4)
+      // An open request is a legal deadline running: the rollback refuses until it is decided, and changes nothing
+      await client.query('SAVEPOINT open_seller')
+      await client.query(
+        `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
+         VALUES ('rb-dsr-open', 'o', NULL, 'excluded_subject_seller', 'manual_review', 'excluded_subject_seller', now(), 's12345678:' || repeat('b', 64))`
+      )
+      await expect(client.query(sql)).rejects.toThrow(/still open/)
+      await client.query('ROLLBACK TO SAVEPOINT open_seller')
+      expect(await columns()).toBe(4)
       await client.query(sql)
       expect(await columns()).toBe(0)
       expect(await functions()).toBe(0)

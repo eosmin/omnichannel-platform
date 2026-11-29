@@ -39,12 +39,14 @@ CREATE TABLE "excluded_subject_seller_index_marks" (
   "settled_by" TEXT,
   "settled_at" TIMESTAMP(3),
   "settle_reason" TEXT,
+  -- The name of the index key the decision was taken under: after a rotation the seller may be readable again, so the decision no longer holds
+  "settled_key_id" TEXT,
   CONSTRAINT "excluded_subject_seller_index_marks_pkey" PRIMARY KEY ("organization_id", "purchase_id"),
   CONSTRAINT "excluded_subject_seller_index_marks_purchase_fkey" FOREIGN KEY ("organization_id", "purchase_id")
     REFERENCES "excluded_subject_purchases"("organization_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT "chk_seller_index_marks_settled" CHECK (
-    (settled_at IS NULL AND settled_by IS NULL AND settle_reason IS NULL)
-    OR (settled_at IS NOT NULL AND settled_by IS NOT NULL AND settle_reason IS NOT NULL)
+    (settled_at IS NULL AND settled_by IS NULL AND settle_reason IS NULL AND settled_key_id IS NULL)
+    OR (settled_at IS NOT NULL AND settled_by IS NOT NULL AND settle_reason IS NOT NULL AND settled_key_id ~ '^s[0-9a-f]{8}$')
   )
 );
 
@@ -55,14 +57,18 @@ CREATE FUNCTION guard_seller_index_mark() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  IF TG_OP = 'UPDATE' AND NEW.organization_id = OLD.organization_id AND NEW.purchase_id = OLD.purchase_id
-     AND NEW.flagged_at = OLD.flagged_at
-     -- a decision is taken once and never taken back or changed
-     AND (OLD.settled_at IS NULL OR (NEW.settled_at IS NOT DISTINCT FROM OLD.settled_at AND NEW.settled_by IS NOT DISTINCT FROM OLD.settled_by
-          AND NEW.settle_reason IS NOT DISTINCT FROM OLD.settle_reason)) THEN
+  IF TG_OP = 'INSERT' THEN
     RETURN NEW;
   END IF;
-  IF TG_OP = 'INSERT' THEN
+  IF TG_OP = 'UPDATE' AND NEW.organization_id = OLD.organization_id AND NEW.purchase_id = OLD.purchase_id AND NEW.flagged_at = OLD.flagged_at
+     AND (
+       -- a decision is never taken back or changed ...
+       OLD.settled_at IS NULL
+       OR (NEW.settled_at IS NOT DISTINCT FROM OLD.settled_at AND NEW.settled_by IS NOT DISTINCT FROM OLD.settled_by
+           AND NEW.settle_reason IS NOT DISTINCT FROM OLD.settle_reason AND NEW.settled_key_id IS NOT DISTINCT FROM OLD.settled_key_id)
+       -- ... except to be taken again under ANOTHER key (a rotation made it stale), by a new decision with its own person and day
+       OR (NEW.settled_key_id IS DISTINCT FROM OLD.settled_key_id AND NEW.settled_at IS NOT NULL AND NEW.settled_at >= OLD.settled_at)
+     ) THEN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'SELLER_INDEX_MARK_IMMUTABLE: % of a mark of the seller index is not allowed', TG_OP;
@@ -95,26 +101,33 @@ REVOKE EXECUTE ON FUNCTION fiscal_flag_unreadable_seller(text, text, text) FROM 
 GRANT EXECUTE ON FUNCTION fiscal_flag_unreadable_seller(text, text, text) TO platform_worker;
 
 -- A person of the organization settles one unreadable seller: it stops counting as pending (so the requests for sellers' data work again) and
--- stays listed, with who decided and when. Compare-and-swap on the state: the mark must be flagged by the sweep and not decided, and the
--- purchase must still be pending under the current key (a seller that was indexed meanwhile, or one that the sweep never flagged, is refused).
-CREATE FUNCTION fiscal_settle_unreadable_seller(p_organization_id text, p_purchase_id text, p_key_id text, p_user_id text, p_reason text) RETURNS boolean
+-- stays listed, with who decided and when. The person is the one of the context of the request (never a parameter). Compare-and-swap on the
+-- state: the mark must be flagged by the sweep and either not decided or decided under ANOTHER key, and the purchase must still be pending under
+-- the current key (a seller that was indexed meanwhile, or one that the sweep never flagged, is refused). The key id is the one of the api's
+-- configuration; a wrong one can only refuse or settle a row that is already pending under the id it names, never attribute the decision.
+CREATE FUNCTION fiscal_settle_unreadable_seller(p_organization_id text, p_purchase_id text, p_key_id text, p_reason text) RETURNS boolean
   LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
   AS $$
   DECLARE
     changed integer;
+    person text := public.app_user_id();
   BEGIN
     IF p_organization_id IS NULL OR NOT (p_organization_id = ANY (public.app_organization_ids())) THEN
       RAISE EXCEPTION 'the organization is not in the context of the caller' USING ERRCODE = 'insufficient_privilege';
     END IF;
-    IF p_key_id IS NULL OR p_key_id !~ '^s[0-9a-f]{8}$' OR p_user_id IS NULL OR p_user_id = '' THEN
-      RAISE EXCEPTION 'a decision needs the key and the person' USING ERRCODE = 'check_violation';
+    IF person IS NULL THEN
+      RAISE EXCEPTION 'a decision needs the person of the context' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF p_key_id IS NULL OR p_key_id !~ '^s[0-9a-f]{8}$' THEN
+      RAISE EXCEPTION 'a decision needs the key' USING ERRCODE = 'check_violation';
     END IF;
     IF p_reason IS NULL OR p_reason !~ '^[a-z_]{1,64}$' THEN
       RAISE EXCEPTION 'a decision needs a code of reason' USING ERRCODE = 'check_violation';
     END IF;
     UPDATE public.excluded_subject_seller_index_marks m
-       SET settled_by = p_user_id, settled_at = now() AT TIME ZONE 'UTC', settle_reason = p_reason
-     WHERE m.organization_id = p_organization_id AND m.purchase_id = p_purchase_id AND m.settled_at IS NULL
+       SET settled_by = person, settled_at = now() AT TIME ZONE 'UTC', settle_reason = p_reason, settled_key_id = p_key_id
+     WHERE m.organization_id = p_organization_id AND m.purchase_id = p_purchase_id
+       AND (m.settled_at IS NULL OR m.settled_key_id IS DISTINCT FROM p_key_id)
        AND EXISTS (SELECT 1 FROM public.excluded_subject_purchases p
                     WHERE p.organization_id = m.organization_id AND p.id = m.purchase_id
                       AND (p.seller_document_hash IS NULL OR p.seller_document_hash NOT LIKE p_key_id || ':%'));
@@ -122,12 +135,12 @@ CREATE FUNCTION fiscal_settle_unreadable_seller(p_organization_id text, p_purcha
     RETURN changed = 1;
   END
   $$;
-REVOKE EXECUTE ON FUNCTION fiscal_settle_unreadable_seller(text, text, text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fiscal_settle_unreadable_seller(text, text, text, text, text) TO platform_app;
+REVOKE EXECUTE ON FUNCTION fiscal_settle_unreadable_seller(text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fiscal_settle_unreadable_seller(text, text, text, text) TO platform_app;
 
--- The alert of the day: ONE per organization and UTC day, however many times the sweep is retried or how many marks there are. It covers the
--- undecided marks whose purchase is STILL pending under the current key (a seller that became readable and was indexed later no longer counts).
--- Returns how many it covers (0 = nothing to tell, or already told today).
+-- The alert: only for the marks that need a decision (not decided, or decided under another key) whose purchase is STILL pending under the
+-- current key, and only the ones not told yet: a retry of the job the same day tells nothing again, and a mark flagged later the same day is
+-- told once. Serialized per organization. Returns how many marks it covers (0 = nothing new to tell).
 CREATE FUNCTION fiscal_claim_seller_index_alert(p_organization_id text, p_key_id text) RETURNS integer
   LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
   AS $$
@@ -142,11 +155,10 @@ CREATE FUNCTION fiscal_claim_seller_index_alert(p_organization_id text, p_key_id
       RAISE EXCEPTION 'an alert needs the key' USING ERRCODE = 'check_violation';
     END IF;
     PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('seller-index-alert:' || p_organization_id, 0));
-    IF EXISTS (SELECT 1 FROM public.excluded_subject_seller_index_marks WHERE organization_id = p_organization_id AND alerted_on = today) THEN
-      RETURN 0;
-    END IF;
     UPDATE public.excluded_subject_seller_index_marks m SET alerted_on = today
-     WHERE m.organization_id = p_organization_id AND m.settled_at IS NULL
+     WHERE m.organization_id = p_organization_id
+       AND (m.settled_at IS NULL OR m.settled_key_id IS DISTINCT FROM p_key_id)
+       AND m.alerted_on IS DISTINCT FROM today
        AND EXISTS (SELECT 1 FROM public.excluded_subject_purchases p
                     WHERE p.organization_id = m.organization_id AND p.id = m.purchase_id
                       AND (p.seller_document_hash IS NULL OR p.seller_document_hash NOT LIKE p_key_id || ':%'));

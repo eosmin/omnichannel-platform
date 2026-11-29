@@ -328,7 +328,7 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(entry?.userId).toBe(ctx.adminB.id)
       expect(entry?.metadata).toEqual({ reason: 'key_lost' })
 
-      // Still listed, as decided; and a decision is taken once
+      // Still listed, as decided; and a decision under the same key is taken once
       const after = await asB().get(ApiRoutes.compliance.dsrSellerIndex)
       const listed = after.body as {
         pending: number
