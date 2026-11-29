@@ -1298,7 +1298,9 @@ const resources: IsolationResource[] = [
   },
   // What a confirmed remittance cleared for a line (4B.8b-2c): append-only, the organization's; no route reads it alone, the remittance it names is
   // read through its route. Another organization gets a 404 on that remittance and the row stays; the policy of the table itself is pinned by
-  // `rls-finance-isolation.spec.ts`, and the database binds the row to the entry of the confirmation of its line.
+  // `rls-finance-isolation.spec.ts` (an organization sees only its own rows, as an organization table), and the database binds the row to the entry of the
+  // confirmation of its line. It is read through the remittance, which is a record of ONE STORE (a sibling store of the same organization gets a 404 on
+  // the route), so the case is a store one: the organization-wide isolation of the table is the policy test, not this route.
   {
     name: 'codRemittanceLineSettlement',
     create: async (owner, { storeId }) => {

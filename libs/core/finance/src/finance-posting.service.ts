@@ -61,6 +61,7 @@ import {
   guidePurchaseLines,
   remittanceLines,
   keptAFee,
+  lineSettlesNothing,
   type PriorLine,
   type RemittanceLineSettlement,
   settledBefore,
@@ -957,8 +958,13 @@ export class FinancePostingService {
       }
     })
     // What each remittance cleared is in its entry: one that is not posted yet makes this wait
+    // A remittance whose lines settle nothing posts no entry: it is not waited for
     const wanted = [
-      ...new Set(lines.map(line => FinancePostingKey.REMITTANCE_CONFIRM(line.remittanceId)))
+      ...new Set(
+        lines
+          .filter(line => !lineSettlesNothing(line, shipment.connection.remittanceDeductsFee))
+          .map(line => FinancePostingKey.REMITTANCE_CONFIRM(line.remittanceId))
+      )
     ]
     const postedKeys = await tx.journalEntry.findMany({
       where: { organizationId: input.organizationId, idempotencyKey: { in: wanted } },
@@ -1737,17 +1743,11 @@ export class FinancePostingService {
     })
     // What an earlier remittance of a guide cleared is its entry's figure: one that is not posted yet makes this wait, or this one would be settled as if it
     // were first and its figure written down as a fact (one confirmed before the books began has no entry and is never waited for)
-    // A line that reports nothing, keeps no fee and is of a connection that deducts none settles nothing: a remittance of such lines alone posts no entry
-    // and is never waited for (the wait would never end)
-    const settlesNothing = (row: { reportedCents: number; reportedFeeCents: number | null }) =>
-      row.reportedCents === 0 &&
-      (row.reportedFeeCents ?? 0) === 0 &&
-      !remittance.connection.remittanceDeductsFee
     const needed = earlier.filter(
       row =>
         row.remittance.confirmedAt !== null &&
         dayInZone(row.remittance.confirmedAt, remittance.store.timezone) >= accountingStartDate &&
-        !settlesNothing(row)
+        !lineSettlesNothing(row, remittance.connection.remittanceDeductsFee)
     )
     if (needed.length > 0) {
       const wanted = [

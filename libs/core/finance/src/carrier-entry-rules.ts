@@ -294,6 +294,14 @@ export function settledBefore(
   return { settled, clearedCents, feeSettled }
 }
 
+// A line that reports nothing, keeps no fee and is of a connection that deducts none settles nothing, whatever the guide: a remittance of such lines
+// alone posts no entry (`remittanceLines` answers no lines) and nobody waits for its entry. The one rule E5 and E7 use to know it; a test ties it to
+// `remittanceLines` so they cannot drift apart. It reads the flag of the connection of TODAY (a flag flipped between remittances is a known limit).
+export const lineSettlesNothing = (
+  line: { reportedCents: number; reportedFeeCents: number | null },
+  deductsFee: boolean
+): boolean => line.reportedCents === 0 && (line.reportedFeeCents ?? 0) === 0 && !deductsFee
+
 export function remittanceLines(input: {
   accounts: RoleAccounts
   // The account the owner chose on the confirm screen (already checked), or null for the role BANK_DEFAULT

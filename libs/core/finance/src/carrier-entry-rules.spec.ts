@@ -5,6 +5,7 @@ import {
   chargeLines,
   type DraftLine,
   guidePurchaseLines,
+  lineSettlesNothing,
   remittanceLines,
   type RemittanceLineFacts,
   replaySettlements,
@@ -786,6 +787,53 @@ describe('settledBefore', () => {
 
   it('says nothing was cleared for a guide with no earlier line', () => {
     expect(settledBefore([], guide)).toEqual({ settled: [], clearedCents: 0, feeSettled: false })
+  })
+})
+
+// The wait of E5 and E7 skips a remittance of lines that settle nothing because it posts no entry: the rule that says so must be the one that makes the
+// entry empty
+describe('lineSettlesNothing', () => {
+  const guides = [
+    { grossCents: 2515, estimateCents: 413 },
+    { grossCents: 2515, estimateCents: 0 },
+    { grossCents: null, estimateCents: 413 },
+    { grossCents: 0, estimateCents: 0 }
+  ]
+
+  it.each(guides)(
+    'posts no entry for what it says settles nothing ($grossCents, $estimateCents)',
+    guide => {
+      for (const reportedFeeCents of [null, 0]) {
+        for (const clearedBeforeCents of [0, 1000]) {
+          for (const feeAlreadySettled of [false, true]) {
+            const line = { reportedCents: 0, reportedFeeCents }
+            expect(lineSettlesNothing(line, false)).toBe(true)
+            const settled = settleRemittanceLine({
+              ...line,
+              estimateCents: guide.estimateCents,
+              deductsFee: false,
+              grossCents: guide.grossCents,
+              clearedBeforeCents,
+              feeAlreadySettled
+            })
+            const entry = remittanceLines({
+              accounts,
+              destinationAccountId: null,
+              carrierConnectionId: CARRIER,
+              storeId: STORE,
+              lines: [settled]
+            })
+            expect(entry).toEqual({ ok: true, lines: [] })
+          }
+        }
+      }
+    }
+  )
+
+  it('does not say it for a line that reports something, keeps a fee or belongs to a connection that deducts its fee', () => {
+    expect(lineSettlesNothing({ reportedCents: 1, reportedFeeCents: null }, false)).toBe(false)
+    expect(lineSettlesNothing({ reportedCents: 0, reportedFeeCents: 5 }, false)).toBe(false)
+    expect(lineSettlesNothing({ reportedCents: 0, reportedFeeCents: null }, true)).toBe(false)
   })
 })
 
