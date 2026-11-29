@@ -10,6 +10,11 @@
 export const SealedPurposes = {
   // The HMAC secret of a webhook subscription of a store (Webhook.secret)
   WEBHOOK_SECRET: 'webhook.secret',
+  // The credentials of a connection of a channel of a store (ChannelConnection.credentials)
+  CHANNEL_CONNECTION_CREDENTIALS: 'channel_connection.credentials',
+  // The token a person got from a provider while a connection is being made, kept in the cache until the connection is finished (no row: the
+  // row id is the id of the session)
+  CHANNEL_OAUTH_SESSION: 'channel_oauth.session',
   // The proof of identity a reviewer wrote when opening the request for a seller's data (DataSubjectRequest.sellerIdentityProofSealed)
   DSR_SELLER_PROOF: 'dsr-seller.proof'
 } as const
@@ -25,4 +30,11 @@ export function sealedAad(purpose: SealedPurpose, scopeId: string, rowId: string
     }
   }
   return [purpose, scopeId, rowId].join(SEPARATOR)
+}
+
+// What binds the credentials of a connection of a channel to their row and their store: every writer of the column seals with it and every
+// reader opens with it. `connectionRowId` is the id of the row of the connection, not the id of the account at the provider. It lives here, and
+// not next to the reader, so that a unit spec of a writer does not load the platform modules (and their env) to get it.
+export function channelCredentialsAad(storeId: string, connectionRowId: string): string {
+  return sealedAad(SealedPurposes.CHANNEL_CONNECTION_CREDENTIALS, storeId, connectionRowId)
 }

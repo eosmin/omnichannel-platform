@@ -74,7 +74,7 @@ export class FiscalAnnexConstancyService {
             contentSha256: true,
             sourcesSha256: true,
             items: { select: { receiptId: true, sourceSha256: true } },
-            purchaseItems: { select: { purchaseId: true, sourceSha256: true } }
+            purchaseItems: { select: { purchaseId: true, sourceSha256: true, included: true } }
           }
         })
         const notices =
@@ -176,6 +176,15 @@ export class FiscalAnnexConstancyService {
     if (total !== digests.length) throw this.sourceChanged()
     for (let at = 0; at < digests.length; at += FiscalAnnexLimits.PAGE_SIZE) {
       const chunk = digests.slice(at, at + FiscalAnnexLimits.PAGE_SIZE)
+      // A record voided after the file was read (the void takes this same lock, so none is written from here on): the file still holds it
+      const voided = await client.excludedSubjectPurchaseVoid.findMany({
+        where: { organizationId, purchaseId: { in: chunk.map(digest => digest.purchaseId) } },
+        select: { purchaseId: true }
+      })
+      const nowVoided = new Set(voided.map(row => row.purchaseId))
+      if (chunk.some(digest => nowVoided.has(digest.purchaseId) === digest.included)) {
+        throw this.sourceChanged()
+      }
       const live = await client.fiscalDocument.findMany({
         where: {
           organizationId,

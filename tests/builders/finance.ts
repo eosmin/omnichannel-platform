@@ -330,6 +330,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
       'excluded_subject_purchases',
       'excluded_subject_purchase_lines',
       'excluded_subject_seller_index_marks',
+      'excluded_subject_purchase_voids',
       'fiscal_annex_export_purchase_items',
       'fiscal_annex_export_items',
       'fiscal_annex_exports',
@@ -370,6 +371,10 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
     await tx.fiscalAnnexExportPurchaseItem.deleteMany({ where })
     // The marks of the sellers the index could not read name their purchase: they go first
     await tx.excludedSubjectSellerIndexMark.deleteMany({ where })
+    // The codes the records hold name the records: they go first
+    await tx.excludedSubjectDocumentCode.deleteMany({ where })
+    // The void of a record names the record: it goes before it
+    await tx.excludedSubjectPurchaseVoid.deleteMany({ where })
     await tx.excludedSubjectPurchaseLine.deleteMany({ where })
     await tx.excludedSubjectPurchase.deleteMany({ where })
     await tx.fiscalAnnexExportItem.deleteMany({ where })

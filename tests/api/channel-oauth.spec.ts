@@ -8,7 +8,13 @@ import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
 import { CacheKeys } from '@platform/core/cache'
-import { CredentialCipher, hashToken } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  hashToken,
+  SealedPurposes,
+  sealedAad,
+  channelCredentialsAad
+} from '@platform/core/crypto'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
   ChannelAuthMethods,
@@ -353,6 +359,26 @@ describe('"Connect with Facebook": the login of a channel', () => {
       expect(await owner.channelConnection.count({ where: { pluginId: id } })).toBe(before)
     })
 
+    it('does not open a token that was sealed for another session: the session is as good as gone, and the other one still works', async () => {
+      const { id } = await register(login().oauth)
+      const first = await sessionOf(id)
+      const second = await sessionOf(id)
+      const keyOf = (session: string): string => CacheKeys.channel.oauthSession(hashToken(session))
+      const recordOf = async (session: string) =>
+        JSON.parse((await redis.get(keyOf(session))) ?? '{}') as { sealed: string }
+      // The row of the second session holds the sealed token of the first (what someone with write access to the cache could do)
+      await redis.set(
+        keyOf(second),
+        JSON.stringify({ ...(await recordOf(second)), sealed: (await recordOf(first)).sealed }),
+        'KEEPTTL'
+      )
+
+      const stolen = await asAdmin().get(ApiRoutes.channels.oauthAssets(second))
+      expect(stolen.status).toBe(NOT_FOUND)
+      const own = await asAdmin().get(ApiRoutes.channels.oauthAssets(first))
+      expect(own.status).toBe(OK)
+    })
+
     it('keeps the token of the person sealed, under the digest of the session id', async () => {
       const { id } = await register(login().oauth)
       const session = await sessionOf(id)
@@ -365,9 +391,16 @@ describe('"Connect with Facebook": the login of a channel', () => {
       expect(record.storeId).toBe(ctx.storeA.id)
       const ttl = await redis.ttl(CacheKeys.channel.oauthSession(hashToken(session)))
       expect(ttl).toBeLessThanOrEqual(ChannelOAuthLimits.SESSION_TTL_SECONDS)
+      // The switch of the binding is on in the suites: sealed bound to its store and its session (format 2)
+      expect(Buffer.from(record.sealed, 'base64')[0]).toBe(2)
       // And it opens only with the key of the credentials
       const key = app.get(CredentialCipher, { strict: false })
-      expect(key.open(Buffer.from(record.sealed, 'base64'))).toEqual({ userToken: USER_TOKEN })
+      expect(
+        key.open(
+          Buffer.from(record.sealed, 'base64'),
+          sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, ctx.storeA.id, session)
+        )
+      ).toEqual({ userToken: USER_TOKEN })
     })
 
     it('reads the state once: the second callback with it finds nothing', async () => {
@@ -784,7 +817,9 @@ describe('"Connect with Facebook": the login of a channel', () => {
       // How it was connected is ours to say, whatever the plugin put in its metadata
       expect(row.metadata).toEqual({ region: 'sv', authMethod: ChannelAuthMethods.PROVIDER_LOGIN })
       const key = app.get(CredentialCipher, { strict: false })
-      expect(key.open(row.credentials)).toEqual({ token: `${PAGE_TOKEN_PREFIX}1100` })
+      expect(key.open(row.credentials, channelCredentialsAad(row.storeId, row.id))).toEqual({
+        token: `${PAGE_TOKEN_PREFIX}1100`
+      })
       // The credentials are not in the metadata, and the token of the person is nowhere in the row
       expect(JSON.stringify(row.metadata)).not.toContain(PAGE_TOKEN_PREFIX)
       expect(Buffer.from(row.credentials).toString('latin1')).not.toContain(USER_TOKEN)
@@ -1136,6 +1171,49 @@ describe('"Connect with Facebook": the login of a channel', () => {
       } finally {
         await off.close()
       }
+    })
+  })
+
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED, Step 7.3-S18): the session is sealed as it always was (format 1), so a replica of the
+  // build before can open it. This app has a cipher of its own with the switch off.
+  describe('with the switch of the binding off', () => {
+    let onApp: INestApplication
+    let onRegistry: PluginRegistry
+    let onRedis: Redis
+    let registeredBefore = 0
+
+    beforeAll(async () => {
+      onApp = app
+      onRegistry = registry
+      onRedis = redis
+      registeredBefore = registered.length
+      app = await createTestApp([], builder =>
+        builder
+          .overrideProvider(ChannelOAuthConfig)
+          .useValue({ frontendUrl: FRONTEND })
+          .overrideProvider(CredentialCipher)
+          .useValue(new CredentialCipher(Buffer.alloc(32, 7)))
+      )
+      registry = app.get(PluginRegistry, { strict: false })
+      redis = app.get<Redis>(REDIS_CLIENT, { strict: false })
+    })
+    afterAll(async () => {
+      for (const id of registered.splice(registeredBefore)) registry.unregister(id)
+      await app.close()
+      app = onApp
+      registry = onRegistry
+      redis = onRedis
+    })
+
+    it('seals the token of the session without data (format 1), and the session works', async () => {
+      const { id } = await register(login().oauth)
+      const session = await sessionOf(id)
+      const record = JSON.parse(
+        (await redis.get(CacheKeys.channel.oauthSession(hashToken(session)))) ?? '{}'
+      ) as { sealed: string }
+      expect(Buffer.from(record.sealed, 'base64')[0]).toBe(1)
+      const assets = await asAdmin().get(ApiRoutes.channels.oauthAssets(session))
+      expect(assets.status).toBe(OK)
     })
   })
 })

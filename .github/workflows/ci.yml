@@ -101,6 +101,8 @@ jobs:
       - run: pnpm validate:frontend
       # Rule 13: no new knowledge of a channel or Meta outside libs/channels/*; the baseline only shrinks
       - run: pnpm validate:channel-agnostic --require-main
+      # Step 7.3-S18: no new seal without associated data; the baseline only shrinks
+      - run: pnpm validate:sealed-aad --require-main
       - run: pnpm validate:rls-worker --require-main
       - run: pnpm validate:external-io --require-main
       # Rule 13 for carriers: no concrete carrier named outside libs/carriers/*; the baseline only shrinks

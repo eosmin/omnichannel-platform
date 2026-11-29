@@ -47,12 +47,14 @@ function setup(options: {
   total?: number
   receipts?: number
   documents?: ReturnType<typeof live>[]
+  voided?: { purchaseId: string }[]
   last?: Record<string, unknown> | null
 }) {
   const written: { header: unknown[]; items: unknown[] } = { header: [], items: [] }
   const client = {
     $queryRaw: () => Promise.resolve([]),
     excludedSubjectPurchase: { count: () => Promise.resolve(options.total ?? 1) },
+    excludedSubjectPurchaseVoid: { findMany: () => Promise.resolve(options.voided ?? []) },
     purchaseReceipt: { count: () => Promise.resolve(options.receipts ?? 1) },
     purchaseReceiptDocument: { findMany: () => Promise.resolve([]) },
     fiscalDocument: { findMany: () => Promise.resolve(options.documents ?? []) },
@@ -134,7 +136,7 @@ describe('the constancia of the annex 5 under its lock', () => {
       contentSha256: sha('c'),
       sourcesSha256: sha('s'),
       items: [],
-      purchaseItems: [{ purchaseId: 'p1', sourceSha256: sha('a') }]
+      purchaseItems: [{ purchaseId: 'p1', sourceSha256: sha('a'), included: true }]
     }
     const same = setup({ documents: [live()], last })
     expect(await record(same.service, file(stamp))).toEqual({
@@ -210,5 +212,30 @@ describe('the constancia of the annex 5 under its lock', () => {
     ).rejects.toMatchObject({
       metadata: { reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED }
     })
+  })
+
+  it('refuses the export when a record of the file was voided after the file was read, and one that was voided before is fine', async () => {
+    const stale = file(excludedSubjectInvoiceStamp(live()))
+    const refused = setup({ documents: [live()], voided: [{ purchaseId: 'p1' }] })
+    await expect(record(refused.service, stale)).rejects.toMatchObject({
+      metadata: { reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED }
+    })
+    expect(refused.written.header).toHaveLength(0)
+    // The file already left it out (`included` false) and the void is still there: nothing moved
+    const out = file('-')
+    const digests = out.purchaseDigests ?? []
+    const read: FiscalAnnexResult = {
+      ...out,
+      purchaseDigests: digests.map(digest => ({
+        ...digest,
+        included: false,
+        invoiceState: FiscalAnnexInvoiceStates.NONE,
+        invoiceDocumentId: null
+      }))
+    }
+    const kept = setup({ documents: [], voided: [{ purchaseId: 'p1' }] })
+    const result = await record(kept.service, read)
+    expect(result?.exportId).toBe('export-new')
+    expect(kept.written.items).toMatchObject([{ purchaseId: 'p1', included: false }])
   })
 })

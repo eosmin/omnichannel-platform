@@ -15,6 +15,10 @@ import { PrismaService } from '@platform/core/database'
 import {
   type CreateExcludedSubjectPurchaseBody,
   excludedSubjectAmountOf,
+  FiscalAnnexLocks,
+  FiscalDocumentKind,
+  FiscalDocumentStatus,
+  type VoidExcludedSubjectPurchaseBody,
   ExcludedSubjectConflicts,
   ExcludedSubjectProblems,
   ExcludedSubjectResourceTypes,
@@ -28,6 +32,7 @@ import { FiscalPurchaseDocumentService } from '@platform/fiscal/runtime'
 
 import { encodeCursor } from '../customers/list-cursor'
 import { lockScope } from '../finance/finance.support'
+import { assertRectifier, monthsOf } from '../fiscal/fiscal-rectifier'
 import type { Actor } from '../tenancy'
 
 import type { ListExcludedSubjectPurchasesQuery } from './purchases.schemas'
@@ -48,6 +53,7 @@ const SELECT = {
   sector: true,
   costType: true,
   createdAt: true,
+  void: { select: { reason: true, voidedAt: true } },
   lines: {
     orderBy: { lineNo: 'asc' },
     select: { lineNo: true, description: true, kind: true, amountCents: true }
@@ -77,6 +83,8 @@ export interface ExcludedSubjectPurchaseView {
   sector: string
   costType: string
   createdAt: string
+  // Set once the record was voided (final): the reason of the closed list and when. The record stays: it may have been declared
+  void: { reason: string; voidedAt: string } | null
   lines: { lineNo: number; description: string; kind: string; amountCents: number }[]
 }
 export interface ExcludedSubjectPurchasePage {
@@ -110,6 +118,10 @@ function view(row: NonNullable<Row>, seller: Seller | null): ExcludedSubjectPurc
     sector: row.sector,
     costType: row.costType,
     createdAt: row.createdAt.toISOString(),
+    void:
+      row.void === null
+        ? null
+        : { reason: row.void.reason, voidedAt: row.void.voidedAt.toISOString() },
     lines: row.lines.map(line => ({ ...line }))
   }
 }
@@ -202,7 +214,7 @@ export class ExcludedSubjectPurchasesService {
         // Two requests with one invoice do not both pass: it would be declared twice
         await lockScope(tx, `${organizationId}:excluded_subject_code:${code}`)
         const other = await tx.excludedSubjectPurchase.findFirst({
-          where: { organizationId, generationCode: code },
+          where: { organizationId, generationCode: code, void: null },
           select: { id: true }
         })
         if (other !== null) {
@@ -280,6 +292,98 @@ export class ExcludedSubjectPurchasesService {
       })
     }
     return view(made.row, this.sellerOf(made.row))
+  }
+
+  // Voids a record (D20b-3): final (one void per record; to correct it, capture a new record with a new key). The record stays, the annex 5 and
+  // the list read it as voided. The order under the locks is fixed: the constancia (no export is written between the check and the void), then
+  // the record (the invoice of the record is not issued meanwhile). A record an exported annex held is voided only with a rectification, for who
+  // manages the fiscal documents of every store; the month is then exported again and shows the record as removed.
+  async voidRecord(
+    organizationId: string,
+    id: string,
+    body: VoidExcludedSubjectPurchaseBody,
+    actor: Actor
+  ): Promise<ExcludedSubjectPurchaseView> {
+    const done = await this.prisma.transaction(async tx => {
+      await lockScope(tx, FiscalAnnexLocks.constancy(organizationId))
+      await lockScope(tx, FiscalAnnexLocks.excludedSubjectPurchase(organizationId, id))
+      const record = await tx.excludedSubjectPurchase.findFirst({
+        where: { id, organizationId },
+        select: { id: true, void: { select: { reason: true } } }
+      })
+      if (record === null) throw resourceNotFound('excluded subject purchase')
+      if (record.void !== null) {
+        // The same void asked again (a double click, an answer that was lost) is the same void; another reason is a mistake of the client
+        if (record.void.reason === body.reason) {
+          const row = await tx.excludedSubjectPurchase.findFirstOrThrow({
+            where: { id, organizationId },
+            select: SELECT
+          })
+          return { row, months: [], replayed: true }
+        }
+        throw resourceConflict('the record was voided already', {
+          conflict: ExcludedSubjectConflicts.RECORD_VOIDED
+        })
+      }
+      // An invoice that is not voided (every state, the ones that may still be accepted and the ones refused that a person may retry): it is
+      // invalidated first. The invoice takes the same record lock when it is made, so one never appears after this check
+      const live = await tx.fiscalDocument.findFirst({
+        where: {
+          organizationId,
+          kind: FiscalDocumentKind.PURCHASE,
+          purchaseId: id,
+          status: { not: FiscalDocumentStatus.VOIDED }
+        },
+        select: { id: true }
+      })
+      if (live !== null) {
+        throw resourceConflict('the invoice of the record is invalidated first', {
+          conflict: ExcludedSubjectConflicts.HAS_LIVE_INVOICE
+        })
+      }
+      const held = await tx.fiscalAnnexExportPurchaseItem.findMany({
+        where: { organizationId, purchaseId: id },
+        select: { export: { select: { year: true, month: true } } }
+      })
+      const months = monthsOf(held)
+      if (months.length > 0) {
+        if (body.rectification === undefined) {
+          throw resourceConflict(
+            'a record that an exported annex held is not voided without a rectification',
+            { conflict: ExcludedSubjectConflicts.RECORD_EXPORTED, months }
+          )
+        }
+        await assertRectifier(tx, organizationId, actor.userId)
+      }
+      await tx.excludedSubjectPurchaseVoid.create({
+        data: { organizationId, purchaseId: id, reason: body.reason, voidedBy: actor.userId },
+        select: { id: true }
+      })
+      const row = await tx.excludedSubjectPurchase.findFirstOrThrow({
+        where: { id, organizationId },
+        select: SELECT
+      })
+      return { row, months, replayed: false }
+    })
+    if (done.replayed) return view(done.row, this.sellerOf(done.row))
+    // Ids, the reasons of the closed lists and the months: never the seller
+    this.audit.log({
+      action: AuditAction.EXCLUDED_SUBJECT_PURCHASE_VOIDED,
+      actor: { userId: actor.userId },
+      organizationId,
+      storeId: actor.storeId,
+      resourceType: ExcludedSubjectResourceTypes.EXCLUDED_SUBJECT_PURCHASE,
+      resourceId: id,
+      metadata: {
+        reason: body.reason,
+        ...(body.rectification === undefined || done.months.length === 0
+          ? {}
+          : { rectificationReason: body.rectification.reason, months: done.months })
+      },
+      ipAddress: actor.ipAddress,
+      userAgent: actor.userAgent
+    })
+    return view(done.row, this.sellerOf(done.row))
   }
 
   async get(organizationId: string, id: string): Promise<ExcludedSubjectPurchaseView> {

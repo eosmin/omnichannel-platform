@@ -33,8 +33,13 @@ export const SealedResourceTypes = {
   DATA_SUBJECT_REQUEST: 'data_subject_request'
 } as const
 
-// Whether the nightly sweep that binds the values already stored may run (`SEALED_BINDING_SWEEP_ENABLED`, off by default; Step 7.3-S18)
-export const SEALED_BINDING_SWEEP_ENABLED = Symbol('SEALED_BINDING_SWEEP_ENABLED')
+// Whether the sealed values are bound to their rows (`SEALED_BINDING_ENABLED`, off by default; Step 7.3-S18): the nightly sweep of the ones stored
+// and the write of the columns that wait for the switch
+export const SEALED_BINDING_ENABLED = Symbol('SEALED_BINDING_ENABLED')
+
+// What the start says when the old name of the switch is still in the environment (it is ignored: the switch is `SEALED_BINDING_ENABLED`)
+export const SEALED_BINDING_RENAMED_WARNING =
+  'SEALED_BINDING_SWEEP_ENABLED is ignored: the switch is now called SEALED_BINDING_ENABLED (docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md)'
 
 export const CredentialsReseal = {
   // Rows read and swapped per page of one target of one organization

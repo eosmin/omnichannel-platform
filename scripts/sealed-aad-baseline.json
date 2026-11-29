@@ -1,0 +1,38 @@
+{
+  "apps/api/src/modules/carriers/carrier-connections.service.ts": {
+    "code": 4,
+    "comment": 0
+  },
+  "apps/api/src/modules/plugins/plugin-setup-exchange.service.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "apps/api/src/modules/purchases/excluded-subject-purchases.service.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/channels/remote/src/remote-command-secret.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-contingency.service.ts": {
+    "code": 2,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-customer-data.service.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-documents.service.ts": {
+    "code": 6,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-issuer.service.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-reseal.service.ts": {
+    "code": 2,
+    "comment": 0
+  }
+}

@@ -1,3 +1,4 @@
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { ChannelConnectionStatus, RemoteChannelApiLimits } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { ChannelDisconnectedReasons, Events } from '@platform/core/events'
@@ -45,6 +46,7 @@ function build(): {
   tx: Tx
   publish: jest.Mock
   log: jest.Mock
+  seal: jest.Mock
 } {
   const tx: Tx = {
     // The resolver of the holder of an account (rls_resolve_channel_connection): nobody by default
@@ -61,22 +63,69 @@ function build(): {
   }
   const publish = jest.fn()
   const log = jest.fn()
+  const seal = jest.fn((..._args: unknown[]) => Buffer.from('sealed-empty'))
   const service = new PluginChannelConnectionsService(
     { transaction: (work: (tx: Tx) => unknown) => work(tx) } as never,
-    { seal: jest.fn(() => Buffer.from('sealed-empty')) } as never,
+    { sealBindable: seal } as never,
     { log } as never,
     { publish } as never
   )
-  return { service, tx, publish, log }
+  return { service, tx, publish, log, seal }
 }
+
+// The columns bound by the switch (SEALED_BINDING_ENABLED, Step 7.3-S18): the real cipher, to see the bytes that are written
+describe('PluginChannelConnectionsService.put, the switch of the binding', () => {
+  const KEY = Buffer.alloc(32, 9)
+  const buildWith = (bindStored: boolean) => {
+    const base = build()
+    const service = new PluginChannelConnectionsService(
+      { transaction: (work: (tx: Tx) => unknown) => work(base.tx) } as never,
+      new CredentialCipher(KEY, undefined, { bindStored }),
+      { log: base.log } as never,
+      { publish: base.publish } as never
+    )
+    return { service, tx: base.tx }
+  }
+  const writtenCredentials = (tx: Tx): Uint8Array => {
+    const call = tx.channelConnection.create.mock.calls[0] as [
+      { data: { id: string; credentials: Uint8Array } }
+    ]
+    return call[0].data.credentials
+  }
+
+  it('writes the empty credentials bound to the row when the switch is on', async () => {
+    const { service, tx } = buildWith(true)
+    await service.put(caller, 'acct-1', body, actor)
+    const credentials = writtenCredentials(tx)
+    const id = (tx.channelConnection.create.mock.calls[0] as [{ data: { id: string } }])[0].data.id
+    expect(credentials[0]).toBe(2)
+    expect(new CredentialCipher(KEY).open(credentials, channelCredentialsAad(STORE, id))).toEqual(
+      {}
+    )
+    expect(() => new CredentialCipher(KEY).open(credentials)).toThrow()
+  })
+
+  it('writes them as before (no data, format 1) when the switch is off, so a replica of the build before can open them', async () => {
+    const { service, tx } = buildWith(false)
+    await service.put(caller, 'acct-1', body, actor)
+    const credentials = writtenCredentials(tx)
+    expect(credentials[0]).toBe(1)
+    expect(new CredentialCipher(KEY).open(credentials)).toEqual({})
+  })
+})
 
 describe('PluginChannelConnectionsService.put', () => {
   it('creates the connection of the installation, with empty credentials, and says it is new', async () => {
-    const { service, tx, publish, log } = build()
+    const { service, tx, publish, log, seal } = build()
 
     await expect(
       service.put(caller, 'acct-1', { ...body, metadata: { a: 1 } }, actor)
     ).resolves.toBe(true)
+
+    // The empty credentials are sealed against the very id that the row is made with
+    const created = tx.channelConnection.create.mock.calls[0] as [{ data: { id: string } }]
+    expect(typeof created[0].data.id).toBe('string')
+    expect(seal).toHaveBeenCalledWith({}, channelCredentialsAad(STORE, created[0].data.id))
 
     expect(tx.channelConnection.create).toHaveBeenCalledWith({
       data: like({
@@ -126,7 +175,7 @@ describe('PluginChannelConnectionsService.put', () => {
   })
 
   it('updates the name and the data of its own live connection (200) and fires no connected event', async () => {
-    const { service, tx, publish, log } = build()
+    const { service, tx, publish, log, seal } = build()
     tx.channelConnection.findUnique.mockResolvedValue({
       id: ROW,
       storeId: STORE,
@@ -134,6 +183,8 @@ describe('PluginChannelConnectionsService.put', () => {
       status: ChannelConnectionStatus.ACTIVE
     })
     await expect(service.put(caller, 'acct-1', body, actor)).resolves.toBe(false)
+    // A live connection keeps its credentials: nothing is sealed again
+    expect(seal).not.toHaveBeenCalled()
     expect(tx.channelConnection.update).toHaveBeenCalledWith({
       where: { id: ROW },
       data: { displayName: 'Main line' }
@@ -158,7 +209,7 @@ describe('PluginChannelConnectionsService.put', () => {
   })
 
   it('reactivates a disconnected connection of this store (200) and says it connected', async () => {
-    const { service, tx, publish, log } = build()
+    const { service, tx, publish, log, seal } = build()
     tx.channelConnection.findUnique.mockResolvedValue({
       id: ROW,
       storeId: STORE,
@@ -166,6 +217,8 @@ describe('PluginChannelConnectionsService.put', () => {
       status: ChannelConnectionStatus.DISCONNECTED
     })
     await expect(service.put(caller, 'acct-1', body, actor)).resolves.toBe(false)
+    // Sealed against the row that exists, not against a new one
+    expect(seal).toHaveBeenCalledWith({}, channelCredentialsAad(STORE, ROW))
     expect(tx.channelConnection.update).toHaveBeenCalledWith({
       where: { id: ROW },
       data: like({
@@ -324,12 +377,13 @@ describe('PluginChannelConnectionsService.disconnect', () => {
   })
 
   it('sets it DISCONNECTED, empties the credentials, keeps the row and says so', async () => {
-    const { service, tx, publish, log } = build()
+    const { service, tx, publish, log, seal } = build()
     tx.channelConnection.findFirst.mockResolvedValue({
       id: ROW,
       status: ChannelConnectionStatus.ACTIVE
     })
     await service.disconnect(caller, 'acct-1', actor)
+    expect(seal).toHaveBeenCalledWith({}, channelCredentialsAad(STORE, ROW))
     expect(tx.channelConnection.updateMany).toHaveBeenCalledWith({
       where: { id: ROW, storeId: STORE, status: { not: ChannelConnectionStatus.DISCONNECTED } },
       data: {

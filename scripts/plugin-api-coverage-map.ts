@@ -534,6 +534,7 @@ export const PLUGIN_API_COVERAGE: Readonly<Record<string, PluginApiCoverage>> = 
   'excludedSubjectPurchases.create': { none: FINANCE },
   'excludedSubjectPurchases.byId': { none: FINANCE },
   'excludedSubjectPurchases.invoice': { none: FINANCE },
+  'excludedSubjectPurchases.void': { none: FINANCE },
   'purchaseOrders.close': { none: FINANCE },
   'purchaseOrders.cancel': { none: FINANCE },
   'purchaseOrders.payments': { none: FINANCE },

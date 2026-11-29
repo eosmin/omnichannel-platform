@@ -1,7 +1,11 @@
 import { z } from 'zod'
 
 import { ApiRoutes } from '@platform/core/api'
-import { type createExcludedSubjectPurchaseSchema, PaginationLimits } from '@platform/core/domain'
+import {
+  type createExcludedSubjectPurchaseSchema,
+  PaginationLimits,
+  type voidExcludedSubjectPurchaseSchema
+} from '@platform/core/domain'
 
 import type { ApiClient } from './api-client'
 
@@ -35,6 +39,8 @@ const purchaseSchema = z.object({
   sector: z.string(),
   costType: z.string(),
   createdAt: z.string(),
+  // Set once the record was voided (final): the reason of the closed list and when
+  void: z.object({ reason: z.string(), voidedAt: z.string() }).nullable(),
   lines: z.array(lineSchema)
 })
 export type ExcludedSubjectPurchaseView = z.output<typeof purchaseSchema>
@@ -69,6 +75,23 @@ export function createExcludedSubjectPurchase(
   input: CreateExcludedSubjectPurchaseInput
 ): Promise<ExcludedSubjectPurchaseView> {
   return client.request(ApiRoutes.excludedSubjectPurchases.create, {
+    method: 'POST',
+    body: input,
+    schema: purchaseSchema,
+    storeId
+  })
+}
+
+export type VoidExcludedSubjectPurchaseInput = z.input<typeof voidExcludedSubjectPurchaseSchema>
+
+// Irreversible: the record is voided for good (a record that an exported annex held also needs `rectification`); the interface asks before it
+export function voidExcludedSubjectPurchase(
+  client: ApiClient,
+  storeId: string,
+  id: string,
+  input: VoidExcludedSubjectPurchaseInput
+): Promise<ExcludedSubjectPurchaseView> {
+  return client.request(ApiRoutes.excludedSubjectPurchases.void(encodeURIComponent(id)), {
     method: 'POST',
     body: input,
     schema: purchaseSchema,

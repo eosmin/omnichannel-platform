@@ -25,7 +25,8 @@ interface DocRow {
   updatedAt: Date
 }
 
-const record = (id: string) => ({
+const record = (id: string, voided = false) => ({
+  void: voided ? { id: `void-${id}` } : null,
   id,
   purchasedOn: new Date('2026-11-05T00:00:00Z'),
   sellerDocumentType: '2',
@@ -40,7 +41,8 @@ const record = (id: string) => ({
   costType: '1'
 })
 
-function setup(documents: DocRow[], records = ['p1']) {
+function setup(documents: DocRow[], records = ['p1'], voided: string[] = []) {
+  let opened = 0
   const queries: { where: Record<string, unknown> }[] = []
   const seen: { purchases: readonly FiscalAnnexExcludedSubjectPurchase[] }[] = []
   const exporter: FiscalAnnexExporter = {
@@ -61,7 +63,7 @@ function setup(documents: DocRow[], records = ['p1']) {
       fiscalIssuer: { findUnique: () => Promise.resolve({ providerId: 'sv' }) },
       excludedSubjectPurchase: {
         count: () => Promise.resolve(records.length),
-        findMany: () => Promise.resolve(records.map(record))
+        findMany: () => Promise.resolve(records.map(id => record(id, voided.includes(id))))
       },
       fiscalDocument: {
         findMany: (args: { where: Record<string, unknown> }) => {
@@ -76,7 +78,10 @@ function setup(documents: DocRow[], records = ['p1']) {
   const service = new FiscalAnnexService(
     prisma as never,
     {
-      openRotating: () => ({ credentials: { documentNumber: '012345678', name: SELLER } })
+      openRotating: () => {
+        opened += 1
+        return { credentials: { documentNumber: '012345678', name: SELLER } }
+      }
     } as never,
     { setContext: () => undefined, error: () => undefined } as never,
     {
@@ -84,7 +89,7 @@ function setup(documents: DocRow[], records = ['p1']) {
     } as never,
     { find: () => ({ annexes: exporter }) } as never
   )
-  return { service, queries, seen }
+  return { service, queries, seen, opened: () => opened }
 }
 
 const doc = (extra: Partial<DocRow> = {}): DocRow => ({
@@ -105,6 +110,33 @@ const run = async (documents: DocRow[]) => {
   const result = await service.build(ORG, ANNEX, { year: 2026, month: 11 })
   return { result, queries, purchase: seen[0]?.purchases[0] }
 }
+
+describe('a voided record in the annex of purchases from excluded subjects (D20b-3)', () => {
+  it('stays in the digests as not included, never reaches the exporter and its seller is not opened', async () => {
+    const { service, seen, opened } = setup([], ['p1', 'p2'], ['p2'])
+    const result = await service.build(ORG, ANNEX, { year: 2026, month: 11 })
+    expect(seen[0]?.purchases.map(purchase => purchase.purchaseId)).toEqual(['p1'])
+    expect(result.rows).toBe(1)
+    expect(opened()).toBe(1)
+    expect(result.purchaseDigests?.map(item => [item.purchaseId, item.included])).toEqual([
+      ['p1', true],
+      ['p2', false]
+    ])
+  })
+
+  it('changes what the file was made from, and leaves the digest of every record that is not voided as it was', async () => {
+    const plain = await setup([], ['p1', 'p2']).service.build(ORG, ANNEX, { year: 2026, month: 11 })
+    const voided = await setup([], ['p1', 'p2'], ['p2']).service.build(ORG, ANNEX, {
+      year: 2026,
+      month: 11
+    })
+    expect(voided.sourcesSha256).not.toBe(plain.sourcesSha256)
+    const sha = (result: typeof plain, id: string) =>
+      result.purchaseDigests?.find(item => item.purchaseId === id)?.sha256
+    expect(sha(voided, 'p1')).toBe(sha(plain, 'p1'))
+    expect(sha(voided, 'p2')).not.toBe(sha(plain, 'p2'))
+  })
+})
 
 describe('the invoice 14 behind the annex of purchases from excluded subjects', () => {
   it('reads the live invoice of the organization by purchase and hands over only the seal and the stable code', async () => {

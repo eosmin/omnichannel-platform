@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
@@ -15,7 +17,7 @@ import {
 } from '@platform/channels/connections'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, channelCredentialsAad } from '@platform/core/crypto'
 import {
   inSavepoint,
   isUniqueViolation,
@@ -517,6 +519,7 @@ export class ChannelConnectionsService {
 
     let result
     let sealed
+    const newRowId = randomUUID()
     try {
       result = connectResultSchema.parse(
         await withTimeout(
@@ -525,8 +528,12 @@ export class ChannelConnectionsService {
         )
       )
       // Sealed here and not in the transaction: what cannot be written as JSON, or is too large, is
-      // refused as what it is, a plugin that answered badly
-      sealed = this.cipher.seal(result.credentials)
+      // refused as what it is, a plugin that answered badly. Bound to the row that will hold it: the id of a row to be made is chosen here, and
+      // the one of a row that exists is only known inside the transaction (it is sealed again there, from the same credentials)
+      sealed = this.cipher.sealBindable(
+        result.credentials,
+        channelCredentialsAad(storeId, newRowId)
+      )
     } catch (error) {
       throw this.providerRefusal(error, pluginId, storeId)
     }
@@ -602,7 +609,14 @@ export class ChannelConnectionsService {
           result.connectionId
         const data = {
           status: ChannelConnectionStatus.ACTIVE,
-          credentials: sealed,
+          // A row that exists is sealed again against its own id (the credentials are the same ones, already checked above)
+          credentials:
+            existing === null
+              ? sealed
+              : this.cipher.sealBindable(
+                  result.credentials,
+                  channelCredentialsAad(storeId, existing.id)
+                ),
           // Last, so that a plugin cannot say how it was connected through the login
           metadata: authMethod === undefined ? result.metadata : { ...result.metadata, authMethod },
           lastError: null,
@@ -614,6 +628,7 @@ export class ChannelConnectionsService {
             ? await tx.channelConnection.create({
                 data: {
                   ...data,
+                  id: newRowId,
                   displayName,
                   storeId,
                   pluginId,
@@ -651,7 +666,7 @@ export class ChannelConnectionsService {
       // The plugin was uninstalled while the provider was answering: no row will ever hold this
       // account, so nothing else would tell the provider to let it go
       if (error instanceof PlatformException && error.code === ErrorCodes.PLUGIN_NOT_INSTALLED) {
-        await this.releaseAccount(plugin, storeId, pluginId, result, sealed)
+        await this.releaseAccount(plugin, storeId, pluginId, result)
       }
       throw error
     }
@@ -799,14 +814,14 @@ export class ChannelConnectionsService {
           ChannelHealthLimits.PROVIDER_TIMEOUT_MS
         )
       )
-      sealed = this.cipher.seal(result.credentials)
+      sealed = this.cipher.sealBindable(result.credentials, channelCredentialsAad(storeId, row.id))
     } catch (error) {
       throw this.providerRefusal(error, row.pluginId, storeId, 'token update refused')
     }
     // The read said it is the account of the connection; a plugin that now names another is refused
     // and nothing is written; what it subscribed on the account it named is let go if no row holds it
     if (result.connectionId !== row.connectionId) {
-      await this.releaseAccount(plugin, storeId, row.pluginId, result, sealed)
+      await this.releaseAccount(plugin, storeId, row.pluginId, result)
       throw new PlatformException(
         ErrorCodes.CHANNEL_CREDENTIALS_INVALID,
         'the provider did not accept the connection',
@@ -936,8 +951,7 @@ export class ChannelConnectionsService {
     plugin: ChannelPlugin,
     storeId: string,
     pluginId: string,
-    result: ConnectResult,
-    sealed: Uint8Array
+    result: ConnectResult
   ): Promise<void> {
     try {
       // An account that a row holds, of this store or of another, is not ours to release
@@ -947,13 +961,11 @@ export class ChannelConnectionsService {
       if (holder !== null) return
       await withTimeout(
         plugin.disconnect(
-          this.contexts.contextFor({
-            id: result.connectionId,
+          // From what the plugin just answered: there is no row, so nothing is sealed to be opened again
+          this.contexts.contextOf({
             storeId,
-            pluginId,
             connectionId: result.connectionId,
-            status: ChannelConnectionStatus.ACTIVE,
-            credentials: sealed,
+            credentials: result.credentials,
             metadata: result.metadata
           })
         ),
@@ -1127,7 +1139,7 @@ export class ChannelConnectionsService {
         where: { id: connectionId, storeId, status: { not: ChannelConnectionStatus.DISCONNECTED } },
         data: {
           status: ChannelConnectionStatus.DISCONNECTED,
-          credentials: this.cipher.seal({}),
+          credentials: this.cipher.sealBindable({}, channelCredentialsAad(storeId, connectionId)),
           lastError: null
         }
       })

@@ -7989,7 +7989,10 @@
         },
         "conflicts": {
           "excluded_subject_key_reused": "Este envío ya se usó para otra compra distinta. Edita el formulario de nuevo y envíalo otra vez.",
-          "excluded_subject_generation_code_in_use": "Esa factura electrónica ya está registrada en otra compra. No se puede declarar dos veces."
+          "excluded_subject_generation_code_in_use": "Esa factura electrónica ya está registrada en otra compra. No se puede declarar dos veces.",
+          "purchase_record_voided": "Esta compra ya se anuló y no se puede anular ni facturar otra vez. Para corregirla, registra la compra de nuevo con un envío nuevo.",
+          "purchase_has_live_invoice": "Esta compra todavía tiene una factura que no está anulada. Anula primero la factura y luego la compra.",
+          "purchase_record_exported": "Un anexo mensual ya declaró esta compra. Anularla necesita una rectificación, que solo puede hacer quien administra los documentos fiscales de todas las tiendas."
         },
         "rules": {
           "seller_document_type_invalid": "El tipo de documento del vendedor no se acepta.",
@@ -8492,7 +8495,9 @@
         "purchase_already_invoiced": "Esta compra ya tiene una factura.",
         "purchase_already_documented": "Esta compra ya trae el documento electrónico de una factura hecha en otro lugar.",
         "purchase_document_unsupported": "El proveedor del emisor no hace facturas de sujeto excluido.",
-        "purchase_seller_unreadable": "No se puede leer el vendedor de esta compra."
+        "purchase_seller_unreadable": "No se puede leer el vendedor de esta compra.",
+        "purchase_record_voided": "Esta compra se anuló: no se le hace ninguna factura.",
+        "purchase_invoice_exported": "Un anexo mensual ya declaró la compra de esta factura. Anular la factura necesita una rectificación, que solo puede hacer quien administra los documentos fiscales de todas las tiendas."
       },
       "receiver": {
         "title": "Corregir el receptor del documento N.º {number}",

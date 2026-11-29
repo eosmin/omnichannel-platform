@@ -5,7 +5,9 @@ import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import {
   type CreateExcludedSubjectPurchaseBody,
-  createExcludedSubjectPurchaseSchema
+  createExcludedSubjectPurchaseSchema,
+  type VoidExcludedSubjectPurchaseBody,
+  voidExcludedSubjectPurchaseSchema
 } from '@platform/core/domain'
 import { HttpStatusCodes } from '@platform/core/errors'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
@@ -69,5 +71,23 @@ export class ExcludedSubjectPurchasesController {
     @Req() req: AuthenticatedRequest
   ): Promise<ExcludedSubjectPurchaseView> {
     return this.purchases.create(organization.id, body, actorOf(user, store, req))
+  }
+
+  // Voids a record (D20b-3): final, with a reason of a closed list. A record an exported annex held also needs a rectification and the fiscal
+  // permission of every store (checked by the service). HIGH-impact: the interface asks before it sends this
+  @RequirePermissions(Permissions.FINANCE_MANAGE_PURCHASES)
+  @NoStore()
+  @Post(ApiRoutes.excludedSubjectPurchases.void(':id'))
+  @HttpCode(HttpStatusCodes.OK)
+  voidRecord(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: ResolvedTenant['store'],
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ZodValidationPipe(idSchema)) id: string,
+    @Body(new ZodValidationPipe(voidExcludedSubjectPurchaseSchema))
+    body: VoidExcludedSubjectPurchaseBody,
+    @Req() req: AuthenticatedRequest
+  ): Promise<ExcludedSubjectPurchaseView> {
+    return this.purchases.voidRecord(organization.id, id, body, actorOf(user, store, req))
   }
 }

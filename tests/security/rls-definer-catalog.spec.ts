@@ -18,6 +18,9 @@ const TRIGGER = 'trigger'
 const DEFINER_FUNCTIONS: Readonly<Record<string, readonly string[] | typeof TRIGGER>> = {
   // finance ledger: write as the owner of the tables on behalf of the triggers
   advance_finance_head: TRIGGER,
+  // the code of the electronic document a record of a purchase from an excluded subject holds (D20b-3): a trigger writes the table, nobody else
+  hold_excluded_subject_document_code: TRIGGER,
+  release_excluded_subject_document_code: TRIGGER,
   apply_journal_line_to_balance: TRIGGER,
   // the purge of the audit trail: the worker only
   purge_audit_logs: [WORKER],

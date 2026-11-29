@@ -111,7 +111,7 @@ export class TenantWebhooksService {
             storeId,
             url: body.url,
             events: body.events,
-            secret: this.cipher.seal(
+            secret: this.cipher.sealBindable(
               { secret },
               sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, id)
             ),
@@ -182,7 +182,7 @@ export class TenantWebhooksService {
       return tx.webhook.update({
         where: { id: webhookId },
         data: {
-          secret: this.cipher.seal(
+          secret: this.cipher.sealBindable(
             { secret },
             sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, webhookId)
           )

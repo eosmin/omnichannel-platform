@@ -5,7 +5,7 @@ import type { Queue } from 'bullmq'
 import { PinoLogger } from 'nestjs-pino'
 
 import { PrismaService } from '@platform/core/database'
-import { CredentialsReseal, SEALED_BINDING_SWEEP_ENABLED } from '@platform/core/domain'
+import { CredentialsReseal, SEALED_BINDING_ENABLED } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
 import {
   JobNames,
@@ -23,7 +23,7 @@ import { LeaderLockService } from './leader-lock.service'
 const LOCK_SECONDS = 600
 const DAY_LENGTH = 10 // "2026-11-12" in an ISO date
 
-// Daily at 05:15 UTC, on one replica, with or without a previous key, and ONLY with `SEALED_BINDING_SWEEP_ENABLED` on (Step 7.3-S18): one job per organization that gives every value of a bound
+// Daily at 05:15 UTC, on one replica, with or without a previous key, and ONLY with `SEALED_BINDING_ENABLED` on (Step 7.3-S18): one job per organization that gives every value of a bound
 // sealed column the associated data that ties it to its row. An organization with nothing left to bind reads its bound columns and does no
 // writes. The job is the heavy-processing job, so a slow organization does not hold the lock of the schedule.
 @Injectable()
@@ -34,7 +34,7 @@ export class SealedBindingScheduler {
     private readonly heavyQueue: Queue<BindSealedValuesJob>,
     private readonly prisma: PrismaService,
     private readonly logger: PinoLogger,
-    @Inject(SEALED_BINDING_SWEEP_ENABLED) private readonly enabled: boolean
+    @Inject(SEALED_BINDING_ENABLED) private readonly enabled: boolean
   ) {
     this.logger.setContext(SealedBindingScheduler.name)
   }
