@@ -3024,10 +3024,27 @@ model ExcludedSubjectSellerIndexMark {
   settleReason   String?   @map("settle_reason")
   settledKeyId   String?   @map("settled_key_id") // the index key the decision was taken under: a rotation makes it stale
 
-  purchase ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+  purchase  ExcludedSubjectPurchase              @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+  decisions ExcludedSubjectSellerIndexDecision[]
 
   @@id([organizationId, purchaseId])
   @@map("excluded_subject_seller_index_marks")
+}
+
+// Every decision about an unreadable seller, kept (the mark holds only the last one). Append-only, written only by `fiscal_settle_unreadable_seller`.
+model ExcludedSubjectSellerIndexDecision {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  purchaseId     String   @map("purchase_id")
+  keyId          String   @map("key_id")
+  reason         String
+  decidedBy      String   @map("decided_by")
+  decidedAt      DateTime @map("decided_at")
+
+  mark ExcludedSubjectSellerIndexMark @relation(fields: [organizationId, purchaseId], references: [organizationId, purchaseId], onDelete: Restrict)
+
+  @@index([organizationId, purchaseId, decidedAt], map: "excluded_subject_seller_index_decisions_mark_idx")
+  @@map("excluded_subject_seller_index_decisions")
 }
 
 // The electronic document a record that stands holds (D20b-3): the constraint that keeps it on one record. Written by two triggers (a record holds its

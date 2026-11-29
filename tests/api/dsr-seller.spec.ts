@@ -704,9 +704,11 @@ describe('The data requests of the seller of a purchase from an excluded subject
       await client.connect()
       try {
         await client.query('BEGIN')
+        // The history of the decisions (a table that points at the marks) makes Postgres refuse a TRUNCATE of a referenced table before any
+        // trigger runs (0A000, feature not supported): refused either way, and the trigger stays as the second wall
         await expect(
           client.query('TRUNCATE TABLE excluded_subject_seller_index_marks')
-        ).rejects.toThrow(IMMUTABLE)
+        ).rejects.toMatchObject({ code: '0A000' })
       } finally {
         await client.query('ROLLBACK').catch(() => undefined)
         await client.end()
