@@ -59,7 +59,14 @@ export const settleUnreadableSellerSchema = z.strictObject({
 export type SettleUnreadableSellerBody = z.infer<typeof settleUnreadableSellerSchema>
 
 export const DsrSellerResourceTypes = {
+  // The request for a seller's data (audit rows name it, never the seller)
+  REQUEST: 'dsr_seller_request',
   SELLER_INDEX_MARK: 'excluded_subject_seller_index_mark'
+} as const
+
+// The unique index that allows one open request per seller (the migration of the request): a violation of it is an open request
+export const DsrSellerIndexNames = {
+  OPEN_REQUEST_OF_SELLER: 'uq_dsr_seller_open'
 } as const
 
 // What the retained-records summary of a closed seller request says (legal basis and end of retention are an INFERENCE of the project, written

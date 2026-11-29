@@ -292,13 +292,14 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     expired: z.boolean()
   }),
   // A sale document disagrees with its entry: the organization, one document and how many
-  [Events.FISCAL_SELLER_INDEX_UNREADABLE]: z.object({
-    organizationId: id,
-    count: z.number().int().min(1)
-  }),
   [Events.FISCAL_ENTRY_MISMATCH]: z.object({
     organizationId: id,
     documentId: id,
+    count: z.number().int().min(1)
+  }),
+  // The sellers the nightly index cannot read and nobody has settled: the organization and how many, never who
+  [Events.FISCAL_SELLER_INDEX_UNREADABLE]: z.object({
+    organizationId: id,
     count: z.number().int().min(1)
   }),
   // A contingency needs a person: the organization, the contingency and what happened

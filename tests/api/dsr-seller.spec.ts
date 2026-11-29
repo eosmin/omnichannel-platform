@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { INestApplication } from '@nestjs/common'
+import pg from 'pg'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
@@ -11,7 +12,7 @@ import {
   sellerDocumentHash
 } from '@platform/core/compliance'
 import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
-import type { OwnerClient } from '@platform/core/database-testing'
+import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
 import { DAY_MS, DsrStatus, DsrType, retentionEndsOn } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 
@@ -529,6 +530,42 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(codeOf((await close(id)).body)).toBe(ErrorCodes.DSR_ALREADY_COMPLETED)
     })
 
+    it('refuses every decision on a request that ended, and settles a race between an approval and a rejection', async () => {
+      const rejected = await inReview()
+      expect((await reject(rejected.id)).status).toBe(OK)
+      const completed = await inReview()
+      expect((await approve(completed.id, secondAdmin)).status).toBe(OK)
+      expect((await close(completed.id, secondAdmin)).status).toBe(OK)
+      for (const ended of [rejected.id, completed.id]) {
+        for (const answer of [
+          await approve(ended, secondAdmin),
+          await reject(ended),
+          await close(ended, secondAdmin)
+        ]) {
+          expect(answer.status).toBe(CONFLICT)
+          expect(codeOf(answer.body)).toBe(ErrorCodes.DSR_ALREADY_COMPLETED)
+        }
+      }
+      const status = async (id: string): Promise<string> =>
+        (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })).status
+      expect(await status(rejected.id)).toBe(DsrStatus.REJECTED)
+      expect(await status(completed.id)).toBe(DsrStatus.COMPLETED)
+
+      // Approval and rejection at the same time: the row is locked, so they take turns. The request always ends rejected; an approval that
+      // came second is refused, and one that came first is the one the rejection then ends
+      const raced = await inReview()
+      const [approval, rejection] = await Promise.all([
+        approve(raced.id, secondAdmin),
+        reject(raced.id)
+      ])
+      expect(rejection.status).toBe(OK)
+      expect([OK, CONFLICT]).toContain(approval.status)
+      const after = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: raced.id } })
+      expect(after.status).toBe(DsrStatus.REJECTED)
+      expect(after.sellerDocumentHash).toBeNull()
+      expect(after.completedAt).not.toBeNull()
+    })
+
     it('lists and reads the requests of the organization, filtered by state', async () => {
       const { id } = await inReview()
       const listed = await asAdmin().get(
@@ -539,6 +576,40 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect((await asAdmin().get(`${ApiRoutes.compliance.dsrSeller}?type=erasure`)).status).toBe(
         BAD_REQUEST
       )
+    })
+  })
+
+  describe('the marks of the seller index are written by the functions and by nothing else', () => {
+    it('gives the applications no INSERT, UPDATE, DELETE or TRUNCATE on the table, only the read', async () => {
+      const allowed = async (role: string, privilege: string): Promise<boolean> =>
+        (
+          await owner.$queryRaw<{ allowed: boolean }[]>`
+            SELECT has_table_privilege(${role}, 'excluded_subject_seller_index_marks', ${privilege}) AS allowed`
+        )[0]?.allowed === true
+      for (const role of [DatabaseRoles.APP, DatabaseRoles.WORKER]) {
+        expect(await allowed(role, 'SELECT')).toBe(true)
+        for (const privilege of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+          expect(await allowed(role, privilege)).toBe(false)
+        }
+      }
+    })
+
+    it('answers 42501 to a direct write as the role of the api, in the context of its own organization', async () => {
+      const client = new pg.Client({ connectionString: connectionUrls().app })
+      await client.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query("SELECT set_config('app.organization_ids', $1, true)", [ctx.orgA.id])
+        await expect(
+          client.query(
+            `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code) VALUES ($1, $2, 'key_mismatch')`,
+            [ctx.orgA.id, randomUUID()]
+          )
+        ).rejects.toMatchObject({ code: '42501' })
+      } finally {
+        await client.query('ROLLBACK').catch(() => undefined)
+        await client.end()
+      }
     })
   })
 

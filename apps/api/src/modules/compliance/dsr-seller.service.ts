@@ -7,6 +7,7 @@ import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import {
   ComplianceConfig,
+  DsrRejectionReasons,
   LegalBases,
   SELLER_INDEX_KEY,
   type SellerIndexKey,
@@ -17,7 +18,9 @@ import { isUniqueViolationOf, PrismaService, type PrismaTransaction } from '@pla
 import {
   type CreateDsrSellerRequestBody,
   DAY_MS,
+  DsrSellerIndexNames,
   DsrSellerLimits,
+  DsrSellerResourceTypes,
   DsrSellerRetention,
   DsrStatus,
   DsrType,
@@ -36,9 +39,6 @@ import { lockScope } from '../finance/finance.support'
 import type { Actor } from '../tenancy'
 
 import type { DsrDecisionBody } from './compliance.schemas'
-
-// The resource type of the audit rows of these requests: the request, never the seller
-export const DSR_SELLER_RESOURCE = 'dsr_seller_request'
 
 const TYPE = DsrType.EXCLUDED_SUBJECT_SELLER
 const ENDED: readonly string[] = [DsrStatus.COMPLETED, DsrStatus.REJECTED, DsrStatus.CANCELLED]
@@ -254,7 +254,7 @@ export class DsrSellerService {
       })
       .catch((error: unknown) => {
         // The lock above makes this rare (two keys at once); when it happens it is the same answer as the open request
-        if (isUniqueViolationOf(error, 'uq_dsr_seller_open')) {
+        if (isUniqueViolationOf(error, DsrSellerIndexNames.OPEN_REQUEST_OF_SELLER)) {
           throw resourceConflict('a request for this seller is already open', {
             conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
           })
@@ -267,7 +267,7 @@ export class DsrSellerService {
         actor: { userId: actor.userId },
         organizationId,
         storeId: actor.storeId,
-        resourceType: DSR_SELLER_RESOURCE,
+        resourceType: DsrSellerResourceTypes.REQUEST,
         // No data of the seller, and no id: there is no request
         metadata: {},
         ipAddress: actor.ipAddress,
@@ -284,7 +284,7 @@ export class DsrSellerService {
       actor: { userId: actor.userId },
       organizationId,
       storeId: actor.storeId,
-      resourceType: DSR_SELLER_RESOURCE,
+      resourceType: DsrSellerResourceTypes.REQUEST,
       resourceId: outcome.view.id,
       // Counts only: never the number, the name, the hash or the proof of identity
       metadata: { purchases: outcome.purchases, indexGaps: outcome.gaps },
@@ -400,7 +400,7 @@ export class DsrSellerService {
         data: {
           status: DsrStatus.REJECTED,
           sellerPurchaseIds: [],
-          rejectionReason: 'reviewer_decision',
+          rejectionReason: DsrRejectionReasons.REVIEWER_DECISION,
           notes: body.reason,
           reviewedBy: actor.userId,
           reviewedAt: now,
@@ -501,7 +501,7 @@ export class DsrSellerService {
       actor: { userId: actor.userId },
       organizationId,
       storeId: actor.storeId,
-      resourceType: DSR_SELLER_RESOURCE,
+      resourceType: DsrSellerResourceTypes.REQUEST,
       resourceId: view.id,
       metadata: { type: TYPE, ...metadata },
       ipAddress: actor.ipAddress,
