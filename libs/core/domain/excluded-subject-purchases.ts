@@ -86,7 +86,9 @@ export const ExcludedSubjectConflicts = {
 // rectification of a purchase document, and `correction`: voided to capture the record again, right
 export const ExcludedSubjectVoidReasons = {
   ...PurchaseRectificationReasons,
-  CORRECTION: 'correction'
+  CORRECTION: 'correction',
+  // The operation was rescinded (the authority's own kind of invalidation for it): the record of why a purchase no longer stands
+  OPERATION_RESCINDED: 'operation_rescinded'
 } as const
 export type ExcludedSubjectVoidReason =
   (typeof ExcludedSubjectVoidReasons)[keyof typeof ExcludedSubjectVoidReasons]

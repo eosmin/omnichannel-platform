@@ -2504,6 +2504,24 @@ const resources: IsolationResource[] = [
         where: { id, reason: 'correction', voidedBy: 'isolation-suite' }
       })) === 1
   },
+  // The code a record that stands holds (D20b-3): the organization's, fed by triggers; no route reads it alone, it is read through its record
+  {
+    name: 'excludedSubjectDocumentCode',
+    create: async (owner, { storeId }) => {
+      const made = await createExcludedPurchaseOf(owner, storeId)
+      const organizationId = await organizationOfStore(owner, storeId)
+      const code = `ISO-${randomUUID()}`
+      const row = await owner.excludedSubjectDocumentCode.create({
+        data: { organizationId, generationCode: code, purchaseId: made.id }
+      })
+      purchaseOfExcludedLine.set(code, made.id)
+      return { id: row.generationCode }
+    },
+    scope: 'organization',
+    readPath: id => ApiRoutes.excludedSubjectPurchases.byId(purchaseOfExcludedLine.get(id) ?? id),
+    untouched: async (owner, id) =>
+      (await owner.excludedSubjectDocumentCode.count({ where: { generationCode: id } })) === 1
+  },
   {
     name: 'purchaseReceiptLine',
     create: async (owner, { storeId }) => ({

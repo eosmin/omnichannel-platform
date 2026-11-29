@@ -19,7 +19,7 @@ BEGIN
   END IF;
 END $$;
 -- The uniqueness of the code goes back to the partial index. Named only inside statements run when the table of the records exists, so a second
--- run (or one after the rollback of that table) is a no-op
+-- run (or one after the rollback of that table) is a no-op. The table of the codes and its triggers go first.
 DO $$
 DECLARE
   held boolean;
@@ -30,11 +30,13 @@ BEGIN
     IF held THEN
       RAISE EXCEPTION 'two records of an organization carry the same electronic document (one was voided and captured again): the unique index cannot be restored';
     END IF;
-    EXECUTE 'DROP TRIGGER IF EXISTS trg_excluded_subject_purchases_code_unique ON excluded_subject_purchases';
+    EXECUTE 'DROP TRIGGER IF EXISTS trg_excluded_subject_purchases_hold_code ON excluded_subject_purchases';
     EXECUTE 'CREATE UNIQUE INDEX IF NOT EXISTS "excluded_subject_purchases_organization_id_generation_code_key" ON "excluded_subject_purchases"("organization_id", "generation_code") WHERE "generation_code" IS NOT NULL';
   END IF;
 END $$;
-DROP FUNCTION IF EXISTS check_excluded_subject_purchase_code_unique();
+DROP TABLE IF EXISTS "excluded_subject_document_codes";
+DROP FUNCTION IF EXISTS hold_excluded_subject_document_code();
 DROP TABLE IF EXISTS "excluded_subject_purchase_voids";
+DROP FUNCTION IF EXISTS release_excluded_subject_document_code();
 DROP FUNCTION IF EXISTS forbid_excluded_subject_purchase_void_change();
 COMMIT;

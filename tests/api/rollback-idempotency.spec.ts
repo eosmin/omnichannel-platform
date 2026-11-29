@@ -315,6 +315,9 @@ describe('Rollbacks that are safe to run twice', () => {
           `SELECT to_regclass('pg_temp.excluded_subject_purchase_voids') AS found`
         )
       ).rows[0]?.found != null
+    const found = async (name: string): Promise<boolean> =>
+      (await client.query<{ found: string | null }>(`SELECT to_regclass($1) AS found`, [name]))
+        .rows[0]?.found != null
     const functions = async (): Promise<number> =>
       (
         await client.query(
@@ -352,8 +355,49 @@ describe('Rollbacks that are safe to run twice', () => {
         await client.query(sql)
         expect(await covered()).toBe(false)
         expect(await functions()).toBe(0)
+        expect(
+          (
+            await client.query(
+              `SELECT 1 FROM pg_proc WHERE proname IN ('hold_excluded_subject_document_code', 'release_excluded_subject_document_code')`
+            )
+          ).rowCount
+        ).toBe(0)
+        // The branch that gives the partial unique index of the code back (no code repeats here), and the table of the codes goes
+        expect(
+          (
+            await client.query(
+              `SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'excluded_subject_purchases'
+                 AND indexname = 'excluded_subject_purchases_organization_id_generation_code_key'`
+            )
+          ).rowCount
+        ).toBe(1)
+        expect(await found('excluded_subject_document_codes')).toBe(false)
         await client.query('SET LOCAL search_path = pg_temp')
         await client.query(sql)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('refuses to give the unique index back while two records carry the same electronic document, and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        // A temporary copy of the table of the records stands for the shared one (the suite never writes into it), with two records of one code
+        await client.query(
+          'CREATE TEMP TABLE excluded_subject_purchases (LIKE public.excluded_subject_purchases INCLUDING DEFAULTS)'
+        )
+        await client.query(
+          `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, document_series,
+             generation_code, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+           SELECT 'rb-r' || n, 'o', 'rb-k' || n, now(), '2', '\\x00', 'S', 'SAME-CODE', 1, 0, 0, '1', '2', '2', '1', 'u' FROM generate_series(1, 2) AS n`
+        )
+        await client.query('SAVEPOINT before_rollback')
+        await expect(client.query(sql)).rejects.toThrow(/same electronic document/u)
+        await client.query('ROLLBACK TO SAVEPOINT before_rollback')
+        expect(await covered()).toBe(true)
+        expect(await functions()).toBe(1)
+        expect(await found('excluded_subject_document_codes')).toBe(true)
       } finally {
         await client.query('ROLLBACK')
       }
@@ -605,6 +649,8 @@ describe('Rollbacks that are safe to run twice', () => {
       )
       // The items of the annex 5 constancia (20270226100000) point at the table too: its rollback goes first as well (with no constancia here, as above)
       // The voids of the records (20270227100000) point at the table too: its rollback goes first as well (with none here)
+      // The codes the records hold (20270227100000) point at the table too, and so do the voids: that rollback goes first (none here)
+      await client.query('DROP TABLE IF EXISTS excluded_subject_document_codes')
       await client.query('DROP TABLE IF EXISTS excluded_subject_purchase_voids')
       await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
       await client.query(sql)

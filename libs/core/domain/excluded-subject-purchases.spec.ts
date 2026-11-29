@@ -111,9 +111,15 @@ describe('createExcludedSubjectPurchaseSchema', () => {
 })
 
 describe('voidExcludedSubjectPurchaseSchema (D20b-3)', () => {
-  it('takes a reason of the closed list: the ones of a rectification and `correction`', () => {
+  it('takes a reason of the closed list: the ones of a rectification, `correction` and `operation_rescinded`', () => {
     expect([...EXCLUDED_SUBJECT_VOID_REASONS].sort()).toEqual(
-      ['accountant_instruction', 'correction', 'data_entry_error', 'supplier_correction'].sort()
+      [
+        'accountant_instruction',
+        'correction',
+        'data_entry_error',
+        'operation_rescinded',
+        'supplier_correction'
+      ].sort()
     )
     for (const reason of EXCLUDED_SUBJECT_VOID_REASONS) {
       expect(voidExcludedSubjectPurchaseSchema.safeParse({ reason }).success).toBe(true)

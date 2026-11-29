@@ -367,6 +367,8 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
     await tx.supplierPayment.deleteMany({ where })
     // The items of the constancia of the annex 5 name the records: they go first
     await tx.fiscalAnnexExportPurchaseItem.deleteMany({ where })
+    // The codes the records hold name the records: they go first
+    await tx.excludedSubjectDocumentCode.deleteMany({ where })
     // The void of a record names the record: it goes before it
     await tx.excludedSubjectPurchaseVoid.deleteMany({ where })
     await tx.excludedSubjectPurchaseLine.deleteMany({ where })

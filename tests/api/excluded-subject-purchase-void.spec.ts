@@ -265,6 +265,10 @@ describe('Voiding a record of a purchase from an excluded subject (D20b-3)', () 
       })
       expect(replay.status).toBe(OK)
       expect((replay.body as RecordBody).void?.voidedAt).toBe(body.void?.voidedAt)
+      // The answer of the replay opens no more of the seller than the normal read of the record: the same mask, nothing else
+      const read = await asAdminA().get(ApiRoutes.excludedSubjectPurchases.byId(id))
+      expect(read.status).toBe(OK)
+      expect(replay.body).toEqual(read.body)
       const again = await voidIt(ctx.adminA, ctx.storeA, id)
       expect(again.status).toBe(CONFLICT)
       expect(errorOf(again).metadata?.conflict).toBe(ExcludedSubjectConflicts.RECORD_VOIDED)
@@ -314,28 +318,69 @@ describe('Voiding a record of a purchase from an excluded subject (D20b-3)', () 
       expect((await voidIt(ctx.adminA, ctx.storeA, (first.body as RecordBody).id)).status).toBe(OK)
       const again = await make(`k${randomUUID().replaceAll('-', '')}`)
       expect(again.status).toBe(CREATED)
-      // And the database holds the same rule for a statement that does not go through the service
-      await expect(
-        owner.excludedSubjectPurchase.create({
-          data: {
-            organizationId: ctx.orgA.id,
-            clientKey: `k${randomUUID()}`,
-            purchasedOn: new Date(),
-            sellerDocumentType: '2',
-            sellerEncrypted: Buffer.from('x'),
-            documentSeries: SEAL,
-            generationCode: code,
-            amountCents: 100,
-            vatWithheldCents: 0,
-            incomeTaxWithheldCents: 0,
-            operationType: '1',
-            expenseClass: '2',
-            sector: '2',
-            costType: '1',
-            createdBy: ctx.adminA.id
-          }
-        })
-      ).rejects.toThrow()
+    })
+
+    // The code of generation is held by a constraint of the database (a table the triggers feed), not by the service alone: two writers that
+    // never meet the service cannot both commit it (the second waits for the first and fails with a unique violation), and a voided record gives
+    // it up. The service still takes a named lock on the code only to answer a clean 409 before it reaches the constraint
+    it('holds the electronic document on one record that stands, whoever writes it and however many write at once', async () => {
+      const code = randomUUID().toUpperCase()
+      const one = new pg.Client({ connectionString: connectionUrls().owner })
+      const two = new pg.Client({ connectionString: connectionUrls().owner })
+      await Promise.all([one.connect(), two.connect()])
+      // The sealed seller of any record of the organization has the shape the table asks for: it is copied, never opened
+      await record()
+      const write = async (client: pg.Client): Promise<string> => {
+        const id = randomUUID()
+        await client.query(
+          `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, document_series,
+             generation_code, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+           SELECT $1, $2, $3, now(), '2', (SELECT seller_encrypted FROM excluded_subject_purchases WHERE organization_id = $2 LIMIT 1), $4, $5, 1000, 0, 0, '1', '2', '2', '1', $6`,
+          [id, ctx.orgA.id, `k${randomUUID()}`, SEAL, code, ctx.adminA.id]
+        )
+        await client.query(
+          `INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
+           VALUES ($1, $2, $3, 1, 'goods', 'goods', 1000)`,
+          [randomUUID(), ctx.orgA.id, id]
+        )
+        return id
+      }
+      try {
+        await one.query('BEGIN')
+        await two.query('BEGIN')
+        const first = await write(one)
+        // The second is on the line: it waits for the first to end, and fails when it does
+        const second = write(two).then(
+          () => 'written',
+          (error: { code?: string }) => error.code ?? 'failed'
+        )
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          const waiting = await owner.$queryRaw<
+            { n: bigint }[]
+          >`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted`
+          if (Number(waiting[0]?.n ?? 0) >= 1) break
+          await sleep(50)
+        }
+        await one.query('COMMIT')
+        expect(await second).toBe('23505')
+        await two.query('ROLLBACK')
+        // A voided record gives the code up: the right one is written, and then it is held again
+        expect((await voidIt(ctx.adminA, ctx.storeA, first)).status).toBe(OK)
+        await two.query('BEGIN')
+        const third = await write(two)
+        await two.query('COMMIT')
+        expect(third).not.toBe(first)
+        expect(
+          await owner.$queryRaw<
+            { purchase_id: string }[]
+          >`SELECT purchase_id FROM excluded_subject_document_codes WHERE organization_id = ${ctx.orgA.id} AND generation_code = ${code}`
+        ).toEqual([{ purchase_id: third }])
+        await two.query('BEGIN')
+        await expect(write(two)).rejects.toMatchObject({ code: '23505' })
+        await two.query('ROLLBACK')
+      } finally {
+        await Promise.all([one.end(), two.end()])
+      }
     })
 
     it('takes a reason of the closed list and nothing else', async () => {
@@ -360,6 +405,36 @@ describe('Voiding a record of a purchase from an excluded subject (D20b-3)', () 
       expect(await owner.excludedSubjectPurchaseVoid.count({ where: { purchaseId: id } })).toBe(0)
       // The one with only the permission over the purchases may void a record that no export held
       expect((await voidIt(noFiscal, ctx.storeA, id)).status).toBe(OK)
+    })
+
+    it('keeps the privileges of the void: the application role adds and reads only, the worker reads only, and nobody empties it', async () => {
+      const can = async (role: string, privilege: string): Promise<boolean> =>
+        (
+          await owner.$queryRaw<
+            { ok: boolean }[]
+          >`SELECT has_table_privilege(${role}, 'excluded_subject_purchase_voids', ${privilege}) AS ok`
+        )[0]?.ok === true
+      expect(await can('platform_app', 'SELECT')).toBe(true)
+      expect(await can('platform_app', 'INSERT')).toBe(true)
+      for (const privilege of ['UPDATE', 'DELETE', 'TRUNCATE']) {
+        expect(await can('platform_app', privilege)).toBe(false)
+        expect(await can('platform_worker', privilege)).toBe(false)
+      }
+      expect(await can('platform_worker', 'SELECT')).toBe(true)
+      expect(await can('platform_worker', 'INSERT')).toBe(false)
+      // The table of the codes is changed by the two triggers and by nobody else
+      for (const privilege of ['UPDATE', 'TRUNCATE']) {
+        expect(
+          (
+            await owner.$queryRaw<
+              { ok: boolean }[]
+            >`SELECT has_table_privilege('platform_app', 'excluded_subject_document_codes', ${privilege}) AS ok`
+          )[0]?.ok
+        ).toBe(false)
+      }
+      await expect(
+        owner.$executeRawUnsafe('TRUNCATE excluded_subject_purchase_voids')
+      ).rejects.toThrow(/EXCLUDED_SUBJECT_PURCHASE_VOID_IMMUTABLE/u)
     })
 
     it('is append-only for the owner of the table too, one per record, and of a closed list in the database as well', async () => {

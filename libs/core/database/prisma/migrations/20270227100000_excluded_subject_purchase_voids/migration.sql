@@ -12,7 +12,7 @@ CREATE TABLE "excluded_subject_purchase_voids" (
 
     CONSTRAINT "excluded_subject_purchase_voids_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "chk_excluded_subject_purchase_voids_reason" CHECK (
-      "reason" IN ('data_entry_error', 'supplier_correction', 'accountant_instruction', 'correction')
+      "reason" IN ('data_entry_error', 'supplier_correction', 'accountant_instruction', 'correction', 'operation_rescinded')
     )
 );
 
@@ -44,26 +44,54 @@ CREATE TRIGGER trg_excluded_subject_purchase_voids_no_truncate BEFORE TRUNCATE O
   FOR EACH STATEMENT EXECUTE FUNCTION forbid_excluded_subject_purchase_void_change();
 
 -- The electronic document of a record is on ONE record of the organization (it would be declared twice), but a voided record gives its document up:
--- the right record is captured again with the same code. A partial unique index cannot see the table of the voids, so the uniqueness is a
--- trigger on insert (the service takes a named lock on the code first, so two captures do not both pass) and the index of 20270215100000 goes.
+-- the right record is captured again with the same code. A partial unique index cannot see the table of the voids (and the record is immutable, so
+-- it carries no mark), and a trigger that only checks cannot stop two inserts that run at the same time. So the uniqueness is a REAL constraint on a
+-- table of its own, `excluded_subject_document_codes`: one row per code that a record that stands holds. A trigger adds the row when the record is
+-- written and another removes it when the record is voided, so no way of writing (the service, a script, SQL) can skip them, and two concurrent
+-- inserts of the same code cannot both commit (the second waits for the first and then fails with a unique violation).
+CREATE TABLE "excluded_subject_document_codes" (
+    "organization_id" TEXT NOT NULL,
+    "generation_code" TEXT NOT NULL,
+    "purchase_id" TEXT NOT NULL,
+
+    CONSTRAINT "excluded_subject_document_codes_pkey" PRIMARY KEY ("organization_id", "generation_code")
+);
+CREATE UNIQUE INDEX "excluded_subject_document_codes_purchase_key" ON "excluded_subject_document_codes"("organization_id", "purchase_id");
+ALTER TABLE "excluded_subject_document_codes" ADD CONSTRAINT "excluded_subject_document_codes_organization_id_fkey"
+    FOREIGN KEY ("organization_id") REFERENCES "organizations"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "excluded_subject_document_codes" ADD CONSTRAINT "excluded_subject_document_codes_purchase_fkey"
+    FOREIGN KEY ("organization_id", "purchase_id") REFERENCES "excluded_subject_purchases"("organization_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- What the records hold today (none is voided yet): the index that guaranteed it goes after
+INSERT INTO excluded_subject_document_codes (organization_id, generation_code, purchase_id)
+SELECT organization_id, generation_code, id FROM excluded_subject_purchases WHERE generation_code IS NOT NULL;
 DROP INDEX IF EXISTS "excluded_subject_purchases_organization_id_generation_code_key";
 
-CREATE FUNCTION check_excluded_subject_purchase_code_unique() RETURNS trigger
+-- The application role adds and removes the rows through the two triggers (they run as the one who writes); nobody changes or empties the table
+REVOKE UPDATE, TRUNCATE ON TABLE excluded_subject_document_codes FROM platform_app, platform_worker;
+REVOKE INSERT, DELETE ON TABLE excluded_subject_document_codes FROM platform_worker;
+
+CREATE FUNCTION hold_excluded_subject_document_code() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public, pg_temp AS $$
 BEGIN
-  IF NEW.generation_code IS NOT NULL AND EXISTS (
-    SELECT 1 FROM excluded_subject_purchases p
-    WHERE p.organization_id = NEW.organization_id AND p.generation_code = NEW.generation_code AND p.id <> NEW.id
-      AND NOT EXISTS (
-        SELECT 1 FROM excluded_subject_purchase_voids v WHERE v.organization_id = p.organization_id AND v.purchase_id = p.id)
-  ) THEN
-    RAISE EXCEPTION 'EXCLUDED_SUBJECT_GENERATION_CODE_IN_USE: the electronic document is on another record of the organization' USING ERRCODE = '23505';
-  END IF;
+  INSERT INTO excluded_subject_document_codes (organization_id, generation_code, purchase_id)
+  VALUES (NEW.organization_id, NEW.generation_code, NEW.id);
   RETURN NEW;
 END $$;
 
-CREATE TRIGGER trg_excluded_subject_purchases_code_unique BEFORE INSERT ON excluded_subject_purchases
-  FOR EACH ROW EXECUTE FUNCTION check_excluded_subject_purchase_code_unique();
+CREATE FUNCTION release_excluded_subject_document_code() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp AS $$
+BEGIN
+  DELETE FROM excluded_subject_document_codes WHERE organization_id = NEW.organization_id AND purchase_id = NEW.purchase_id;
+  RETURN NEW;
+END $$;
 
+CREATE TRIGGER trg_excluded_subject_purchases_hold_code AFTER INSERT ON excluded_subject_purchases
+  FOR EACH ROW WHEN (NEW.generation_code IS NOT NULL) EXECUTE FUNCTION hold_excluded_subject_document_code();
+CREATE TRIGGER trg_excluded_subject_purchase_voids_release_code AFTER INSERT ON excluded_subject_purchase_voids
+  FOR EACH ROW EXECUTE FUNCTION release_excluded_subject_document_code();
+
+SELECT rls_apply_policy('excluded_subject_document_codes', 'organization');
 SELECT rls_apply_policy('excluded_subject_purchase_voids', 'organization');

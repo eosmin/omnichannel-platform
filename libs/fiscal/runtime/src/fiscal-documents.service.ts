@@ -4008,7 +4008,9 @@ export class FiscalDocumentsService {
 
   // The invoice of an excluded subject whose RECORD an exported annex held (with or without this invoice in it: the record was declared) is
   // invalidated with a rectification: the months are named in the refusal, which changes nothing (no claim, no state). The check of who may
-  // rectify runs only when an export held the record. Returns the months, for the audit row.
+  // rectify runs only when an export held the record. Returns the months, for the audit row. The months are built as `monthsOf` of the api
+  // (apps/api/.../fiscal-rectifier.ts) builds them: a library cannot import the api, keep the two alike. Only the items that went INTO a file
+  // (`included`) count here: a voided record is never in the file and never has an invoice that stands, so it cannot reach this check.
   private async assertInvoiceRectified(
     tx: PrismaTransaction,
     organizationId: string,
