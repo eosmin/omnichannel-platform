@@ -267,17 +267,28 @@ export class DsrSellerService {
       throw error
     })
     if (outcome === null) {
-      this.audit.log({
-        action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
-        actor: { userId: actor.userId },
-        organizationId,
-        storeId: actor.storeId,
-        resourceType: DsrSellerResourceTypes.REQUEST,
-        // No data of the seller, and no id: there is no request
-        metadata: {},
-        ipAddress: actor.ipAddress,
-        userAgent: actor.userAgent
-      })
+      // The request ends in a 404, which rolls back the transaction of the request and with it an entry written inside it: this one is written
+      // in a transaction of its own, so the attempt stays on record (no data of the seller, no id: there is no request)
+      await this.prisma.detachedTenantTransaction(
+        {
+          storeIds: [actor.storeId],
+          organizationIds: [organizationId],
+          userId: actor.userId
+        },
+        () => {
+          this.audit.log({
+            action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
+            actor: { userId: actor.userId },
+            organizationId,
+            storeId: actor.storeId,
+            resourceType: DsrSellerResourceTypes.REQUEST,
+            metadata: {},
+            ipAddress: actor.ipAddress,
+            userAgent: actor.userAgent
+          })
+          return Promise.resolve()
+        }
+      )
       throw new PlatformException(
         ErrorCodes.DSR_SELLER_NOT_FOUND,
         'no purchase of that seller',
