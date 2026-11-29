@@ -7951,7 +7951,8 @@
           "operationType": "Type of operation (code)",
           "expenseClass": "Class of the cost or expense (code)",
           "sector": "Sector (code)",
-          "costType": "Type of cost or expense (code)"
+          "costType": "Type of cost or expense (code)",
+          "choose": "Choose an option"
         },
         "lines": {
           "legend": "Concept {n}",

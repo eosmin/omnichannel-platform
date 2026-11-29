@@ -3,7 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react'
 
-import { ExcludedSubjectLimits, PurchaseLimits } from '@platform/core/domain'
+import { ExcludedSubjectLimits } from '@platform/core/domain'
 
 import { excludedSubjectRefusalOf } from '../../lib/finance/excluded-subject-error'
 import {
@@ -19,14 +19,17 @@ import {
   problemsOf,
   vatCentsOf
 } from '../../lib/finance/excluded-subject-form'
+import { PurchaseCodedFields } from '../../lib/finance/purchase-catalogs'
 import { useCreateExcludedSubjectPurchase } from '../../lib/finance/use-excluded-subject-purchases'
 import { useMoney } from '../../lib/finance/use-money'
+import { usePurchaseProvider } from '../../lib/finance/use-purchase-provider'
 import { useUnsavedChanges } from '../../lib/settings/unsaved-changes'
 import { useSubmitGuard } from '../../lib/submit-guard'
 import { toast } from '../../lib/toast'
 import { useErrorText } from '../../lib/use-error-text'
 import { Button } from '../ui/button'
 
+import { ExcludedSubjectCodedField } from './excluded-subject-coded-field'
 import { ExcludedSubjectLinesEditor } from './excluded-subject-lines-editor'
 import { TextField } from './fields'
 
@@ -39,6 +42,8 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
   const money = useMoney()
   const guard = useSubmitGuard()
   const create = useCreateExcludedSubjectPurchase(storeId)
+  // The lists the provider declares for the coded fields (none: the codes are typed)
+  const provider = usePurchaseProvider(storeId)
   const form = useRef<HTMLFormElement>(null)
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(new Date()))
   // The problems of the shape found when sending, and what the api refused: both go away with the next edit
@@ -126,8 +131,6 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
   const { totalCents, incomeTaxCents } = figuresOf(draft)
   const vatCents = vatCentsOf(draft.vatWithheld) ?? 0
   const busy = create.isPending
-  const codeHint = t('fields.codeHint')
-  const codeLength = PurchaseLimits.DOCUMENT_CODE_MAX_LENGTH
   const alertText = refusal !== null && refusal.field === null ? refusal.text : null
 
   return (
@@ -141,12 +144,11 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
     >
       <fieldset className="grid gap-3 sm:grid-cols-2" disabled={busy}>
         <legend className="mb-1 text-sm font-medium">{t('form.seller')}</legend>
-        <TextField
+        <ExcludedSubjectCodedField
+          provider={provider}
+          field={PurchaseCodedFields.SELLER_DOCUMENT_TYPE}
           label={t('fields.sellerDocumentType')}
           value={draft.sellerDocumentType}
-          hint={codeHint}
-          maxLength={codeLength}
-          inputMode="numeric"
           fieldName={Fields.SELLER_DOCUMENT_TYPE}
           problem={problemOf(Fields.SELLER_DOCUMENT_TYPE)}
           onChange={sellerDocumentType => set({ sellerDocumentType })}
@@ -216,42 +218,38 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
 
       <fieldset className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" disabled={busy}>
         <legend className="mb-1 text-sm font-medium">{t('form.classification')}</legend>
-        <TextField
+        <ExcludedSubjectCodedField
+          provider={provider}
+          field={PurchaseCodedFields.OPERATION_TYPE}
           label={t('fields.operationType')}
           value={draft.operationType}
-          hint={codeHint}
-          maxLength={codeLength}
-          inputMode="numeric"
           fieldName={Fields.OPERATION_TYPE}
           problem={problemOf(Fields.OPERATION_TYPE)}
           onChange={operationType => set({ operationType })}
         />
-        <TextField
+        <ExcludedSubjectCodedField
+          provider={provider}
+          field={PurchaseCodedFields.EXPENSE_CLASS}
           label={t('fields.expenseClass')}
           value={draft.expenseClass}
-          hint={codeHint}
-          maxLength={codeLength}
-          inputMode="numeric"
           fieldName={Fields.EXPENSE_CLASS}
           problem={problemOf(Fields.EXPENSE_CLASS)}
           onChange={expenseClass => set({ expenseClass })}
         />
-        <TextField
+        <ExcludedSubjectCodedField
+          provider={provider}
+          field={PurchaseCodedFields.SECTOR}
           label={t('fields.sector')}
           value={draft.sector}
-          hint={codeHint}
-          maxLength={codeLength}
-          inputMode="numeric"
           fieldName={Fields.SECTOR}
           problem={problemOf(Fields.SECTOR)}
           onChange={sector => set({ sector })}
         />
-        <TextField
+        <ExcludedSubjectCodedField
+          provider={provider}
+          field={PurchaseCodedFields.COST_TYPE}
           label={t('fields.costType')}
           value={draft.costType}
-          hint={codeHint}
-          maxLength={codeLength}
-          inputMode="numeric"
           fieldName={Fields.COST_TYPE}
           problem={problemOf(Fields.COST_TYPE)}
           onChange={costType => set({ costType })}

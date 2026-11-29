@@ -1,7 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common'
 
 import { FiscalContingencyLimits, FiscalPendingDocumentType } from '@platform/core/domain'
-import type { FiscalDocumentProvider, FiscalProviderManifest } from '@platform/fiscal/sdk'
+import {
+  FISCAL_PURCHASE_FIELDS,
+  type FiscalDocumentProvider,
+  type FiscalProviderManifest
+} from '@platform/fiscal/sdk'
 
 export const FISCAL_PROVIDERS = Symbol('FISCAL_PROVIDERS')
 
@@ -107,8 +111,20 @@ export class FiscalProviderRegistry {
           throw new Error(`the catalog ${name} of the fiscal provider ${provider.id} is not valid`)
         }
       }
+      // A coded field of a purchase the manifest names must be one of the SDK's: a misspelled one would be ignored by every screen in silence
+      const purchaseFields: readonly string[] = FISCAL_PURCHASE_FIELDS
+      if (
+        Object.keys(provider.manifest.purchaseFieldCatalogs ?? {}).some(
+          field => !purchaseFields.includes(field)
+        )
+      ) {
+        throw new Error(
+          `the fiscal provider ${provider.id} names a purchase field that does not exist`
+        )
+      }
       const referenced = [
         ...Object.values(provider.manifest.issuerFieldCatalogs ?? {}),
+        ...Object.values(provider.manifest.purchaseFieldCatalogs ?? {}),
         ...(provider.manifest.voidInputs?.identityCatalog === undefined
           ? []
           : [provider.manifest.voidInputs.identityCatalog])
