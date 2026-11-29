@@ -8,7 +8,7 @@ import {
   FiscalDocumentKind,
   FiscalDocumentStatus,
   FiscalLimits,
-  excludedSubjectInvoiceStamp
+  excludedSubjectInvoicesStamp
 } from '@platform/core/domain'
 import { resourceConflict } from '@platform/core/errors'
 import type { FiscalAnnexResult } from '@platform/fiscal/runtime'
@@ -198,15 +198,25 @@ export class FiscalAnnexConstancyService {
           status: true,
           voidClaimKey: true,
           voidEventCode: true,
+          replacesDocumentId: true,
           issuedAt: true
         }
       })
+      // Every live invoice of a record (its substitute made first stands beside the original for a while), so one made after the file was
+      // read changes the stamp and refuses the export
+      const livePerPurchase = new Map<string, typeof live>()
+      for (const document of live) {
+        if (document.purchaseId === null) continue
+        livePerPurchase.set(document.purchaseId, [
+          ...(livePerPurchase.get(document.purchaseId) ?? []),
+          document
+        ])
+      }
       const stamps = new Map(
-        live.flatMap(document =>
-          document.purchaseId === null
-            ? []
-            : [[document.purchaseId, excludedSubjectInvoiceStamp(document)] as const]
-        )
+        [...livePerPurchase].map(([purchaseId, group]) => [
+          purchaseId,
+          excludedSubjectInvoicesStamp(group)
+        ])
       )
       if (chunk.some(digest => (stamps.get(digest.purchaseId) ?? '-') !== digest.invoiceStamp)) {
         throw this.sourceChanged()

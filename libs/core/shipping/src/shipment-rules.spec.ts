@@ -28,6 +28,7 @@ import {
   mayRetryCreate,
   mayRetryVoid,
   nextPickupDate,
+  trackingUrlOf,
   orderBlockOf,
   rateServiceOf,
   wallClockOf
@@ -367,5 +368,48 @@ describe('rateServiceOf', () => {
         guide
       )
     ).toBeNull()
+  })
+})
+
+describe('trackingUrlOf', () => {
+  const hosts = ['track.example.com']
+
+  it('keeps an https link on a declared host or on a subdomain of it', () => {
+    expect(trackingUrlOf('https://track.example.com/g/1', hosts)).toBe(
+      'https://track.example.com/g/1'
+    )
+    expect(trackingUrlOf('https://eu.TRACK.example.com/g/1', hosts)).toBe(
+      'https://eu.track.example.com/g/1'
+    )
+    // Spaces and line breaks around or inside the text never reach a message
+    expect(trackingUrlOf(' https://track.example.com/g/\n1 ', hosts)).toBe(
+      'https://track.example.com/g/1'
+    )
+  })
+
+  it.each([
+    'https://evil.example.net/g/1',
+    'https://track.example.com.evil.net/g/1',
+    'https://eviltrack.example.com/g/1',
+    'https://track.example.com@evil.net/g/1',
+    'https://user:pw@track.example.com/g/1',
+    'https://track.example.com:8443/g/1',
+    'http://track.example.com/g/1',
+    'javascript:alert(1)',
+    'not a url',
+    ''
+  ])('drops %j', link => {
+    expect(trackingUrlOf(link, hosts)).toBeNull()
+  })
+
+  it('drops a link that is not text or is too long', () => {
+    expect(trackingUrlOf(42, hosts)).toBeNull()
+    expect(trackingUrlOf(null, hosts)).toBeNull()
+    expect(trackingUrlOf(`https://track.example.com/${'a'.repeat(500)}`, hosts)).toBeNull()
+  })
+
+  it('stores no link for a carrier that declares no host', () => {
+    expect(trackingUrlOf('https://track.example.com/g/1', undefined)).toBeNull()
+    expect(trackingUrlOf('https://track.example.com/g/1', [])).toBeNull()
   })
 })

@@ -427,6 +427,50 @@ describe('Rollbacks that are safe to run twice', () => {
     })
   })
 
+  // The rollback of the guard of a void against a live invoice (D20b-3) only drops two triggers and their functions: no row is touched. It runs twice,
+  // and after the rollback of the tables the triggers are on (their absence is what the second run and the order of the rollbacks rely on).
+  describe('20270301100000_excluded_subject_void_live_invoice_guard.rollback.sql', () => {
+    const sql = body('20270301100000_excluded_subject_void_live_invoice_guard.rollback.sql')
+    const guards = async (): Promise<{ triggers: number; functions: number }> => ({
+      triggers:
+        (
+          await client.query(
+            `SELECT 1 FROM pg_trigger WHERE NOT tgisinternal AND tgname IN ('trg_excluded_subject_purchase_voids_no_live_invoice', 'trg_fiscal_documents_no_invoice_of_voided_record')`
+          )
+        ).rowCount ?? -1,
+      functions:
+        (
+          await client.query(
+            `SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('guard_excluded_subject_void_live_invoice', 'guard_excluded_subject_invoice_of_voided_record')`
+          )
+        ).rowCount ?? -1
+    })
+
+    it('drops the two triggers and the two functions, and runs a second time on the result', async () => {
+      await client.query('BEGIN')
+      try {
+        expect(await guards()).toEqual({ triggers: 2, functions: 2 })
+        await client.query(sql)
+        expect(await guards()).toEqual({ triggers: 0, functions: 0 })
+        await client.query(sql)
+        expect(await guards()).toEqual({ triggers: 0, functions: 0 })
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('runs when the table of the voids is gone already (the rollback of the tables went first)', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('DROP TABLE public.excluded_subject_purchase_voids CASCADE')
+        await client.query(sql)
+        expect(await guards()).toEqual({ triggers: 0, functions: 0 })
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
   // The rollback of the hand delivery changes data: the rows recorded by hand go back to not sent, the second run finds none and does not fail
   // on the columns the first one dropped. Rows are written with the foreign keys off for the transaction (the owner), and never committed.
   it('20270208100000_fiscal_delivery_by_hand.rollback.sql puts the hand deliveries back, and runs a second time on the result', async () => {
@@ -587,6 +631,64 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(await namesPurchase('fiscal_document_guard')).toBe(false)
       expect(await namesPurchase('check_fiscal_document_scope')).toBe(false)
       expect(await orderRequired()).toBe(true)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
+  // The rollback of the substitute invoice of an excluded subject: with ONE such invoice (a purchase document that names the one it replaces) it
+  // refuses on purpose and changes nothing; with none it gives the check, the index and the scope trigger their former forms and runs a second
+  // time on the result. Rows are written with the triggers off for the transaction, never committed.
+  it('20270310100000_fiscal_purchase_replace_first.rollback.sql refuses while a substitute invoice exists, and runs twice when none does', async () => {
+    const sql = body('20270310100000_fiscal_purchase_replace_first.rollback.sql')
+    const hasIndex = async (name: string): Promise<boolean> =>
+      (await client.query('SELECT 1 FROM pg_indexes WHERE indexname = $1', [name])).rowCount === 1
+    const allowsSubstitute = async (): Promise<boolean> =>
+      (
+        await client.query<{ allows: boolean }>(
+          `SELECT pg_get_constraintdef(oid) LIKE '%purchase%' AS allows FROM pg_constraint WHERE conname = 'chk_fiscal_documents_replaces_only_sale'`
+        )
+      ).rows[0]?.allows === true
+    const indexDef = async (name: string): Promise<string> =>
+      (
+        await client.query<{ def: string }>(
+          'SELECT indexdef AS def FROM pg_indexes WHERE indexname = $1',
+          [name]
+        )
+      ).rows[0]?.def ?? ''
+    const triggerChecksSubstitute = async (): Promise<boolean> =>
+      (
+        await client.query<{ named: boolean }>(
+          `SELECT prosrc LIKE '%same purchase%' AS named FROM pg_proc WHERE proname = 'check_fiscal_document_scope'`
+        )
+      ).rows[0]?.named === true
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(true)
+      expect(await indexDef('uq_fiscal_documents_live_purchase')).toContain('replaces_document_id')
+      expect(await allowsSubstitute()).toBe(true)
+      expect(await triggerChecksSubstitute()).toBe(true)
+      await client.query('SAVEPOINT with_substitute')
+      await client.query(
+        `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, replaces_document_id, kind, sequence_number, document_type, status,
+           provider_id, environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
+         VALUES ('rb-doc-s', 'o', 's', NULL, 'rb-purchase', 'rb-doc-o', 'purchase', 987654324, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+      )
+      await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
+      await client.query('ROLLBACK TO SAVEPOINT with_substitute')
+      // Nothing was touched by the refusal
+      expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(true)
+      await client.query(sql)
+      expect(await hasIndex('uq_fiscal_documents_live_purchase_replacement')).toBe(false)
+      expect(await hasIndex('uq_fiscal_documents_live_purchase')).toBe(true)
+      // The index of the live invoice of a record has the predicate it had before the migration: it counts the substitutes too
+      expect(await indexDef('uq_fiscal_documents_live_purchase')).not.toContain(
+        'replaces_document_id'
+      )
+      expect(await allowsSubstitute()).toBe(false)
+      expect(await triggerChecksSubstitute()).toBe(false)
       await client.query(sql)
     } finally {
       await client.query('ROLLBACK')

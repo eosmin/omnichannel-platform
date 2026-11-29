@@ -102,6 +102,10 @@ export interface FakeCarrierCall {
 }
 
 // What a test reads to prove how many guides the carrier really made
+// The one host the fake carrier declares for its tracking links (TDD_17: a link elsewhere is dropped)
+export const FAKE_TRACKING_HOST = 'tracking.fake.invalid'
+const FAKE_TRACKING_BASE = `https://${FAKE_TRACKING_HOST}`
+
 export interface FakeCarrierState {
   guides: Map<string, FakeGuide>
   pickups: Map<string, { window: { date: string; from: string; to: string }; packageCount: number }>
@@ -121,6 +125,8 @@ export interface FakeCarrierState {
   // that many are in flight together, so the answer does not depend on how long anything takes. `gated` counts the ones that waited.
   gate: number
   gated: number
+  // The address the tracking link of a guide starts with; a test aims it at a host the carrier did not declare
+  trackingBase: string
 }
 
 export interface FakeCarrier {
@@ -240,7 +246,8 @@ export function buildFakeCarrier(options: FakeCarrierOptions = {}): FakeCarrier 
     inFlight: 0,
     peakInFlight: 0,
     gate: 0,
-    gated: 0
+    gated: 0,
+    trackingBase: FAKE_TRACKING_BASE
   }
   let sequence = 0
   let pickupSequence = 0
@@ -281,7 +288,7 @@ export function buildFakeCarrier(options: FakeCarrierOptions = {}): FakeCarrier 
       result: {
         guideNumber: guide.guideNumber,
         providerShipmentId: guide.providerShipmentId,
-        trackingUrl: `https://tracking.fake.invalid/${guide.guideNumber}`,
+        trackingUrl: `${state.trackingBase}/${guide.guideNumber}`,
         ...(options.reportsCost === false ? {} : { cost: { amountCents: 350, currency: 'USD' } }),
         label: labelFor(guide.guideNumber, params.labelFormat)
       }
@@ -339,6 +346,7 @@ export function buildFakeCarrier(options: FakeCarrierOptions = {}): FakeCarrier 
     capabilities,
     ...(options.connectFields === undefined ? {} : { connectFields: options.connectFields }),
     ...(options.feeSettings === undefined ? {} : { feeSettings: options.feeSettings }),
+    trackingHosts: [FAKE_TRACKING_HOST],
     ...(options.sharedSecret === true ? { webhookTrust: CarrierWebhookTrust.SHARED_SECRET } : {}),
     serviceCatalog: () => [
       { code: 'standard', label: 'Standard', defaultForNextDay: false },

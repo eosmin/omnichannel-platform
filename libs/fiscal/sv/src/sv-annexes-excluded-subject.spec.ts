@@ -303,6 +303,26 @@ describe('the annex of purchases from excluded subjects (annex 5, columns A to M
       expect(notices({ ...accepted, issuedAt: null } as never)).toBeUndefined()
     })
 
+    it('declares the seal and the code of the original while its substitute made first waits, and counts the record apart', () => {
+      const pending = { ...accepted, replacementPending: true }
+      const made = build([purchase({ ...bare, invoice: pending })])
+      // The row is the original's: the same cells as an invoice with no substitute
+      expect(rows([purchase({ ...bare, invoice: pending })])).toEqual(
+        rows([purchase({ ...bare, invoice: accepted })])
+      )
+      expect(made?.notices).toEqual({
+        [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_REPLACEMENT_PENDING]: 1
+      })
+      // Two records count two; a record with no substitute adds nothing; the month is never refused for it
+      expect(
+        build([
+          purchase({ ...bare, invoice: pending }),
+          purchase({ ...bare, purchaseId: 'p-002', invoice: pending }),
+          purchase({ ...bare, purchaseId: 'p-003', invoice: accepted })
+        ])?.notices
+      ).toEqual({ [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_REPLACEMENT_PENDING]: 2 })
+    })
+
     it('refuses the month when the accepted invoice has no readable seal or code, or a code that is not one', () => {
       for (const invoice of [
         { ...accepted, seal: null },

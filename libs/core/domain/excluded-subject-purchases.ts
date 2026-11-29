@@ -82,6 +82,15 @@ export const ExcludedSubjectConflicts = {
   RECORD_EXPORTED: 'purchase_record_exported'
 } as const
 
+// The markers of the rules that the database holds with triggers (D20b-3): the message of the error starts with them, and a caller that meets one
+// answers with the conflict of the same rule that its own check gives (never a 500)
+export const ExcludedSubjectDatabaseGuards = {
+  // A void of a record that has an invoice that is not voided
+  VOID_LIVE_INVOICE: 'EXCLUDED_SUBJECT_VOID_LIVE_INVOICE',
+  // An invoice for a record that was voided
+  INVOICE_OF_VOIDED_RECORD: 'EXCLUDED_SUBJECT_INVOICE_OF_VOIDED_RECORD'
+} as const
+
 // Why a record is voided (a closed list: no free text, which could carry personal data into the audit row and the table). The reasons of a
 // rectification of a purchase document, and `correction`: voided to capture the record again, right
 export const ExcludedSubjectVoidReasons = {

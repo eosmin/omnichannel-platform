@@ -118,6 +118,9 @@ export const FiscalAnnexNotices = {
   // A purchase whose seal and code come from its invoice `14` and whose invoice was made on another day than `purchasedOn`, the day the row
   // is declared under: the manual ties column D to the date of the document, so the accountant looks at them before loading the file
   EXCLUDED_SUBJECT_INVOICE_DATE_DIFFERS: 'excluded_subject_invoice_date_differs',
+  // A purchase whose invoice `14` has a substitute that was made first and is not the one declared yet: the file holds the seal and the code of
+  // the ORIGINAL (the authority still has it as valid) until it is invalidated, and then the substitute's, so the file of this month will change
+  EXCLUDED_SUBJECT_INVOICE_REPLACEMENT_PENDING: 'excluded_subject_invoice_replacement_pending',
   // The month was exported before: how many of its receipts changed, came in or went out of the file since the last export (the accountant
   // re-files the month, or knows why the figures moved)
   RE_EXPORT: 're_export',

@@ -101,6 +101,36 @@ describe('the PDF of a representation', () => {
     expect(plain.byteLength).toBeLessThan(withCode.byteLength)
   })
 
+  it('draws the table of the purchases of an invoice of an excluded subject (eight columns, the description wide) on one page', async () => {
+    const bytes = await renderRepresentationPdf(
+      representation({
+        title: 'Factura de sujeto excluido',
+        table: {
+          columns: [
+            'N°',
+            'Cantidad',
+            'Unidad de Medida',
+            'Código',
+            'Descripción',
+            'Precio Unitario',
+            'Descuento por ítem',
+            'Compras'
+          ],
+          wideColumn: 4,
+          numericColumns: [0, 1, 5, 6, 7],
+          rows: [['1', '3', 'Unidad', '-', 'Café en grano '.repeat(12), '12.50', '0.00', '37.50']]
+        },
+        totals: [
+          { label: 'Total de Operaciones', value: '37.50' },
+          { label: 'Retención Renta', value: '0.00' },
+          { label: 'Total a pagar', value: '37.50' }
+        ]
+      }),
+      at
+    )
+    expect((await PDFDocument.load(bytes)).getPageCount()).toBe(1)
+  })
+
   it('shows a character the faces cannot draw as a question mark', () => {
     expect(drawable('Camisa 😀 Ñandú')).toBe('Camisa ? Ñandú')
   })
