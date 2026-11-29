@@ -422,19 +422,82 @@ describe('Voiding a record of a purchase from an excluded subject (D20b-3)', () 
       }
       expect(await can('platform_worker', 'SELECT')).toBe(true)
       expect(await can('platform_worker', 'INSERT')).toBe(false)
-      // The table of the codes is changed by the two triggers and by nobody else
-      for (const privilege of ['UPDATE', 'TRUNCATE']) {
-        expect(
-          (
-            await owner.$queryRaw<
-              { ok: boolean }[]
-            >`SELECT has_table_privilege('platform_app', 'excluded_subject_document_codes', ${privilege}) AS ok`
-          )[0]?.ok
-        ).toBe(false)
+      // The table of the codes is written by the two triggers (definer functions) and by nobody else: no privilege to write, for either role
+      for (const role of ['platform_app', 'platform_worker']) {
+        for (const privilege of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {
+          const held = await owner.$queryRaw<
+            { ok: boolean }[]
+          >`SELECT has_table_privilege(${role}, 'excluded_subject_document_codes', ${privilege}) AS ok`
+          expect(held[0]?.ok).toBe(false)
+        }
+        const read = await owner.$queryRaw<
+          { ok: boolean }[]
+        >`SELECT has_table_privilege(${role}, 'excluded_subject_document_codes', 'SELECT') AS ok`
+        expect(read[0]?.ok).toBe(true)
       }
       await expect(
         owner.$executeRawUnsafe('TRUNCATE excluded_subject_purchase_voids')
       ).rejects.toThrow(/EXCLUDED_SUBJECT_PURCHASE_VOID_IMMUTABLE/u)
+    })
+
+    it('refuses a statement of the application role on the table of the codes: it cannot release a code without voiding, nor hold one that nobody owns', async () => {
+      const code = randomUUID().toUpperCase()
+      const id = await record({ documentSeries: SEAL, generationCode: code })
+      const app = new pg.Client({ connectionString: connectionUrls().app })
+      await app.connect()
+      const asApp = async (sql: string, values: unknown[]): Promise<string | undefined> => {
+        await app.query('BEGIN')
+        try {
+          await app.query(
+            "SELECT set_config('app.organization_ids', $1, true), set_config('app.store_ids', $2, true)",
+            [ctx.orgA.id, ctx.storeA.id]
+          )
+          await app.query(sql, values)
+          return undefined
+        } catch (error) {
+          return (error as { code?: string }).code
+        } finally {
+          await app.query('ROLLBACK')
+        }
+      }
+      const table = 'excluded_subject_document_codes'
+      try {
+        // 42501: insufficient privilege
+        expect(
+          await asApp(`DELETE FROM ${table} WHERE organization_id = $1 AND generation_code = $2`, [
+            ctx.orgA.id,
+            code
+          ])
+        ).toBe('42501')
+        expect(
+          await asApp(
+            `INSERT INTO ${table} (organization_id, generation_code, purchase_id) VALUES ($1, 'OCCUPIED-' || $2, $3)`,
+            [ctx.orgA.id, code, id]
+          )
+        ).toBe('42501')
+        expect(
+          await asApp(
+            `UPDATE ${table} SET purchase_id = $3 WHERE organization_id = $1 AND generation_code = $2`,
+            [ctx.orgA.id, code, id]
+          )
+        ).toBe('42501')
+        expect(await asApp(`TRUNCATE ${table}`, [])).toBe('42501')
+        // What the triggers do for the application role still works: the code is held, and a void releases it so the record is captured again
+        const held = await owner.$queryRaw<
+          { purchase_id: string }[]
+        >`SELECT purchase_id FROM excluded_subject_document_codes WHERE organization_id = ${ctx.orgA.id} AND generation_code = ${code}`
+        expect(held).toEqual([{ purchase_id: id }])
+        expect((await voidIt(ctx.adminA, ctx.storeA, id)).status).toBe(OK)
+        expect(
+          await owner.excludedSubjectDocumentCode.count({
+            where: { organizationId: ctx.orgA.id, generationCode: code }
+          })
+        ).toBe(0)
+        const again = await record({ documentSeries: SEAL, generationCode: code })
+        expect(again).not.toBe(id)
+      } finally {
+        await app.end()
+      }
     })
 
     it('is append-only for the owner of the table too, one per record, and of a closed list in the database as well', async () => {

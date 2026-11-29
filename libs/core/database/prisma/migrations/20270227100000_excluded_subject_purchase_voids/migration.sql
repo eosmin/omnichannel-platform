@@ -72,26 +72,32 @@ INSERT INTO excluded_subject_document_codes (organization_id, generation_code, p
 SELECT organization_id, generation_code, id FROM excluded_subject_purchases WHERE generation_code IS NOT NULL;
 DROP INDEX IF EXISTS "excluded_subject_purchases_organization_id_generation_code_key";
 
--- The application role adds and removes the rows through the two triggers (they run as the one who writes); nobody changes or empties the table
-REVOKE UPDATE, TRUNCATE ON TABLE excluded_subject_document_codes FROM platform_app, platform_worker;
-REVOKE INSERT, DELETE ON TABLE excluded_subject_document_codes FROM platform_worker;
+-- Nobody writes this table but the two triggers below: they are SECURITY DEFINER (the owner of the table), so the application roles hold NO privilege
+-- on it beyond reading. With a privilege to delete or insert, a statement of the application role (an injection, a script, another route) could
+-- release a code without voiding its record, and the same electronic document would be declared twice, or hold codes that nobody owns. The pattern
+-- of the guards of the fiscal tables: a pinned search_path that ends in pg_temp, no EXECUTE for PUBLIC (a trigger function cannot be called anyway),
+-- the row written only from the NEW row of the trigger and every statement bounded by the organization of that row.
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE excluded_subject_document_codes FROM platform_app, platform_worker;
 
 CREATE FUNCTION hold_excluded_subject_document_code() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = public, pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  INSERT INTO excluded_subject_document_codes (organization_id, generation_code, purchase_id)
+  INSERT INTO public.excluded_subject_document_codes (organization_id, generation_code, purchase_id)
   VALUES (NEW.organization_id, NEW.generation_code, NEW.id);
   RETURN NEW;
 END $$;
+REVOKE EXECUTE ON FUNCTION hold_excluded_subject_document_code() FROM PUBLIC;
 
 CREATE FUNCTION release_excluded_subject_document_code() RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = public, pg_temp AS $$
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  DELETE FROM excluded_subject_document_codes WHERE organization_id = NEW.organization_id AND purchase_id = NEW.purchase_id;
+  DELETE FROM public.excluded_subject_document_codes
+   WHERE organization_id = NEW.organization_id AND purchase_id = NEW.purchase_id;
   RETURN NEW;
 END $$;
+REVOKE EXECUTE ON FUNCTION release_excluded_subject_document_code() FROM PUBLIC;
 
 CREATE TRIGGER trg_excluded_subject_purchases_hold_code AFTER INSERT ON excluded_subject_purchases
   FOR EACH ROW WHEN (NEW.generation_code IS NOT NULL) EXECUTE FUNCTION hold_excluded_subject_document_code();
