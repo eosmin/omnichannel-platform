@@ -14,7 +14,8 @@ import {
   isBoundSealed,
   SealedPurposes,
   sealedAad,
-  SealedWith
+  SealedWith,
+  channelCredentialsAad
 } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import {
@@ -22,7 +23,7 @@ import {
   CREDENTIALS_RESEAL_WRITE_FAILED,
   CredentialsReseal,
   CredentialsResealOutcome,
-  SEALED_BINDING_SWEEP_ENABLED,
+  SEALED_BINDING_ENABLED,
   SealedResourceTypes,
   SealedFormats,
   type SealedFormat,
@@ -79,7 +80,7 @@ interface Target {
   format: SealedFormat
   // Whether the column is bound to its row: every row `read` returns carries its `aad`
   bound: boolean
-  // Whether binding what is STORED waits for `SEALED_BINDING_SWEEP_ENABLED` (a column whose writers were bound in this step: a worker of the build
+  // Whether binding what is STORED waits for `SEALED_BINDING_ENABLED` (a column whose writers were bound in this step: a worker of the build
   // before cannot open the result). The columns bound by earlier steps (the outbox of the invitations, the password of an export) do not wait.
   switched: boolean
   read(organizationId: string, after: string | undefined, take: number): Promise<SealedRow[]>
@@ -118,8 +119,8 @@ export class CredentialsResealService {
     private readonly cipher: CredentialCipher,
     private readonly audit: AuditService,
     private readonly logger: PinoLogger,
-    // Whether a value that is stored without its data may be bound by this service (`SEALED_BINDING_SWEEP_ENABLED`)
-    @Inject(SEALED_BINDING_SWEEP_ENABLED) private readonly bindStored: boolean
+    // Whether a value that is stored without its data may be bound by this service (`SEALED_BINDING_ENABLED`)
+    @Inject(SEALED_BINDING_ENABLED) private readonly bindStored: boolean
   ) {
     this.logger.setContext(CredentialsResealService.name)
     this.targets = this.declareTargets()
@@ -292,17 +293,22 @@ export class CredentialsResealService {
         id: SealedTargetIds.CONNECTION_CREDENTIALS,
         resourceType: SealedResourceTypes.CHANNEL_CONNECTION,
         format: SealedFormats.JSON,
-        bound: false,
-        switched: false,
+        bound: true,
+        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().channelConnection.findMany({
               where: { store: { organizationId }, ...after(cursor) },
-              select: { id: true, credentials: true },
+              select: { id: true, storeId: true, credentials: true },
               orderBy: { id: 'asc' },
               take
             })
-          ).map(r => ({ id: r.id, sealed: r.credentials })),
+          ).map(r => ({
+            id: r.id,
+            sealed: r.credentials,
+            // Bound to its store and its row; credentials sealed before the binding (format 1) are sealed again with it
+            aad: channelCredentialsAad(r.storeId, r.id)
+          })),
         swap: async (organizationId, row, next) =>
           (
             await client().channelConnection.updateMany({

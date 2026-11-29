@@ -10,7 +10,7 @@ import {
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, channelCredentialsAad } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -186,7 +186,11 @@ describe('The channel connections of a store', () => {
       expect(row.storeId).toBe(ctx.storeA.id)
       expect(Buffer.from(row.credentials).toString('utf8')).not.toContain(SECRET)
       const cipher = app.get(CredentialCipher, { strict: false })
-      expect(cipher.open(row.credentials)).toEqual({ token: SECRET })
+      // The switch of the binding is on in the suites: bound to its store and row (format 2)
+      expect(row.credentials[0]).toBe(2)
+      expect(cipher.open(row.credentials, channelCredentialsAad(row.storeId, row.id))).toEqual({
+        token: SECRET
+      })
       expect(await auditCount(AuditAction.CHANNEL_CONNECTED, body.id, 1)).toBe(1)
     })
 
@@ -595,12 +599,12 @@ describe('The channel connections of a store', () => {
       agent().post(ApiRoutes.channels.updateToken(connectionId)).send({ credentials })
     const reasonOf = (body: unknown): unknown =>
       (body as { error: { metadata?: Record<string, unknown> } }).error.metadata?.['reason']
-    const openCredentials = async (rowId: string) =>
-      app
+    const openCredentials = async (rowId: string) => {
+      const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: rowId } })
+      return app
         .get(CredentialCipher, { strict: false })
-        .open(
-          (await owner.channelConnection.findUniqueOrThrow({ where: { id: rowId } })).credentials
-        )
+        .open(row.credentials, channelCredentialsAad(row.storeId, row.id))
+    }
 
     // A plugin that records what it was asked, in order, and tells the account a token belongs to
     function recording(accountOf: (token: string) => string, connectionId: string) {
@@ -653,6 +657,10 @@ describe('The channel connections of a store', () => {
       expect(mine.calls).toEqual(['healthCheck', 'connect'])
       expect(JSON.stringify(response.body)).not.toContain(NEW_SECRET)
       expect(await openCredentials(first.id)).toEqual({ token: NEW_SECRET })
+      expect(
+        (await owner.channelConnection.findUniqueOrThrow({ where: { id: first.id } }))
+          .credentials[0]
+      ).toBe(2)
       expect(await owner.channelConnection.count({ where: { pluginId: mine.id } })).toBe(1)
       expect(await auditCount(AuditAction.CHANNEL_TOKEN_UPDATED, first.id, 1)).toBe(1)
       const audit = await owner.auditLog.findFirstOrThrow({
@@ -2001,7 +2009,12 @@ describe('The channel connections of a store', () => {
       expect(disconnected.filter(entry => entry === id)).toHaveLength(1)
       const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: made.id } })
       expect(row.status).toBe(ChannelConnectionStatus.DISCONNECTED)
-      expect(app.get(CredentialCipher, { strict: false }).open(row.credentials)).toEqual({})
+      expect(row.credentials[0]).toBe(2)
+      expect(
+        app
+          .get(CredentialCipher, { strict: false })
+          .open(row.credentials, channelCredentialsAad(row.storeId, row.id))
+      ).toEqual({})
       expect(await auditCount(AuditAction.CHANNEL_DISCONNECTED, made.id, 1)).toBe(1)
     })
 
@@ -2227,6 +2240,66 @@ describe('The channel connections of a store', () => {
       for (const entry of (response.body as { data: object[] }).data)
         expect(entry).not.toHaveProperty('profile')
       expect(JSON.stringify(response.body)).not.toContain(SETUP_KEY)
+    })
+  })
+
+  // The switch of the binding OFF (Step 7.3-S18, SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1 with no data, so a
+  // replica of the build before can still open it. The other cases run with the switch on; this app has its own cipher with it off.
+  describe('with the switch of the binding off', () => {
+    let onApp: INestApplication
+    let onRegistry: PluginRegistry
+    let registeredBefore = 0
+    const offCipher = new CredentialCipher(Buffer.alloc(32, 7))
+    const OFF_TOKEN = 'EAAB-the-token-of-the-off-app'
+
+    beforeAll(async () => {
+      onApp = app
+      onRegistry = registry
+      registeredBefore = registered.length
+      app = await createTestApp([], builder =>
+        builder.overrideProvider(CredentialCipher).useValue(offCipher)
+      )
+      registry = app.get(PluginRegistry, { strict: false })
+    })
+    afterAll(async () => {
+      for (const id of registered.splice(registeredBefore)) registry.unregister(id)
+      await app.close()
+      app = onApp
+      registry = onRegistry
+    })
+
+    const firstByte = async (rowId: string): Promise<number | undefined> =>
+      (await owner.channelConnection.findUniqueOrThrow({ where: { id: rowId } })).credentials[0]
+
+    it('writes the credentials without data (format 1) on connect, on a token update and on disconnect, and they open with the data or without it', async () => {
+      const { id } = register({
+        healthCheck: () => Promise.resolve({ healthy: true, checkedAt: new Date().toISOString() })
+      })
+      const made = (await connect(id)).body as ConnectionBody
+      expect(await firstByte(made.id)).toBe(1)
+      const stored = await owner.channelConnection.findUniqueOrThrow({ where: { id: made.id } })
+      const aad = channelCredentialsAad(stored.storeId, stored.id)
+      expect(offCipher.open(stored.credentials, aad)).toEqual({ token: SECRET })
+      expect(offCipher.open(stored.credentials)).toEqual({ token: SECRET })
+
+      const updated = await asAdmin()
+        .post(ApiRoutes.channels.updateToken(made.id))
+        .send({ credentials: { token: OFF_TOKEN } })
+      expect(updated.status).toBe(OK)
+      expect(await firstByte(made.id)).toBe(1)
+
+      const again = await asAdmin().post(ApiRoutes.channels.disconnect(made.id))
+      expect(again.status).toBe(OK)
+      expect(await firstByte(made.id)).toBe(1)
+    })
+
+    it('writes it without data too when the same account is connected again over an existing row', async () => {
+      const { id } = register()
+      const first = (await connect(id)).body as ConnectionBody
+      await asAdmin().post(ApiRoutes.channels.disconnect(first.id))
+      const second = (await connect(id)).body as ConnectionBody
+      expect(second.id).toBe(first.id)
+      expect(await firstByte(first.id)).toBe(1)
     })
   })
 })

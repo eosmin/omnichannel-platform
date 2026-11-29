@@ -601,23 +601,29 @@ describe('DSR_PUBLIC_INTAKE_ENABLED, the public intake of data subject requests'
   })
 })
 
-describe('SEALED_BINDING_SWEEP_ENABLED, the switch of an operation that has no way back (Step 7.3-S18)', () => {
+describe('SEALED_BINDING_ENABLED, the switch of an operation that has no way back (Step 7.3-S18)', () => {
   it('is off by default', () => {
-    expect(parseEnv(validEnv).SEALED_BINDING_SWEEP_ENABLED).toBe(false)
+    expect(parseEnv(validEnv).SEALED_BINDING_ENABLED).toBe(false)
   })
 
   it('turns on only with an explicit true, and off with false', () => {
-    expect(
-      parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'true' }).SEALED_BINDING_SWEEP_ENABLED
-    ).toBe(true)
-    expect(
-      parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'false' }).SEALED_BINDING_SWEEP_ENABLED
-    ).toBe(false)
+    expect(parseEnv({ ...validEnv, SEALED_BINDING_ENABLED: 'true' }).SEALED_BINDING_ENABLED).toBe(
+      true
+    )
+    expect(parseEnv({ ...validEnv, SEALED_BINDING_ENABLED: 'false' }).SEALED_BINDING_ENABLED).toBe(
+      false
+    )
+  })
+
+  it('ignores the name it had in the first PR of the step: set to true it does not turn the switch on', () => {
+    const parsed = parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'true' })
+    expect(parsed.SEALED_BINDING_ENABLED).toBe(false)
+    expect(parsed.SEALED_BINDING_SWEEP_ENABLED).toBe('true')
   })
 
   it('refuses a value that is not a boolean, so nobody turns it on by mistake', () => {
-    expect(() => parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'maybe' })).toThrow(
-      /SEALED_BINDING_SWEEP_ENABLED/
+    expect(() => parseEnv({ ...validEnv, SEALED_BINDING_ENABLED: 'maybe' })).toThrow(
+      /SEALED_BINDING_ENABLED/
     )
   })
 })

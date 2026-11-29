@@ -268,3 +268,31 @@ describe('CredentialCipher with the refusal of unbound values', () => {
     expect(cipher.openTextRotating(cipher.sealText('t', aad), aad, refuse).text).toBe('t')
   })
 })
+
+describe('CredentialCipher, the columns bound by the switch (Step 7.3-S18)', () => {
+  const key = randomBytes(32)
+  const aad = 'webhook.secret:store-1:row-1'
+
+  it('is off by default', () => {
+    expect(new CredentialCipher(key).bindingEnabled).toBe(false)
+    expect(new CredentialCipher(key, undefined, { bindStored: false }).bindingEnabled).toBe(false)
+    expect(new CredentialCipher(key, undefined, { bindStored: true }).bindingEnabled).toBe(true)
+  })
+
+  it('seals with the data only when the switch is on, and a value of either kind opens with the data given', () => {
+    const on = new CredentialCipher(key, undefined, { bindStored: true })
+    const off = new CredentialCipher(key)
+    expect(on.sealBindable({ a: 1 }, aad)[0]).toBe(2)
+    expect(off.sealBindable({ a: 1 }, aad)[0]).toBe(1)
+    expect(on.sealTextBindable('t', aad)[0]).toBe(2)
+    expect(off.sealTextBindable('t', aad)[0]).toBe(1)
+    expect(off.open(on.sealBindable({ a: 1 }, aad), aad)).toEqual({ a: 1 })
+    expect(on.open(off.sealBindable({ a: 1 }, aad), aad)).toEqual({ a: 1 })
+    expect(off.openText(on.sealTextBindable('t', aad), aad)).toBe('t')
+  })
+
+  it('does not change the seals that are always bound', () => {
+    expect(new CredentialCipher(key).seal({ a: 1 }, aad)[0]).toBe(2)
+    expect(new CredentialCipher(key).sealText('t', aad)[0]).toBe(2)
+  })
+})
