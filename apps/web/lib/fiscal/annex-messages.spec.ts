@@ -40,7 +40,16 @@ describe.each(LANGUAGES)('the texts of the annexes in %s', (_language, annexes) 
   it('has no text for a code that does not exist', () => {
     const refusals: readonly string[] = Object.values(FiscalAnnexRefusals)
     const notices: readonly string[] = Object.values(FiscalAnnexNotices)
-    const own = ['title', 'generic', 'firstIds', 'whatToDo', 'purchasesLink']
+    const own = [
+      'title',
+      'generic',
+      'firstIds',
+      'oneAtATime',
+      'whatToDo',
+      'purchasesLink',
+      'whatToDoExcludedSubject',
+      'excludedSubjectLink'
+    ]
     expect(Object.keys(annexes.notices).filter(key => !notices.includes(key))).toEqual([])
     expect(
       Object.keys(annexes.refused).filter(key => !refusals.includes(key) && !own.includes(key))
