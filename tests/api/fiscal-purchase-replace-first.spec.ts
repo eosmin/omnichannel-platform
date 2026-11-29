@@ -1,0 +1,266 @@
+import { randomUUID } from 'node:crypto'
+
+import type { INestApplication } from '@nestjs/common'
+
+import { ApiRoutes } from '@platform/core/api'
+import { AuditAction } from '@platform/core/audit'
+import { DatabaseNull } from '@platform/core/database'
+import type { OwnerClient } from '@platform/core/database-testing'
+import {
+  FiscalConflictReasons,
+  FiscalDocumentKind,
+  FiscalDocumentStatus,
+  FiscalEnvironment,
+  FiscalIssueOn,
+  FiscalVoidKind
+} from '@platform/core/domain'
+import { FISCAL_PROVIDERS, FiscalDocumentsService } from '@platform/fiscal/runtime'
+import type { FiscalDocumentProvider } from '@platform/fiscal/sdk'
+import { SIMULATOR_PROVIDER_ID, simulatorProvider } from '@platform/fiscal/simulator'
+
+import { createTestApp } from '../helpers/app'
+import { waitForAuditEntries } from '../helpers/audit'
+import { seedTestContext, type TestContext } from '../helpers/context'
+import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { api } from '../helpers/http'
+
+const OK = 200
+const CREATED = 201
+const CONFLICT = 409
+const ASKS_PROVIDER_ID = 'replace-first-purchase-test'
+const SECRET = 'not-a-real-signing-key-1234567890'
+const SELLER = { documentType: '2', documentNumber: '012345678', name: 'Maria Vendedora Perez' }
+const SELLER_ADDRESS = { department: '06', municipality: '14', complement: 'Calle Privada 77' }
+const CLASSIFICATION = { operationType: '1', expenseClass: '2', sector: '2', costType: '1' }
+const ISSUE = { address: SELLER_ADDRESS, email: 'vendedora@example.com', paymentMethod: 'CASH' }
+
+// The simulator with a manifest that says its authority asks for the replacement before an invalidation (what a real provider declares)
+function asksProvider(): FiscalDocumentProvider {
+  const base = simulatorProvider()
+  return Object.create(base, {
+    id: { value: ASKS_PROVIDER_ID, enumerable: true },
+    manifest: {
+      enumerable: true,
+      value: {
+        ...base.manifest,
+        voidInputs: {
+          kinds: [FiscalVoidKind.CORRECTION, FiscalVoidKind.RESCISSION],
+          requiresParties: false,
+          kindsWithReplacement: [FiscalVoidKind.CORRECTION]
+        }
+      }
+    }
+  }) as FiscalDocumentProvider
+}
+
+// The invoice of an excluded subject (14) replaced BEFORE it is invalidated (D20c, the camino oficial of types 1 and 3 of CAT-024): the record
+// has two live invoices for a while, the original and its substitute, and the database keeps it to those two.
+describe('The invoice of an excluded subject replaced before its invalidation', () => {
+  const prefix = newRunPrefix()
+  let app: INestApplication
+  let owner: OwnerClient
+  let ctx: TestContext
+  let documents: FiscalDocumentsService
+
+  beforeAll(async () => {
+    owner = ownerClient()
+    app = await createTestApp([], builder =>
+      builder.overrideProvider(FISCAL_PROVIDERS).useValue([simulatorProvider(), asksProvider()])
+    )
+    ctx = await seedTestContext(owner, app, prefix)
+    documents = app.get(FiscalDocumentsService)
+  })
+  afterAll(async () => {
+    await cleanUp(owner, prefix)
+    await app.close()
+    await owner.$disconnect()
+  })
+
+  const asAdminA = () => api(app, ctx.adminA, ctx.storeA)
+  const putIssuer = (providerId: string) =>
+    asAdminA()
+      .put(ApiRoutes.fiscal.issuer)
+      .send({
+        providerId,
+        legalName: 'Replace Purchase Issuer',
+        taxId: 'ISSUER-TAX-ID',
+        address: { line1: 'Calle 1', city: 'Ciudad' },
+        environment: FiscalEnvironment.SANDBOX,
+        issueOn: FiscalIssueOn.DELIVERED,
+        credentials: { signingKey: SECRET }
+      })
+  const row = (id: string) => owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
+  const replaceOf = (id: string) => asAdminA().post(ApiRoutes.fiscal.documents.replace(id))
+  const reasonOf = (answer: { body: unknown }): string | undefined =>
+    (answer.body as { error?: { metadata?: { reason?: string } } }).error?.metadata?.reason
+
+  // A record of the organization A with its invoice made (queued)
+  async function invoiced(): Promise<{ purchaseId: string; documentId: string }> {
+    const record = await asAdminA()
+      .post(ApiRoutes.excludedSubjectPurchases.create)
+      .send({
+        idempotencyKey: `k${randomUUID().replaceAll('-', '')}`,
+        purchasedOn: new Date().toISOString().slice(0, 10),
+        seller: SELLER,
+        ...CLASSIFICATION,
+        lines: [{ description: 'transport of goods', kind: 'service', amountCents: 20_000 }]
+      })
+    expect(record.status).toBe(CREATED)
+    const purchaseId = (record.body as { id: string }).id
+    const made = await asAdminA()
+      .post(ApiRoutes.excludedSubjectPurchases.invoice(purchaseId))
+      .send(ISSUE)
+    expect(made.status).toBe(CREATED)
+    return { purchaseId, documentId: (made.body as { data: { id: string } }).data.id }
+  }
+  const accepted = async () => {
+    const made = await invoiced()
+    await documents.submit(ctx.orgA.id, made.documentId)
+    return made
+  }
+
+  describe('when the provider asks for the replacement before an invalidation', () => {
+    beforeAll(async () => {
+      expect((await putIssuer(ASKS_PROVIDER_ID)).status).toBe(OK)
+    })
+
+    it('makes the substitute of an accepted invoice: the same record, store, seller and figures, naming it, with the original left accepted', async () => {
+      const original = await accepted()
+      const answer = await replaceOf(original.documentId)
+      expect(answer.status).toBe(OK)
+      const view = (answer.body as { data: { id: string; status: string } }).data
+      expect(view.status).toBe(FiscalDocumentStatus.QUEUED)
+      const fresh = await row(view.id)
+      const old = await row(original.documentId)
+      expect(fresh).toMatchObject({
+        kind: FiscalDocumentKind.PURCHASE,
+        purchaseId: original.purchaseId,
+        orderId: null,
+        storeId: old.storeId,
+        replacesDocumentId: old.id,
+        totalCents: old.totalCents,
+        taxCents: 0
+      })
+      expect(fresh.sequenceNumber).toBeGreaterThan(old.sequenceNumber)
+      expect(fresh.linesSnapshot).toEqual(old.linesSnapshot)
+      // The sealed seller is carried over: the same bytes, and in no column of the clear nor in the answer
+      expect(Buffer.from(fresh.receiverEncrypted).equals(Buffer.from(old.receiverEncrypted))).toBe(
+        true
+      )
+      expect(JSON.stringify(answer.body)).not.toContain(SELLER.documentNumber)
+      expect(JSON.stringify(answer.body)).not.toContain(SELLER_ADDRESS.complement)
+      expect(old.status).toBe(FiscalDocumentStatus.ACCEPTED)
+      // The audit row names the two documents and nothing of the person
+      const [entry] = await waitForAuditEntries(owner, {
+        action: AuditAction.FISCAL_DOCUMENT_REPLACED,
+        resourceId: view.id
+      })
+      expect(entry?.metadata).toEqual({ replaces: original.documentId })
+      for (const secret of [SELLER.name, SELLER.documentNumber, SELLER_ADDRESS.complement]) {
+        expect(JSON.stringify(entry)).not.toContain(secret)
+      }
+    })
+
+    it('says the invoice was already replaced the second time, and from two requests at once', async () => {
+      const original = await accepted()
+      expect((await replaceOf(original.documentId)).status).toBe(OK)
+      const again = await replaceOf(original.documentId)
+      expect(again.status).toBe(CONFLICT)
+      expect(reasonOf(again)).toBe(FiscalConflictReasons.ALREADY_REPLACED)
+      const other = await accepted()
+      const both = await Promise.all([replaceOf(other.documentId), replaceOf(other.documentId)])
+      expect(both.map(answer => answer.status).sort()).toEqual([OK, CONFLICT])
+      expect(
+        await owner.fiscalDocument.count({ where: { replacesDocumentId: other.documentId } })
+      ).toBe(1)
+    })
+
+    it('refuses an invoice the authority does not have yet, and makes nothing', async () => {
+      const queued = await invoiced()
+      const answer = await replaceOf(queued.documentId)
+      expect(answer.status).toBe(CONFLICT)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId: queued.purchaseId } })).toBe(1)
+    })
+
+    it('does not replace a substitute, whether or not its original was invalidated', async () => {
+      const original = await accepted()
+      const made = ((await replaceOf(original.documentId)).body as { data: { id: string } }).data.id
+      await documents.submit(ctx.orgA.id, made)
+      const third = await replaceOf(made)
+      expect(third.status).toBe(CONFLICT)
+      expect(reasonOf(third)).toBe(FiscalConflictReasons.REPLACE_FIRST_UNAVAILABLE)
+      expect(await owner.fiscalDocument.count({ where: { replacesDocumentId: made } })).toBe(0)
+    })
+
+    it('lets the original be invalidated naming the substitute once it is accepted, and the substitute stays the live invoice of the record', async () => {
+      const original = await accepted()
+      const made = ((await replaceOf(original.documentId)).body as { data: { id: string } }).data.id
+      await documents.submit(ctx.orgA.id, made)
+      const voided = await asAdminA()
+        .post(ApiRoutes.fiscal.documents.void(original.documentId))
+        .send({
+          reason: 'wrong seller address',
+          kind: FiscalVoidKind.CORRECTION,
+          replacementDocumentId: made
+        })
+      expect(voided.status).toBe(OK)
+      expect((await row(original.documentId)).status).toBe(FiscalDocumentStatus.VOIDED)
+      expect((await row(made)).status).toBe(FiscalDocumentStatus.ACCEPTED)
+      const live = await owner.fiscalDocument.findMany({
+        where: {
+          purchaseId: original.purchaseId,
+          kind: FiscalDocumentKind.PURCHASE,
+          status: { not: FiscalDocumentStatus.VOIDED }
+        },
+        select: { id: true }
+      })
+      expect(live.map(document => document.id)).toEqual([made])
+    })
+
+    it('keeps the record to one live original and one live substitute, and a substitute to the same record, in the database', async () => {
+      const original = await accepted()
+      const mine = await row(original.documentId)
+      const copy = (over: Record<string, unknown>) =>
+        owner.fiscalDocument.create({
+          data: {
+            ...mine,
+            id: randomUUID(),
+            sequenceNumber: 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000),
+            correlative: null,
+            correlativeScopeKey: null,
+            issuerSnapshot: mine.issuerSnapshot as object,
+            providerData: mine.providerData ?? DatabaseNull,
+            response: mine.response ?? DatabaseNull,
+            voidResponse: DatabaseNull,
+            linesSnapshot: mine.linesSnapshot as object,
+            ...over
+          }
+        })
+      // Another original of the same record is refused; a substitute that names the first is allowed; a second substitute is refused
+      await expect(copy({})).rejects.toThrow()
+      await copy({ replacesDocumentId: mine.id })
+      await expect(copy({ replacesDocumentId: mine.id })).rejects.toThrow()
+      // A substitute of an invoice of ANOTHER record is refused by the trigger of scope
+      const other = await accepted()
+      await expect(
+        copy({ replacesDocumentId: other.documentId, purchaseId: original.purchaseId })
+      ).rejects.toThrow(/same purchase/)
+    })
+  })
+
+  describe('when the provider does not ask for it', () => {
+    beforeAll(async () => {
+      expect((await putIssuer(SIMULATOR_PROVIDER_ID)).status).toBe(OK)
+    })
+
+    it('says the replacement first is not available and makes nothing', async () => {
+      const original = await accepted()
+      const answer = await replaceOf(original.documentId)
+      expect(answer.status).toBe(CONFLICT)
+      expect(reasonOf(answer)).toBe(FiscalConflictReasons.REPLACE_FIRST_UNAVAILABLE)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId: original.purchaseId } })).toBe(
+        1
+      )
+    })
+  })
+})

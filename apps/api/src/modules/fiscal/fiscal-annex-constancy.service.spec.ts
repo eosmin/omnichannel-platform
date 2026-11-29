@@ -4,7 +4,8 @@ import {
   FiscalAnnexNotices,
   FiscalConflictReasons,
   FiscalDocumentStatus,
-  excludedSubjectInvoiceStamp
+  excludedSubjectInvoiceStamp,
+  excludedSubjectInvoicesStamp
 } from '@platform/core/domain'
 import type { FiscalAnnexResult } from '@platform/fiscal/runtime'
 
@@ -119,6 +120,20 @@ describe('the constancia of the annex 5 under its lock', () => {
       })
       expect(written.header).toHaveLength(0)
     }
+  })
+
+  it('refuses the export when a substitute was made first after the read, and accepts it when the read already held both', async () => {
+    const original = live()
+    const substitute = live({ id: 'd0' })
+    const { service, written } = setup({ documents: [original, substitute] })
+    await expect(
+      record(service, file(excludedSubjectInvoiceStamp(original)))
+    ).rejects.toMatchObject({
+      metadata: { reason: FiscalConflictReasons.ANNEX_SOURCE_CHANGED }
+    })
+    expect(written.header).toHaveLength(0)
+    const read = file(excludedSubjectInvoicesStamp([original, substitute]))
+    expect((await record(service, read)).exportId).toBe('export-new')
   })
 
   it('refuses the export when a record came into the month after the read', async () => {

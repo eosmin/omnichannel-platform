@@ -348,6 +348,37 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       )
       expect(asked.text).not.toContain('not-for-the-file')
     })
+
+    it('declares the seal and the code of the ORIGINAL while its substitute made first stands beside it, whatever the order, and counts the record apart', async () => {
+      const day = monthBack(5).day
+      const replaced = await record('A', {
+        purchasedOn: day,
+        documentSeries: undefined,
+        generationCode: undefined
+      })
+      const original = await invoiceOf(ctx.orgA.id, ctx.storeA.id, replaced)
+      // A substitute made first, with a seal of its own and an id that sorts BEFORE the original's, so the order of the rows decides nothing
+      await invoiceOf(ctx.orgA.id, ctx.storeA.id, replaced, {
+        id: '00000000-0000-4000-8000-000000000001',
+        replacesDocumentId: original.id,
+        providerData: {
+          receptionSeal: 'SUBSTITUTE-SEAL-0000000000000000000000',
+          signedDocument: 'x'
+        }
+      })
+      const { actor } = await reader('annex5-substitute')
+      const asked = await api(app, actor, ctx.storeA).get(monthUrl(5))
+      expect(asked.status).toBe(OK)
+      const mine = rowsOf(asked.text).filter(cells => cells[4] === seal)
+      expect(mine).toHaveLength(1)
+      expect(mine[0]?.[5]).toBe(
+        fiscalDocumentUuid(ctx.orgA.id, original.id).replaceAll('-', '').toUpperCase()
+      )
+      expect(asked.text).not.toContain('SUBSTITUTE-SEAL')
+      expect(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).toContain(
+        `${FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_REPLACEMENT_PENDING}=1`
+      )
+    })
   })
 
   describe('refuses a month it cannot write without guessing, by count and ids and never by the seller', () => {

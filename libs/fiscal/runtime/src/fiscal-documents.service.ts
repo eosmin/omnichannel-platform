@@ -755,6 +755,179 @@ export class FiscalDocumentsService {
     )
   }
 
+  // ---------------------------------------------------------------- the invoice of an excluded subject is replaced first
+
+  // The invoice of an excluded subject (14) that is ACCEPTED and must be invalidated for an error or another reason (types 1 and 3 of CAT-024)
+  // needs the document that replaces it to have its seal of reception BEFORE the invalidation is sent (Manual Funcional p.16). This makes that
+  // document: the same record, the same seller (sealed, copied by `copyReceiverFrom` and never opened here), the same figures (the record is
+  // immutable, so they cannot differ), in the store of the original, naming it. The original stands beside it, accepted, until it is
+  // invalidated naming the substitute (the table has two partial indexes: one live original and one live substitute for each record). A
+  // voided original is not replaced here: the invoice of the record is issued again by its own route. Returns the id to enqueue.
+  private async replacePurchaseInvoice(
+    organizationId: string,
+    id: string,
+    actor: FiscalActor,
+    guard: FiscalReachGuard
+  ): Promise<{ id: string; creditNoteIds: string[] }> {
+    const made = await this.inTx(organizationId, async tx => {
+      await guard()
+      const head = await tx.fiscalDocument.findFirst({
+        where: { id, organizationId },
+        select: { purchaseId: true }
+      })
+      if (head === null) throw resourceNotFound('fiscal document')
+      // The same order of locks as the void of a record (the constancia, then the record): an export, a void of the record and this wait for
+      // each other, so no substitute is made for a record that is being voided or exported
+      await this.lockConstancy(tx, organizationId)
+      if (head.purchaseId !== null) {
+        await tx.$queryRaw`
+          SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${FiscalAnnexLocks.excludedSubjectPurchase(organizationId, head.purchaseId)}, 0))) AS lock`
+      }
+      const old = await this.lock(tx, organizationId, id)
+      if (
+        old.kind !== (FiscalDocumentKind.PURCHASE as string) ||
+        old.purchaseId === null ||
+        old.status !== (FiscalDocumentStatus.ACCEPTED as string)
+      ) {
+        throw this.invalid(old.status as FiscalDocumentStatus)
+      }
+      const purchaseId = old.purchaseId
+      const voided = await tx.excludedSubjectPurchaseVoid.findFirst({
+        where: { organizationId, purchaseId },
+        select: { id: true }
+      })
+      if (voided !== null) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the record was voided: no invoice is made from it',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.PURCHASE_RECORD_VOIDED }
+        )
+      }
+      const issuer = await tx.fiscalIssuer.findUnique({ where: { organizationId } })
+      if (issuer === null || this.providers.find(issuer.providerId) === undefined) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_PROVIDER_UNAVAILABLE,
+          'the organization has no issuer set up',
+          HttpStatusCodes.CONFLICT
+        )
+      }
+      // A substitute is not replaced first: it is invalidated, or its original is, and then the record is invoiced again
+      const asks = this.providers.find(old.providerId)?.manifest.voidInputs?.kindsWithReplacement
+      if (
+        old.replacesDocumentId !== null ||
+        asks === undefined ||
+        asks.length === 0 ||
+        issuer.providerId !== old.providerId
+      ) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the invoice cannot be replaced before it is invalidated',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.REPLACE_FIRST_UNAVAILABLE }
+        )
+      }
+      // A document is replaced once, even when its substitute was voided later
+      const replacement = await tx.fiscalDocument.findFirst({
+        where: { organizationId, replacesDocumentId: old.id },
+        select: { id: true }
+      })
+      if (replacement !== null) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the document was already replaced',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.ALREADY_REPLACED }
+        )
+      }
+      // The original is the only live invoice of its record
+      const alive = await tx.fiscalDocument.count({
+        where: {
+          organizationId,
+          purchaseId,
+          kind: FiscalDocumentKind.PURCHASE,
+          status: { not: FiscalDocumentStatus.VOIDED }
+        }
+      })
+      if (alive !== 1) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the record already has a substitute that was made first',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.REPLACEMENT_PENDING }
+        )
+      }
+      if (!sameIssuer(record(old.issuerSnapshot), issuer)) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_PROVIDER_UNAVAILABLE,
+          'the issuer changed since the document was made',
+          HttpStatusCodes.CONFLICT
+        )
+      }
+      const sequenceNumber = await this.takeSequence(tx, organizationId)
+      const newId = randomUUID()
+      const created = await tx.fiscalDocument.create({
+        data: {
+          id: newId,
+          organizationId,
+          storeId: old.storeId,
+          orderId: null,
+          purchaseId,
+          kind: FiscalDocumentKind.PURCHASE,
+          replacesDocumentId: old.id,
+          sequenceNumber,
+          documentType: FiscalPendingDocumentType,
+          status: FiscalDocumentStatus.QUEUED,
+          providerId: issuer.providerId,
+          environment: issuer.environment,
+          issuerSnapshot: toJson(this.issuerInput(issuer)),
+          // The record is immutable, so what the original was made of is what the substitute is made of
+          linesSnapshot: old.linesSnapshot ?? {},
+          receiverEncrypted: this.copyReceiverFrom(old, newId),
+          ...copiedMasksOf(old),
+          currency: old.currency,
+          totalCents: old.totalCents,
+          taxCents: old.taxCents
+        },
+        select: { id: true }
+      })
+      return { id: created.id }
+    }).catch((error: unknown) => {
+      // Two requests for the same substitute meet a unique index: the loser is told the document was already replaced, never a fault
+      if (!isUniqueViolation(error)) throw error
+      this.logger.warn({ documentId: id }, 'a substitute met a unique rule of the table')
+      throw new PlatformException(
+        ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+        'the document was already replaced',
+        HttpStatusCodes.CONFLICT,
+        { reason: FiscalConflictReasons.ALREADY_REPLACED }
+      )
+    })
+    // Ids only: never the seller, the address or what was paid
+    this.audit.log({
+      action: AuditAction.FISCAL_DOCUMENT_REPLACED,
+      actor: { userId: actor.userId },
+      organizationId,
+      storeId: actor.storeId,
+      resourceType: FiscalResourceTypes.DOCUMENT,
+      resourceId: made.id,
+      metadata: { replaces: id },
+      ipAddress: actor.ipAddress,
+      userAgent: actor.userAgent
+    })
+    return { id: made.id, creditNoteIds: [] }
+  }
+
+  // The sealed seller of a document copied to the substitute that replaces it. ONE place for every such copy of this kind, with the id the new
+  // row will have already chosen: the day the seal is bound to its row, the copy opens with the parent's binding and seals with the new row's
+  // (Step 7.3, AAD of the documents); today the bytes are copied as they are
+  private copyReceiverFrom(
+    parent: { id: string; organizationId: string; receiverEncrypted: Uint8Array },
+    _newRowId: string
+  ): Uint8Array<ArrayBuffer> {
+    return new Uint8Array(parent.receiverEncrypted)
+  }
+
   // ---------------------------------------------------------------- a dispatch makes a remission note
 
   // A guide was made for an order: its remission note, which backs the goods on their way when the sale document does not exist yet. It is
@@ -3383,6 +3556,11 @@ export class FiscalDocumentsService {
     })
     if (kind?.kind === (FiscalDocumentKind.CREDIT_NOTE as string)) {
       return this.reissueCreditNote(organizationId, id, actor, guard)
+    }
+    // The invoice of an excluded subject is replaced by another made FIRST, before it is invalidated (the authority asks for the seal of the
+    // substitute before it takes the invalidation of types 1 and 3)
+    if (kind?.kind === (FiscalDocumentKind.PURCHASE as string)) {
+      return this.replacePurchaseInvoice(organizationId, id, actor, guard)
     }
     // The note of a guide that was voided is made again for the same guide, while the goods still travel
     if (kind?.kind === (FiscalDocumentKind.REMISSION_NOTE as string)) {

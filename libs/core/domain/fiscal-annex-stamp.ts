@@ -16,3 +16,22 @@ export function excludedSubjectInvoiceStamp(document: {
     document.issuedAt?.toISOString() ?? '-'
   ].join(':')
 }
+
+// The stamp of ALL the live invoices of one record (the original and, while it stands beside it, its substitute made first), in the order of
+// their ids so the order the rows are read in never changes it; '-' when there is none. The export computes it again under its lock: a
+// substitute made after the file was read changes it
+export function excludedSubjectInvoicesStamp(
+  documents: readonly {
+    id: string
+    status: string
+    voidClaimKey: string | null
+    voidEventCode: string | null
+    issuedAt: Date | null
+  }[]
+): string {
+  if (documents.length === 0) return '-'
+  return [...documents]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(excludedSubjectInvoiceStamp)
+    .join('|')
+}
