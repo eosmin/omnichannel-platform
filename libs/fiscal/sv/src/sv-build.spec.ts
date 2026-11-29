@@ -6,9 +6,16 @@ import {
   TaxTreatment
 } from '@platform/core/domain'
 
+import { IDENTITY_DOCUMENTS } from './catalogs/identity-documents'
 import { buildDocument, resolveDocumentType } from './sv-build'
 import { isIdentityDocument } from './sv-catalog'
-import { SvBuildError, SvBuildErrors, SvDocumentTypes, SvProviderDataKeys } from './sv-constants'
+import {
+  SvBuildError,
+  SvBuildErrors,
+  SvDocumentTypes,
+  SvProviderDataKeys,
+  SvSellerIdentityKinds
+} from './sv-constants'
 import {
   BUSINESS,
   CONSUMER,
@@ -1388,6 +1395,14 @@ describe('the invoice of an excluded subject (14)', () => {
       expect(built.payload).toEqual({})
       expect(built.missingReceiverFields).toEqual(['documentType'])
     }
+  })
+
+  it('never shares a code between the annex and the catalog, so taking a catalog code as it is cannot collide with a translation', () => {
+    const annex = Object.keys(SvSellerIdentityKinds)
+    const catalog = IDENTITY_DOCUMENTS.map(row => row.code as string)
+    expect(annex.filter(code => catalog.includes(code))).toEqual([])
+    // And each translation lands on a code of the catalog
+    for (const kind of Object.values(SvSellerIdentityKinds)) expect(catalog).toContain(kind)
   })
 
   it('takes a kind of the catalog as it is, since a person who repairs a queued receiver picks from the catalog', () => {
