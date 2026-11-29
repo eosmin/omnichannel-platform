@@ -1296,8 +1296,8 @@
         "body": "La autoridad rechazó un documento fiscal y el plazo de 24 horas para corregirlo y reenviarlo se acaba o ya pasó. Abre el documento, corrígelo y envíalo de nuevo: conserva el mismo código de generación."
       },
       "delivery_not_sent": {
-        "title": "Un documento fiscal no llegó al cliente",
-        "body": "Los archivos de un documento fiscal (el archivo DTE y su representación gráfica) no se pudieron enviar al cliente por ningún medio. Abre el documento y entrégaselos al cliente a mano: la ley pide que se entreguen junto con el documento."
+        "title": "Documentos fiscales no llegaron a los clientes",
+        "body": "Los archivos de uno o más documentos fiscales (el archivo DTE y su representación gráfica) no se pudieron enviar al cliente por ningún medio. Abre los documentos fiscales de la tienda, busca los marcados como no entregados y entrega los archivos a cada cliente a mano: la ley pide que se entreguen junto con el documento. Este aviso no se repite hasta que lo leas."
       },
       "void_retransmit_deadline": {
         "title": "Se acaba el plazo de reenvío de una invalidación",

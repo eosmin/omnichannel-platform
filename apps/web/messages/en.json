@@ -1296,8 +1296,8 @@
         "body": "The authority refused a fiscal document and the 24 hours to correct and send it again are closing or over. Open the document, fix it and send it again: it keeps the same generation code."
       },
       "delivery_not_sent": {
-        "title": "A fiscal document was not delivered to the customer",
-        "body": "The files of a fiscal document (the DTE file and its graphic representation) could not be sent to the customer by any means. Open the document and give them to the customer by hand: the law asks for them to be given with the document."
+        "title": "Fiscal documents were not delivered to the customers",
+        "body": "The files of one or more fiscal documents (the DTE file and its graphic representation) could not be sent to the customer by any means. Open the fiscal documents of the store, find the ones marked as not delivered and give the files to each customer by hand: the law asks for them to be given with the document. This notice is not repeated until you read it."
       },
       "void_retransmit_deadline": {
         "title": "The window to resend an invalidation is closing",
