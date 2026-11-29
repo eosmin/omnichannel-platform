@@ -231,8 +231,13 @@ export class DsrSellerExportRunner {
         () => this.build(organizationId, requestId, key, now),
         { timeout: ComplianceConfig.DSR_EXPORT_TRANSACTION_TIMEOUT_MS }
       )
-      if (outcome === 'skipped') report.skipped += 1
-      else report.exported += 1
+      if (outcome === 'skipped') {
+        report.skipped += 1
+      } else {
+        report.exported += 1
+        // A try that died after its put left an object no row names: the try that ended well takes it out (best effort, logged when it cannot)
+        await this.deleteEveryTry(organizationId, requestId, attempt)
+      }
     } catch (error) {
       // The organization went while the try ran: nothing is left to record, and the sweep leaves it as it does at the top
       if (error instanceof JobContextGoneError) {
@@ -434,16 +439,25 @@ export class DsrSellerExportRunner {
       })
     )
     // A try that died between the put and the commit may have left its ZIP, and no row points at it: it goes with the return to review
-    for (const row of given) {
-      for (let attempt = 1; attempt <= ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS; attempt += 1) {
-        await this.deleteObject(
-          organizationId,
-          row.id,
-          StorageKeys.dsrSellerExport(row.id, attempt)
-        )
-      }
-    }
+    for (const row of given) await this.deleteEveryTry(organizationId, row.id)
     return given.length
+  }
+
+  // The object of every try a request can have made (1..MAX): the ones of tries that died with no catch (a process killed after the put) are no row's
+  // `resultKey`, and they hold the seller's data (sealed with a password nobody kept, but data still). A key that is not there is not an error.
+  private async deleteEveryTry(
+    organizationId: string,
+    requestId: string,
+    except?: number
+  ): Promise<void> {
+    for (let attempt = 1; attempt <= ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS; attempt += 1) {
+      if (attempt === except) continue
+      await this.deleteObject(
+        organizationId,
+        requestId,
+        StorageKeys.dsrSellerExport(requestId, attempt)
+      )
+    }
   }
 
   // Deleting a key that is not there is not an error; one that cannot be deleted is logged and the next run looks again
@@ -487,6 +501,8 @@ export class DsrSellerExportRunner {
       if (row.resultKey === null) continue
       try {
         await this.storage.delete(row.resultKey)
+        // And the objects of the other tries: a try that died after its put, followed by one that ended well, left an object no row names
+        await this.deleteEveryTry(organizationId, row.id)
         const done = await this.jobContext.inOrganization(organizationId, () =>
           this.prisma.transaction(async tx => {
             const cleared = await tx.dataSubjectRequest.updateMany({

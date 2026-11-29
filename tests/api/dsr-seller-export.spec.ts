@@ -413,7 +413,8 @@ describe('The export of the data of a seller of purchases from an excluded subje
       const row = await rowOf(id)
       expect(row.resultKey).not.toBeNull()
       expect(objects.has(row.resultKey ?? '')).toBe(true)
-      expect(deleted).toEqual([])
+      // The winner takes out the objects of the OTHER tries and never its own
+      expect(deleted).not.toContain(row.resultKey)
     })
 
     it('skips a request whose row another transaction holds, writes and deletes nothing, and exports it once the lock goes', async () => {
@@ -464,17 +465,73 @@ describe('The export of the data of a seller of purchases from an excluded subje
       await purchaseOf(ctx.orgB.id, number)
       // Every try in this organization fails (a purchase still to index); a later try of the same request already wrote its object
       const id = await approvedRequest(number, ctx.orgB.id)
-      const later = StorageKeys.dsrSellerExport(id, 2)
+      // This try is the second (the increment of the claim), a later one wrote the third
+      await owner.dataSubjectRequest.update({ where: { id }, data: { exportAttempts: 1 } })
+      const later = StorageKeys.dsrSellerExport(id, 3)
       objects.set(later, Buffer.from('the zip of a later try'))
       expect(await sweep()).toMatchObject({ exported: 0, failed: 1 })
-      expect(deleted).toEqual([StorageKeys.dsrSellerExport(id, 1)])
+      expect(deleted).toEqual([StorageKeys.dsrSellerExport(id, 2)])
       expect(objects.has(later)).toBe(true)
+    })
+
+    it('takes the object of a try that died with no trace out when a later try ends, and the late ones with the file when it goes with its date', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      const id = await approvedRequest(number)
+      // Try 1 died after its put (no catch ran): its object is in the bucket and no row names it. Try 2 is the one that ends well.
+      const orphan = StorageKeys.dsrSellerExport(id, 1)
+      objects.set(orphan, Buffer.from('the zip of a dead try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { exportAttempts: 1, exportAttemptedAt: null }
+      })
+      expect(await sweep()).toMatchObject({ exported: 1 })
+      const kept = (await rowOf(id)).resultKey ?? ''
+      expect(kept).toBe(StorageKeys.dsrSellerExport(id, 2))
+      // The try that ended well takes out the one that died
+      expect(objects.has(orphan)).toBe(false)
+      // And one a late, hung try writes afterwards is taken by the purge with the file
+      const late = StorageKeys.dsrSellerExport(id, 3)
+      objects.set(late, Buffer.from('the zip of a hung try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { resultExpiresAt: new Date(Date.now() - 1000) }
+      })
+      expect(await sweep()).toMatchObject({ purged: 1 })
+      expect(objects.has(kept)).toBe(false)
+      expect(objects.has(late)).toBe(false)
+    })
+
+    it('does the same when the request is rejected after its file was made', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      const id = await approvedRequest(number)
+      const orphan = StorageKeys.dsrSellerExport(id, 1)
+      objects.set(orphan, Buffer.from('the zip of a dead try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { exportAttempts: 1, exportAttemptedAt: null }
+      })
+      expect(await sweep()).toMatchObject({ exported: 1 })
+      const kept = (await rowOf(id)).resultKey ?? ''
+      expect(objects.has(orphan)).toBe(false)
+      const late = StorageKeys.dsrSellerExport(id, 3)
+      objects.set(late, Buffer.from('the zip of a hung try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { status: DsrStatus.REJECTED, sellerDocumentHash: null }
+      })
+      expect(await sweep()).toMatchObject({ purged: 1 })
+      expect(objects.has(kept)).toBe(false)
+      expect(objects.has(late)).toBe(false)
     })
 
     it('returns a request that spent every try without ending, with no approvals, and deletes the object a dead try may have left', async () => {
       const id = await approvedRequest(freshNumber())
-      const key = StorageKeys.dsrSellerExport(id, ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS)
-      objects.set(key, Buffer.from('a zip a dead try left'))
+      const keys = Array.from({ length: ComplianceConfig.DSR_EXPORT_MAX_ATTEMPTS }, (_, i) =>
+        StorageKeys.dsrSellerExport(id, i + 1)
+      )
+      for (const key of keys) objects.set(key, Buffer.from('a zip a dead try left'))
       await owner.dataSubjectRequest.update({
         where: { id },
         data: {
@@ -487,8 +544,11 @@ describe('The export of the data of a seller of purchases from an excluded subje
       expect(row.status).toBe(DsrStatus.MANUAL_REVIEW)
       expect(row.approvals).toEqual([])
       expect(row.exportAttempts).toBe(0)
-      expect(deleted).toContain(key)
-      expect(objects.has(key)).toBe(false)
+      // Every try's object goes, not only the last one's
+      for (const key of keys) {
+        expect(deleted).toContain(key)
+        expect(objects.has(key)).toBe(false)
+      }
     })
   })
 
