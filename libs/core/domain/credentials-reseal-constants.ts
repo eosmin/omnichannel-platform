@@ -35,6 +35,10 @@ export const SealedResourceTypes = {
 // and the write of the columns that wait for the switch
 export const SEALED_BINDING_ENABLED = Symbol('SEALED_BINDING_ENABLED')
 
+// What the start says when the old name of the switch is still in the environment (it is ignored: the switch is `SEALED_BINDING_ENABLED`)
+export const SEALED_BINDING_RENAMED_WARNING =
+  'SEALED_BINDING_SWEEP_ENABLED is ignored: the switch is now called SEALED_BINDING_ENABLED (docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md)'
+
 export const CredentialsReseal = {
   // Rows read and swapped per page of one target of one organization
   PAGE_SIZE: 100,

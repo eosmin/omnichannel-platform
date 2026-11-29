@@ -268,6 +268,9 @@ export const envSchema = z
     // bound value: turn it on only when no replica of the api or of the worker is left from before, and know that after values were bound there is
     // no way back to an older build (docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md). Before 2026-11-29 it was called SEALED_BINDING_SWEEP_ENABLED
     SEALED_BINDING_ENABLED: z.stringbool().default(false),
+    // The name this switch had in the first PR of the step, never deployed: it is IGNORED, and its presence is only told at start (a deployment
+    // that has it set to true would otherwise believe it binds)
+    SEALED_BINDING_SWEEP_ENABLED: z.string().optional(),
     // The daily cleanup deletes the answers to the cookie banner older than `PlatformCleanup.COOKIE_CONSENT_RETENTION_DAYS` only with this on.
     // It is off until the owner decides the window: the sweep destroys evidence of consent for good (Step 7.2-K2)
     COOKIE_CONSENT_RETENTION_ENABLED: z.stringbool().default(false),

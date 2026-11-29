@@ -179,10 +179,10 @@ would fail the sends and the health checks of a channel (messages lost, the conn
 session of the login. **There is no way back to an older build once values were bound**; the way out is forward. Before turning the switch on there
 is: the build with the switch off writes exactly what the old build wrote.
 
-1. **Roll out the new build in EVERY replica, with the switch OFF.** In any order, api and worker: with the switch off nothing is bound, so
+1. **Roll out the new build in EVERY replica, with the switch OFF.** In any order, api and worker (the api no longer binds new values with the switch off, so no order is required until the switch is turned on): with the switch off nothing is bound, so
    an old and a new replica running together are both safe.
-2. **Check that no replica of the old build is left**, in the api and in the worker (every replica reports the new build). If one is left, stop here.
-3. **Turn the switch ON** in the env of the api and of the worker and restart them. From now on new and changed values are written bound, and the
+2. **Check that no replica of the old build is left, neither of the api NOR of the worker** (every replica reports the new build). This is the only thing required before turning the switch on. If one is left, stop here.
+3. **Turn the switch ON** in the env of the api and of the worker and restart them. The order is indifferent, and a staggered restart (some replicas on, some still off) is safe as long as every replica is the new build: the only thing that breaks is a replica of the old build. From now on new and changed values are written bound, and the
    sweep binds what is stored, every night at 05:15 UTC.
 4. **Read the report.** The sweep writes one line per organization and run: `the sealed values were bound to their rows` (all done) or
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
@@ -192,6 +192,9 @@ is: the build with the switch off writes exactly what the old build wrote.
    token was being checked" (the sweep sealed the row again): repeat the update.
 5. Leave it ON. Turning it off again only stops the binding of NEW writes and the sweep: it is NOT a way back to an older build, the values
    already bound stay bound.
+   **With the switch OFF**, the writes of the application (a rotated secret of a webhook, a token update, a reconnection, a disconnect or a
+   reactivation) write format 1 even over a row that was bound: nothing is lost (it opens just the same, with or without the data) but that row is
+   UNBOUND while the switch stays off, and the sweep binds it again when the switch is turned on. So turn it off only knowing that.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
 

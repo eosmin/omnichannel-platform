@@ -615,6 +615,12 @@ describe('SEALED_BINDING_ENABLED, the switch of an operation that has no way bac
     )
   })
 
+  it('ignores the name it had in the first PR of the step: set to true it does not turn the switch on', () => {
+    const parsed = parseEnv({ ...validEnv, SEALED_BINDING_SWEEP_ENABLED: 'true' })
+    expect(parsed.SEALED_BINDING_ENABLED).toBe(false)
+    expect(parsed.SEALED_BINDING_SWEEP_ENABLED).toBe('true')
+  })
+
   it('refuses a value that is not a boolean, so nobody turns it on by mistake', () => {
     expect(() => parseEnv({ ...validEnv, SEALED_BINDING_ENABLED: 'maybe' })).toThrow(
       /SEALED_BINDING_ENABLED/
