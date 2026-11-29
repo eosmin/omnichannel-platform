@@ -6,10 +6,12 @@ import { PinoLogger } from 'nestjs-pino'
 import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
+  FiscalAnnexInvoiceStates,
   FiscalAnnexLimits,
   FiscalAnnexNotices,
   FiscalAnnexRefusals,
   FiscalConflictReasons,
+  FiscalDocumentKind,
   FiscalDocumentStatus,
   FiscalLimits,
   PurchaseLimits,
@@ -26,6 +28,7 @@ import {
 import {
   FiscalAnnexError,
   type FiscalAnnexDocument,
+  type FiscalAnnexExcludedSubjectInvoice,
   type FiscalAnnexExcludedSubjectPurchase,
   type FiscalAnnexExporter,
   type FiscalAnnexFile,
@@ -35,6 +38,7 @@ import {
 
 import { splitReceiptLines } from './fiscal-annex-purchase-lines'
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
+import { fiscalDocumentUuid } from './fiscal-rules'
 import { record, toJson } from './json'
 import { openSealed } from './sealed-open'
 
@@ -211,7 +215,13 @@ export class FiscalAnnexService {
           HttpStatusCodes.BAD_REQUEST
         )
       }
+      const invoices = await this.invoicesOf(
+        organizationId,
+        exporter,
+        page.map(row => row.id)
+      )
       for (const row of page) {
+        const invoice = invoices.get(row.id) ?? NO_INVOICE
         sources.push(
           [
             row.id,
@@ -224,7 +234,8 @@ export class FiscalAnnexService {
             row.operationType,
             row.expenseClass,
             row.sector,
-            row.costType
+            row.costType,
+            invoice.digest
           ].join('|')
         )
         const seller = this.openedSeller(row.id, row.sellerEncrypted)
@@ -240,6 +251,7 @@ export class FiscalAnnexService {
           sellerName: seller.name,
           documentSeries: row.documentSeries,
           generationCode: row.generationCode,
+          invoice: invoice.invoice,
           amountCents: row.amountCents,
           vatWithheldCents: row.vatWithheldCents,
           operationType: row.operationType,
@@ -277,6 +289,66 @@ export class FiscalAnnexService {
       }
       throw error
     }
+  }
+
+  // The live invoice `14` of each record of a page, by the id of the record, read in one query for the page. Every store (a return is the
+  // organization's), never a voided one (it leaves room for another), and one that is not final is PENDING and never taken as accepted: not
+  // accepted, or accepted with an invalidation sent and not answered, or refused. Of the document only the seal and the code leave this
+  // method, picked by the provider; the code comes from the stable id of the document, so the sealed copy (which holds the seller) is never
+  // opened here and `providerData` (which may hold the signed document) never goes further than this function.
+  private async invoicesOf(
+    organizationId: string,
+    exporter: FiscalAnnexExporter,
+    purchaseIds: readonly string[]
+  ): Promise<Map<string, { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string }>> {
+    const found = new Map<string, { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string }>()
+    if (purchaseIds.length === 0) return found
+    const documents = await this.unit(organizationId, () =>
+      this.prisma.client.fiscalDocument.findMany({
+        where: {
+          organizationId,
+          kind: FiscalDocumentKind.PURCHASE,
+          purchaseId: { in: [...purchaseIds] },
+          status: { not: FiscalDocumentStatus.VOIDED }
+        },
+        select: {
+          id: true,
+          purchaseId: true,
+          status: true,
+          providerData: true,
+          voidClaimKey: true,
+          voidEventCode: true
+        }
+      })
+    )
+    for (const document of documents) {
+      if (document.purchaseId === null) continue
+      const final =
+        (document.status as FiscalDocumentStatus) === FiscalDocumentStatus.ACCEPTED &&
+        document.voidClaimKey === null &&
+        document.voidEventCode === null
+      if (!final) {
+        found.set(document.purchaseId, {
+          invoice: { state: FiscalAnnexInvoiceStates.PENDING, seal: null, generationCode: null },
+          digest: `${FiscalAnnexInvoiceStates.PENDING}:${document.id}`
+        })
+        continue
+      }
+      const reference = exporter.excludedSubjectInvoiceReference?.(
+        document.providerData === null ? null : record(toJson(document.providerData)),
+        fiscalDocumentUuid(organizationId, document.id)
+      ) ?? { seal: null, generationCode: null }
+      found.set(document.purchaseId, {
+        invoice: { state: FiscalAnnexInvoiceStates.ACCEPTED, ...reference },
+        digest: [
+          FiscalAnnexInvoiceStates.ACCEPTED,
+          document.id,
+          reference.seal ?? '-',
+          reference.generationCode ?? '-'
+        ].join(':')
+      })
+    }
+    return found
   }
 
   // The name and the number of the seller of a purchase, or null when no key opens it or it is not what was sealed. Nothing of the error is kept
@@ -563,6 +635,12 @@ export class FiscalAnnexService {
 
 // How many receipts a refusal names and the first ones by id: an id is no personal data, so the staff can find them, and the list is
 // bounded so an answer never carries a month
+// A record with no invoice `14` (or only a voided one)
+const NO_INVOICE: { invoice: FiscalAnnexExcludedSubjectInvoice; digest: string } = {
+  invoice: { state: FiscalAnnexInvoiceStates.NONE, seal: null, generationCode: null },
+  digest: FiscalAnnexInvoiceStates.NONE
+}
+
 const refsOf = (ids: readonly string[]): { count: number; ids: string[] } => ({
   count: ids.length,
   ids: [...ids].sort().slice(0, PurchaseLimits.ANNEX_MISSING_LISTED)

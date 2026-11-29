@@ -611,7 +611,7 @@ export class FiscalBatchService {
   // A person gives a lot up as an incident: the lot was sent and has no verdict after the window to send it, or it kept an error that asking again
   // does not mend. Before anything is refused the authority is asked a LAST time what it holds (the lot by its code, and each document it did not
   // answer for by its generation code): a document the authority took (the send arrived and its answer was lost) is accepted with its seal, never
-  // refused, because a document refused and made again under another code would be declared twice. If the authority cannot be asked, nothing
+  // refused, because a document refused and made again under another code would be declared twice if the authority took it and the answer was lost. If the authority cannot be asked, nothing
   // changes (409 `authority_unreachable`). Only what the authority does not hold is refused with `batch_abandoned`, with the way out of the
   // retry (the document made again) and the report for the accountant.
   async abandon(

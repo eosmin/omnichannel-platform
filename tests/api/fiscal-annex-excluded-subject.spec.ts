@@ -13,10 +13,12 @@ import {
   FiscalAnnexNotices,
   FiscalAnnexRefusals,
   FiscalConflictReasons,
+  FiscalDocumentKind,
+  FiscalDocumentStatus,
   FiscalEnvironment,
   FiscalIssueOn
 } from '@platform/core/domain'
-import { FiscalProviderRegistry } from '@platform/fiscal/runtime'
+import { FiscalProviderRegistry, fiscalDocumentUuid } from '@platform/fiscal/runtime'
 import { SIMULATOR_PROVIDER_ID } from '@platform/fiscal/simulator'
 import { SvAnnexErrors, SvAnnexIds, svAnnexes } from '@platform/fiscal/sv'
 
@@ -235,6 +237,90 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       .map(line => line.split(';'))
       .filter(cells => cells.length === 13 && cells[4] === '' && cells[5] === '')
     expect(withoutDocument).toHaveLength(1)
+  })
+
+  describe('takes the seal and the code from the invoice 14 of the record (D20c-2)', () => {
+    let nextSequence = 0
+    const seal = '2027ZZ99YY88XX77WW66VV55UU44TT33SS22RR11'
+    const invoiceOf = (
+      organizationId: string,
+      storeId: string,
+      purchaseId: string,
+      extra: Record<string, unknown> = {}
+    ) =>
+      owner.fiscalDocument.create({
+        data: {
+          organizationId,
+          storeId,
+          orderId: null,
+          purchaseId,
+          kind: FiscalDocumentKind.PURCHASE,
+          sequenceNumber: 2_000_000 + (nextSequence += 1),
+          documentType: '14',
+          status: FiscalDocumentStatus.ACCEPTED,
+          providerId: SIMULATOR_PROVIDER_ID,
+          environment: 'sandbox',
+          providerData: { receptionSeal: seal, signedDocument: 'not-for-the-file' },
+          issuerSnapshot: {},
+          linesSnapshot: { lines: [] },
+          receiverEncrypted: Buffer.from('fixture'),
+          totalCents: 20_000,
+          taxCents: 0,
+          ...extra
+        }
+      })
+    const rowsOf = (text: string): string[][] =>
+      text
+        .split('\r\n')
+        .map(line => line.split(';'))
+        .filter(cells => cells.length === 13)
+
+    it('writes E and F from the accepted invoice, leaves a pending or voided one to the notices, and ignores the one of another organization', async () => {
+      const day = monthBack(6).day
+      const accepted = await record('A', {
+        purchasedOn: day,
+        documentSeries: undefined,
+        generationCode: undefined
+      })
+      const pending = await record('A', {
+        purchasedOn: day,
+        documentSeries: undefined,
+        generationCode: undefined
+      })
+      const voided = await record('A', {
+        purchasedOn: day,
+        documentSeries: undefined,
+        generationCode: undefined
+      })
+      const foreign = await record('B', {
+        purchasedOn: day,
+        documentSeries: undefined,
+        generationCode: undefined
+      })
+      const doc = await invoiceOf(ctx.orgA.id, ctx.storeA.id, accepted)
+      await invoiceOf(ctx.orgA.id, ctx.storeA.id, pending, { status: FiscalDocumentStatus.QUEUED })
+      await invoiceOf(ctx.orgA.id, ctx.storeA.id, voided, { status: FiscalDocumentStatus.VOIDED })
+      // The same record id is never shared across organizations, but a document of B must not reach A's file either way
+      await invoiceOf(ctx.orgB.id, ctx.storeB.id, foreign)
+      const { actor } = await reader('annex5-invoice')
+      const asked = await api(app, actor, ctx.storeA).get(monthUrl(6))
+      expect(asked.status).toBe(OK)
+      const rows = rowsOf(asked.text)
+      expect(rows).toHaveLength(3)
+      const withSeal = rows.filter(cells => cells[4] === seal)
+      expect(withSeal).toHaveLength(1)
+      expect(withSeal[0]?.[5]).toBe(
+        fiscalDocumentUuid(ctx.orgA.id, doc.id).replaceAll('-', '').toUpperCase()
+      )
+      expect(rows.filter(cells => cells[4] === '' && cells[5] === '')).toHaveLength(2)
+      expect(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).toContain(
+        `${FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_PENDING}=1`
+      )
+      expect(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).toContain(
+        `${FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT}=1`
+      )
+      expect(asked.text).not.toContain('not-for-the-file')
+    })
   })
 
   describe('refuses a month it cannot write without guessing, by count and ids and never by the seller', () => {

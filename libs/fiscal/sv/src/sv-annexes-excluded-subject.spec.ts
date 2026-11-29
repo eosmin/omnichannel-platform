@@ -1,4 +1,4 @@
-import { FiscalAnnexNotices } from '@platform/core/domain'
+import { FiscalAnnexInvoiceStates, FiscalAnnexNotices } from '@platform/core/domain'
 import { FiscalAnnexError, type FiscalAnnexExcludedSubjectPurchase } from '@platform/fiscal/sdk'
 
 import { svAnnexes } from './sv-annex-exporter'
@@ -17,6 +17,7 @@ const purchase = (
   sellerName: 'Maria Lopez',
   documentSeries: '2026A1B2C3D4E5F60718293A4B5C6D7E8F901234',
   generationCode: CODE,
+  invoice: { state: FiscalAnnexInvoiceStates.NONE, seal: null, generationCode: null },
   amountCents: 150000,
   vatWithheldCents: 19500,
   operationType: '1',
@@ -25,6 +26,15 @@ const purchase = (
   costType: '1',
   ...extra
 })
+
+const SEAL = '2026ZZ99YY88XX77WW66VV55UU44TT33SS22RR11'
+const INVOICE_CODE = '9F8E7D6C-5B4A-4392-8190-A1B2C3D4E5F6'
+const accepted = {
+  state: FiscalAnnexInvoiceStates.ACCEPTED,
+  seal: SEAL,
+  generationCode: INVOICE_CODE
+} as const
+const bare = { documentSeries: null, generationCode: null } as const
 
 const ID = SvAnnexIds.EXCLUDED_SUBJECT_PURCHASES
 const build = (purchases: readonly FiscalAnnexExcludedSubjectPurchase[], period = PERIOD) =>
@@ -216,6 +226,73 @@ describe('the annex of purchases from excluded subjects (annex 5, columns A to M
           purchase()
         ])
       ).toHaveLength(1)
+    })
+  })
+
+  describe('the seal and the code from the invoice 14 accepted (columns E and F)', () => {
+    it('writes the seal in E and the code, with no dashes, in F: the two values are different so a swap shows', () => {
+      const [row] = rows([purchase({ ...bare, invoice: accepted })])
+      expect(row?.[4]).toBe(SEAL)
+      expect(row?.[5]).toBe('9F8E7D6C5B4A4392 8190A1B2C3D4E5F6'.replace(' ', ''))
+      expect(build([purchase({ ...bare, invoice: accepted })])?.notices).toBeUndefined()
+    })
+
+    it('takes what the person typed when there is no invoice, and refuses a record with both sources, by id', () => {
+      expect(rows([purchase()])[0]?.[4]).toBe('2026A1B2C3D4E5F60718293A4B5C6D7E8F901234')
+      for (const state of [FiscalAnnexInvoiceStates.ACCEPTED, FiscalAnnexInvoiceStates.PENDING]) {
+        const error = refusal([purchase({ invoice: { ...accepted, state } })])
+        expect(error.code).toBe(SvAnnexErrors.EXCLUDED_DOCUMENT)
+        expect(error.refs).toEqual(['p-001'])
+      }
+    })
+
+    it('counts an invoice that is not final apart and leaves the two cells empty, never the ones of a document in flight', () => {
+      const pending = {
+        state: FiscalAnnexInvoiceStates.PENDING,
+        seal: SEAL,
+        generationCode: INVOICE_CODE
+      } as const
+      const purchases = [
+        purchase({ purchaseId: 'a', ...bare, invoice: pending }),
+        purchase({ purchaseId: 'b', ...bare }),
+        purchase({ purchaseId: 'c', ...bare, invoice: accepted })
+      ]
+      expect(build(purchases)?.notices).toEqual({
+        [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_PENDING]: 1,
+        [FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT]: 1
+      })
+      const [a, b, c] = rows(purchases)
+      expect(a?.slice(4, 6)).toEqual(['', ''])
+      expect(b?.slice(4, 6)).toEqual(['', ''])
+      expect(c?.[4]).toBe(SEAL)
+    })
+
+    it('refuses the month when the accepted invoice has no readable seal or code, or a code that is not one', () => {
+      for (const invoice of [
+        { ...accepted, seal: null },
+        { ...accepted, generationCode: null },
+        { ...accepted, generationCode: 'not-a-code' }
+      ]) {
+        expect(refusal([purchase({ ...bare, invoice })]).code).toBe(SvAnnexErrors.EXCLUDED_DOCUMENT)
+      }
+    })
+
+    it('reads the reference from the document: the seal of providerData and the stable code, nothing else', () => {
+      const reference = svAnnexes.excludedSubjectInvoiceReference?.bind(svAnnexes)
+      const uuid = '9f8e7d6c-5b4a-4392-8190-a1b2c3d4e5f6'
+      const data = {
+        receptionSeal: ` ${SEAL} `,
+        signedDocument: 'SELLER-DATA',
+        generationCode: INVOICE_CODE
+      }
+      const read = reference?.(data, uuid)
+      expect(read).toEqual({ seal: SEAL, generationCode: INVOICE_CODE })
+      expect(JSON.stringify(read)).not.toContain('SELLER-DATA')
+      expect(
+        reference?.({ receptionSeal: SEAL, generationCode: CODE }, uuid)?.generationCode
+      ).toBeNull()
+      expect(reference?.(null, uuid)).toEqual({ seal: null, generationCode: INVOICE_CODE })
+      expect(reference?.({ receptionSeal: 7 }, uuid)?.seal).toBeNull()
     })
   })
 })

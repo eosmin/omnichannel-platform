@@ -1,6 +1,7 @@
 import {
   ExcludedSubjectLimits,
   ExcludedSubjectProblems,
+  FiscalAnnexInvoiceStates,
   FiscalAnnexNotices
 } from '@platform/core/domain'
 import {
@@ -58,15 +59,30 @@ function rowOf(
   purchase: FiscalAnnexExcludedSubjectPurchase,
   classified: boolean,
   refused: Refused,
-  counts: { withoutDocument: number }
+  counts: { withoutDocument: number; invoicePending: number }
 ): Row | null {
   const id = purchase.purchaseId
+  // The two cells have ONE source: what the person typed on the record, or the invoice `14` accepted from it. Both at once is a record the
+  // platform never makes (the invoice is refused when the record carries them), so it is refused here and not resolved by a guess
+  const typed = purchase.documentSeries !== null || purchase.generationCode !== null
+  const invoice = purchase.invoice
+  if (typed && invoice.state !== FiscalAnnexInvoiceStates.NONE) {
+    refused.document.push(id)
+    return null
+  }
+  const fromInvoice = !typed && invoice.state === FiscalAnnexInvoiceStates.ACCEPTED
+  if (fromInvoice && (invoice.seal === null || invoice.generationCode === null)) {
+    refused.document.push(id)
+    return null
+  }
+  const documentSeries = fromInvoice ? invoice.seal : purchase.documentSeries
+  const generationCode = fromInvoice ? invoice.generationCode : purchase.generationCode
   const problems = excludedSubjectPurchaseProblems({
     purchasedOn: purchase.purchasedOn,
     sellerDocumentType: purchase.sellerDocumentType,
     sellerDocumentNumber: purchase.sellerDocumentNumber,
-    documentSeries: purchase.documentSeries,
-    generationCode: purchase.generationCode,
+    documentSeries,
+    generationCode,
     amountCents: purchase.amountCents,
     vatWithheldCents: purchase.vatWithheldCents,
     operationType: purchase.operationType,
@@ -88,8 +104,8 @@ function rowOf(
     return null
   }
   // The seal and the code go together or none (the record's own rule): one without the other is a record that cannot be written
-  const hasSeries = purchase.documentSeries !== null
-  const hasCode = purchase.generationCode !== null
+  const hasSeries = documentSeries !== null
+  const hasCode = generationCode !== null
   if (hasSeries !== hasCode || problems.some(problem => DOCUMENT_PROBLEMS.includes(problem))) {
     refused.document.push(id)
     return null
@@ -108,9 +124,12 @@ function rowOf(
     refused.amounts.push(id)
     return null
   }
-  const series = hasSeries ? textCell(purchase.documentSeries ?? '') : ''
-  const code = hasCode ? (purchase.generationCode ?? '').replaceAll('-', '').toUpperCase() : ''
-  if (!hasSeries) counts.withoutDocument += 1
+  const series = hasSeries ? textCell(documentSeries ?? '') : ''
+  const code = hasCode ? (generationCode ?? '').replaceAll('-', '').toUpperCase() : ''
+  if (!hasSeries) {
+    if (invoice.state === FiscalAnnexInvoiceStates.PENDING) counts.invoicePending += 1
+    else counts.withoutDocument += 1
+  }
   return {
     sort: [purchase.purchasedOn, id],
     cells: [
@@ -138,7 +157,7 @@ export function excludedSubjectAnnex(
   const key = periodKey(period)
   const classified = key >= SvAnnex.PURCHASE_CLASSIFICATION_FROM
   const refused: Refused = { seller: [], document: [], amounts: [], classification: [] }
-  const counts = { withoutDocument: 0 }
+  const counts = { withoutDocument: 0, invoicePending: 0 }
   const rows: Row[] = []
   for (const purchase of purchases) {
     if (purchase.purchasedOn.slice(0, 7) !== key) continue
@@ -165,10 +184,13 @@ export function excludedSubjectAnnex(
     period,
     rows.map(row => row.cells)
   )
-  return counts.withoutDocument === 0
-    ? file
-    : {
-        ...file,
-        notices: { [FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT]: counts.withoutDocument }
-      }
+  const notices: Record<string, number> = {
+    ...(counts.withoutDocument === 0
+      ? {}
+      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT]: counts.withoutDocument }),
+    ...(counts.invoicePending === 0
+      ? {}
+      : { [FiscalAnnexNotices.EXCLUDED_SUBJECT_INVOICE_PENDING]: counts.invoicePending })
+  }
+  return Object.keys(notices).length === 0 ? file : { ...file, notices }
 }
