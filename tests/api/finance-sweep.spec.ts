@@ -26,7 +26,8 @@ import {
 import {
   FinanceCloseGuard,
   FinancePostingService,
-  FinanceSweepService
+  FinanceSweepService,
+  type PostSourceInput
 } from '@platform/core/finance-ledger'
 import { InventoryService } from '@platform/core/inventory'
 import { JobNames, reconcileFinanceJobId } from '@platform/core/queues'
@@ -625,6 +626,82 @@ describe('The sweep of the books and the guard of the close', () => {
           await owner.orderReturn.deleteMany({ where: { id: theirReturnId } })
         }
         await owner.order.deleteMany({ where: { id: { in: orderIds } } })
+      }
+    })
+
+    // A paid order of the store (not cash on delivery, not yet delivered): the advance of E1 is what is missing
+    async function paidOrder(
+      input: { paidAt?: Date | null; method?: string; status?: string; storeId?: string } = {}
+    ): Promise<string> {
+      const made = await createOrder(owner, { storeId: input.storeId ?? ctx.storeA.id })
+      await owner.order.update({
+        where: { id: made.id },
+        data: {
+          status: input.status ?? 'CONFIRMED',
+          totalCents: 2825,
+          subtotalCents: 2825,
+          paymentMethod: input.method ?? 'CARD',
+          paymentStatus: 'COMPLETED',
+          paidAt: input.paidAt === undefined ? new Date() : input.paidAt
+        }
+      })
+      return made.id
+    }
+
+    it('finds the advance of an order paid since the sweep dated it, by the day of the payment, and never one from before (E1)', async () => {
+      const dated = await paidOrder({ paidAt: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+      const legacy = await paidOrder({ paidAt: null })
+      expect((await queuedOf(legacy)).some(job => job.kind === FinanceEventKind.PAYMENT)).toBe(
+        false
+      )
+      const found = (await queuedOf(dated)).filter(job => job.kind === FinanceEventKind.PAYMENT)
+      expect(found.map(job => [job.sourceType, job.kind])).toEqual([
+        [FinanceSourceType.ORDER, FinanceEventKind.PAYMENT]
+      ])
+      const paid = await owner.order.findUniqueOrThrow({
+        where: { id: dated },
+        select: { paidAt: true }
+      })
+      expect(found[0]?.occurredAt).toBe((paid.paidAt as Date).toISOString())
+      // Posted under its own key, once: the sweep stops finding it
+      const done = await posting.post(found[0] as PostSourceInput)
+      expect(done.outcome).toBe(FinancePostingOutcome.POSTED)
+      expect((await queuedOf(dated)).some(job => job.kind === FinanceEventKind.PAYMENT)).toBe(false)
+    })
+
+    it('does not look for the advance of a cash-on-delivery order, a cancelled one, one not paid, or a day older than the window (E1)', async () => {
+      const before = (await sweep.sweep(ctx.orgA.id)).examined
+      const cod = await paidOrder({ method: 'CASH_ON_DELIVERY' })
+      const cancelled = await paidOrder({ status: 'CANCELLED' })
+      const pending = await paidOrder()
+      await owner.order.update({ where: { id: pending }, data: { paymentStatus: 'PENDING' } })
+      const old = await paidOrder({ paidAt: new Date(Date.now() - 400 * 24 * 60 * 60 * 1000) })
+      const after = await sweep.sweep(ctx.orgA.id)
+      // Not even looked at: the count of candidates is what shows it (the preview would drop them from the jobs)
+      expect(after.examined).toBe(before)
+      expect(
+        after.toQueue.filter(job => [cod, cancelled, pending, old].includes(job.sourceId))
+      ).toEqual([])
+    })
+
+    it('never reads the advance of another organization (E1)', async () => {
+      const before = (await sweep.sweep(ctx.orgA.id)).examined
+      let theirs: string | undefined
+      try {
+        theirs = await paidOrder({ storeId: ctx.storeB.id })
+        const seen = await sweep.sweep(ctx.orgA.id)
+        expect(seen.examined).toBe(before)
+        expect(seen.toQueue.some(job => job.sourceId === theirs)).toBe(false)
+        // The control: the organization that owns it asks for it
+        expect(
+          (await sweep.sweep(ctx.orgB.id)).toQueue
+            .filter(job => job.sourceId === theirs)
+            .map(job => job.kind)
+        ).toContain(FinanceEventKind.PAYMENT)
+      } finally {
+        // The other organization is left as it was (a later case needs it empty). The builder gives the order only its item (deleted with it:
+        // `OrderItem.order` is `onDelete: Cascade`) and nothing was posted for it
+        if (theirs !== undefined) await owner.order.deleteMany({ where: { id: theirs } })
       }
     })
 
