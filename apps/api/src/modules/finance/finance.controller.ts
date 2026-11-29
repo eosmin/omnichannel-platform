@@ -318,6 +318,7 @@ export class FinanceController {
   @NoTenantTransaction(
     'reads the orders of every store of the organization: the service opens the context of the organization itself, because the one of the request holds the store of the header alone'
   )
+  @NoStore()
   @Get(ApiRoutes.finance.reports.vatCsv)
   async vatCsv(
     @CurrentOrganization() organization: Organization,

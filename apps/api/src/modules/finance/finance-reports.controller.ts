@@ -167,6 +167,7 @@ export class FinanceReportsController {
   }
 
   @RequirePermissions(Permissions.FINANCE_VIEW, Permissions.FINANCE_EXPORT)
+  @NoStore()
   @Get(ApiRoutes.finance.reports.trialBalanceCsv)
   async trialBalanceCsv(
     @CurrentOrganization() organization: Organization,
@@ -186,6 +187,7 @@ export class FinanceReportsController {
   }
 
   @RequirePermissions(Permissions.FINANCE_VIEW_JOURNAL, Permissions.FINANCE_EXPORT)
+  @NoStore()
   @Get(ApiRoutes.finance.reports.ledgerCsv)
   async ledgerCsv(
     @CurrentOrganization() organization: Organization,
@@ -209,6 +211,7 @@ export class FinanceReportsController {
   @NoTenantTransaction(
     'streams the file after the handler returns: its pages are read once the request transaction is closed, each in a short unit of the organization of its own'
   )
+  @NoStore()
   @Get(ApiRoutes.finance.reports.journalCsv)
   async journalCsv(
     @CurrentOrganization() organization: Organization,

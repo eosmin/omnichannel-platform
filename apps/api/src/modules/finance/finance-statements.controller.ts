@@ -91,6 +91,7 @@ export class FinanceStatementsController {
   }
 
   @RequirePermissions(Permissions.FINANCE_VIEW_REPORTS, Permissions.FINANCE_EXPORT)
+  @NoStore()
   @Get(ApiRoutes.finance.reports.incomeStatementCsv)
   async incomeStatementCsv(
     @CurrentOrganization() organization: Organization,
@@ -110,6 +111,7 @@ export class FinanceStatementsController {
   }
 
   @RequirePermissions(Permissions.FINANCE_VIEW_REPORTS, Permissions.FINANCE_EXPORT)
+  @NoStore()
   @Get(ApiRoutes.finance.reports.balanceSheetCsv)
   async balanceSheetCsv(
     @CurrentOrganization() organization: Organization,
@@ -129,6 +131,7 @@ export class FinanceStatementsController {
   }
 
   @RequirePermissions(Permissions.FINANCE_VIEW_REPORTS, Permissions.FINANCE_EXPORT)
+  @NoStore()
   @Get(ApiRoutes.finance.reports.cashFlowCsv)
   async cashFlowCsv(
     @CurrentOrganization() organization: Organization,
@@ -151,6 +154,7 @@ export class FinanceStatementsController {
   @NoTenantTransaction(
     'reads carrier connections, which belong to a store, of every store of the organization: the service opens the context of the organization itself, because the one of the request holds the store of the header alone'
   )
+  @NoStore()
   @Get(ApiRoutes.finance.reports.agingCsv)
   async agingCsv(
     @CurrentOrganization() organization: Organization,
