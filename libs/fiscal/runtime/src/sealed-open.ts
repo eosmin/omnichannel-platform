@@ -46,11 +46,13 @@ export function openSealed(
   what: SealedValueKind,
   ref: SealedRef,
   // A read that only lists (a page of documents) fails quietly: the paths that act on the value (submit, evidence, contingency) log it
-  quiet = false
+  quiet = false,
+  // What binds the value to its row, where its column is bound (a value stored without it opens just the same until the last step of S18)
+  aad?: string
 ): Record<string, unknown> {
   try {
     // The rotation window: a value not sealed again yet still opens (with the previous key, when the deployment holds one)
-    return cipher.openRotating(sealed).credentials
+    return cipher.openRotating(sealed, aad).credentials
   } catch (error) {
     const failure = failureOf(error)
     if (!quiet && firstInWindow(JSON.stringify([what, failure, ref]), Date.now())) {

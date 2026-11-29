@@ -1080,6 +1080,13 @@ else is accepted. A plugin that sends no cursor sees the first page, not the who
 while `hasMore` is true. The entries are the same as before, with no new field. No third-party plugin is in production yet, so this is
 made now and not later; the web client of the repository follows every page (`fetchChannelDirectory`).
 
+#### 6.4.2 The notes of a customer stay an array, capped (Q7-A)
+
+`GET /plugin-api/customers/:id/notes` (scope `customers:read`) keeps answering a JSON array, newest first, but one that is capped: `limit`
+(1 to 100, **100 by default**) and `cursor` (opaque; one that is not ours is a 400). When there is more, the response carries the header
+`x-next-cursor` with the cursor of the next page; the header is absent on the last page. A plugin that reads no header sees at most the
+newest 100 notes, so one that needs them all follows the header while it is present. Unknown query parameters are ignored, as before.
+
 ### 6.5 Outbound webhooks to plugins
 
 The setup exchange (§6.3) also hands the plugin the secret that signs what is sent to it (`whsec_` + 256 bits), when its manifest has a

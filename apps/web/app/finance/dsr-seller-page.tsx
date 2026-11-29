@@ -5,6 +5,7 @@ import type { ReactElement } from 'react'
 
 import { ClientPermissions } from '@platform/core/auth'
 
+import { DsrSellerIndexPanel } from '../../components/finance/dsr-seller-index-panel'
 import { DsrSellerList } from '../../components/finance/dsr-seller-list'
 import { DsrSellerOpenForm } from '../../components/finance/dsr-seller-open-form'
 import { PurchasesGate } from '../../components/finance/purchases-gate'
@@ -40,6 +41,7 @@ function DsrSeller(): ReactElement {
         <h1 className="text-2xl font-semibold">{t('title')}</h1>
         <p className="text-muted-foreground text-sm">{t('description')}</p>
       </header>
+      <DsrSellerIndexPanel storeId={storeId} />
       {/* A new store is a new form: nothing typed for one is kept for another */}
       <DsrSellerOpenForm key={storeId} storeId={storeId} />
       <DsrSellerList storeId={storeId} />

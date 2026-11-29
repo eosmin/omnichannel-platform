@@ -10,6 +10,9 @@ let mockStore = { storeId: 's1', can: (_permission: string): boolean => true }
 
 jest.mock('../../components/providers/store-context', () => ({ useStore: () => mockStore }))
 jest.mock('../../components/finance/dsr-seller-list', () => ({ DsrSellerList: () => null }))
+jest.mock('../../components/finance/dsr-seller-index-panel', () => ({
+  DsrSellerIndexPanel: ({ storeId }: { storeId: string }) => <p>index-panel:{storeId}</p>
+}))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
@@ -51,8 +54,10 @@ describe('the page of the data requests of the sellers', () => {
     expect(screen.getByLabelText<HTMLInputElement>('documentNumber.label').value).toBe(
       '012345678-9'
     )
+    expect(screen.getByText('index-panel:s1')).toBeTruthy()
     mockStore = { storeId: 's2', can: () => true }
     view.rerender(tree())
+    expect(screen.getByText('index-panel:s2')).toBeTruthy()
     expect(screen.getByLabelText<HTMLInputElement>('documentNumber.label').value).toBe('')
   })
 })

@@ -47,7 +47,9 @@ const exportedRefusal = (): ApiError =>
 const conflict = (code: string): ApiError =>
   new ApiError(409, 'resource_conflict', 'conflict', null, { conflict: code })
 
-function renderDialog(): ReturnType<typeof render> {
+function renderDialog(
+  onOpenChange: (open: boolean) => void = () => undefined
+): ReturnType<typeof render> {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   const tree = (open: boolean): React.ReactElement => (
     <QueryClientProvider client={client}>
@@ -55,7 +57,8 @@ function renderDialog(): ReturnType<typeof render> {
         purchaseId="p1"
         day="20 Nov"
         open={open}
-        onOpenChange={() => undefined}
+        onVoidedFocus={() => undefined}
+        onOpenChange={onOpenChange}
       />
     </QueryClientProvider>
   )
@@ -173,6 +176,36 @@ describe('the dialog that voids a purchase from an excluded subject', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(mockVoid).toHaveBeenCalledTimes(1)
     expect(screen.queryByLabelText('void.rectify.reason.label')).toBeNull()
+  })
+
+  it('ignores Escape while the request is in flight, and answers it once it ends', async () => {
+    let finish: (value: unknown) => void = () => undefined
+    mockVoid.mockReturnValue(new Promise(resolve => (finish = resolve)))
+    const onOpenChange = jest.fn()
+    renderDialog(onOpenChange)
+    choose(ExcludedSubjectVoidReasons.DATA_ENTRY_ERROR)
+    submit()
+    await waitFor(() => expect(mockVoid).toHaveBeenCalled())
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(onOpenChange).not.toHaveBeenCalled()
+    finish({})
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+  })
+
+  it('says the 403 of the second send, the rectification, in its own words', async () => {
+    mockVoid
+      .mockRejectedValueOnce(exportedRefusal())
+      .mockRejectedValueOnce(new ApiError(403, 'permission_denied', 'no'))
+    renderDialog()
+    choose(ExcludedSubjectVoidReasons.CORRECTION)
+    submit()
+    fireEvent.change(await screen.findByLabelText('void.rectify.reason.label'), {
+      target: { value: PurchaseRectificationReasons.ACCOUNTANT_INSTRUCTION }
+    })
+    submit('void.rectify.submit')
+    const alert = await screen.findByText('void.rectify.forbidden')
+    expect(alert.getAttribute('role')).toBe('alert')
+    expect(screen.queryByText('void.forbidden')).toBeNull()
   })
 
   it.each([ExcludedSubjectConflicts.RECORD_VOIDED, ExcludedSubjectConflicts.HAS_LIVE_INVOICE])(

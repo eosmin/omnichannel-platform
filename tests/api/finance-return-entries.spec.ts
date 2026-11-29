@@ -25,7 +25,7 @@ import {
   ShipmentStatus,
   ShippingPayer
 } from '@platform/core/domain'
-import { FinancePostingService } from '@platform/core/finance-ledger'
+import { FinancePostingService, FinanceSweepService } from '@platform/core/finance-ledger'
 import { JobNames, QueueNames } from '@platform/core/queues'
 
 import { createCarrierConnection, createOrder, createReturn, createShipment } from '../builders'
@@ -59,6 +59,7 @@ describe('The entries of a difference written off and of a return (Step 4B.6b-2)
   let owner: OwnerClient
   let ctx: TestContext
   let posting: FinancePostingService
+  let sweep: FinanceSweepService
   const codeOf: Record<string, Record<string, string>> = {}
 
   beforeAll(async () => {
@@ -66,6 +67,7 @@ describe('The entries of a difference written off and of a return (Step 4B.6b-2)
     app = await createTestApp()
     ctx = await seedTestContext(owner, app, prefix)
     posting = app.get(FinancePostingService)
+    sweep = app.get(FinanceSweepService)
     for (const [user, store] of [
       [ctx.adminA, ctx.storeA],
       [ctx.adminB, ctx.storeB]
@@ -199,6 +201,12 @@ describe('The entries of a difference written off and of a return (Step 4B.6b-2)
       expect(
         (await owner.shipment.findUniqueOrThrow({ where: { id: guide.shipmentId } })).codStatus
       ).toBe(CodStatus.WRITTEN_OFF)
+      // The day of the write-off is kept with it, for the sweep of the books (E7)
+      const writtenOffAt = (
+        await owner.shipment.findUniqueOrThrow({ where: { id: guide.shipmentId } })
+      ).writtenOffAt
+      expect(writtenOffAt).toBeInstanceOf(Date)
+      expect(Math.abs(Date.now() - (writtenOffAt as Date).getTime())).toBeLessThan(60_000)
       const audited = await waitForAuditEntries(owner, {
         action: AuditAction.REMITTANCE_DIFFERENCE_WRITTEN_OFF,
         storeId: ctx.storeA.id,
@@ -218,6 +226,12 @@ describe('The entries of a difference written off and of a return (Step 4B.6b-2)
         kind: FinanceEventKind.COD_WRITE_OFF
       })
 
+      // The sweep finds the write-off while it has no entry, and stops finding it once the entry (under the key the job uses) exists
+      const asked = async (): Promise<boolean> =>
+        (await sweep.sweep(ctx.orgA.id)).toQueue.some(
+          job => job.sourceId === guide.shipmentId && job.kind === FinanceEventKind.COD_WRITE_OFF
+        )
+      expect(await asked()).toBe(true)
       // $25.15 to collect, less the $20.00 the carrier reported and the $4.13 it kept: $1.02 is still owed
       const result = await post(
         FinanceSourceType.SHIPMENT,
@@ -248,6 +262,7 @@ describe('The entries of a difference written off and of a return (Step 4B.6b-2)
         partyId: guide.connectionId,
         storeId: ctx.storeA.id
       })
+      expect(await asked()).toBe(false)
       // The same event twice is one entry
       const again = await post(
         FinanceSourceType.SHIPMENT,

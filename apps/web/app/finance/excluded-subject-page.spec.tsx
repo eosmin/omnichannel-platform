@@ -109,7 +109,7 @@ describe('voiding from the list', () => {
       hasMore: false
     })
     renderPage()
-    fireEvent.click(await screen.findByRole('button', { name: 'voidAction' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^voidActionLabel/ }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByLabelText('void.reason.label')).toBeTruthy()
     expect(dialog.textContent).not.toContain('J*** P***')
@@ -122,7 +122,7 @@ describe('voiding from the list', () => {
     const mark = await screen.findByTestId('xs-purchase-voided')
     expect(mark.textContent).toContain('voided')
     expect(mark.textContent).toContain('reasons.correction')
-    expect(screen.queryByRole('button', { name: 'voidAction' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^voidActionLabel/ })).toBeNull()
   })
 })
 

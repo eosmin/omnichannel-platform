@@ -1,4 +1,5 @@
 import { ComplianceConfig, DsrExportFileReasons, DsrFailureCodes } from '@platform/core/compliance'
+import { customerFiscalDataAad } from '@platform/core/crypto'
 import type { PrismaTransaction } from '@platform/core/database'
 import { AuthorType, MediaStatus, MessageType } from '@platform/core/domain'
 import { MediaPurpose, STORES_ROOT } from '@platform/core/storage'
@@ -61,8 +62,8 @@ const FISCAL_TEXT_FIELDS = [
 export interface DsrExportDeps {
   // The size of an object of the bucket, or null when it is not there
   head(key: string): Promise<{ contentLength: number } | null>
-  // Opens a sealed value of the fiscal area (throws when it cannot be opened)
-  open(sealed: Uint8Array): Record<string, unknown>
+  // Opens a sealed value of the fiscal area, with the data that binds it to its row where its column has them (throws when it cannot be opened)
+  open(sealed: Uint8Array, aad?: string): Record<string, unknown>
 }
 
 // The name of a file inside the ZIP: its number and, at most, an extension of letters and digits. The names of the entries of a ZIP are NOT
@@ -321,7 +322,7 @@ export async function collectDsrExport(
       where: { storeId, customerId: { in: ids } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: limit() + 1,
-      select: { customerId: true, dataEncrypted: true, updatedAt: true }
+      select: { id: true, customerId: true, dataEncrypted: true, updatedAt: true }
     })
   )
   // The documents issued for the orders of these customers, of this store: the receiver is the person's own data (opened for them), what the
@@ -393,16 +394,16 @@ export async function collectDsrExport(
 
   // A sealed value that cannot be opened (a rotated key, a damaged row) is said, never skipped: the person is told that data exists
   let unreadable = 0
-  const openRecord = (sealed: Uint8Array): Record<string, unknown> | null => {
+  const openRecord = (sealed: Uint8Array, aad?: string): Record<string, unknown> | null => {
     try {
-      return fiscalRecordOf(deps.open(sealed))
+      return fiscalRecordOf(deps.open(sealed, aad))
     } catch {
       unreadable += 1
       return null
     }
   }
   const fiscalDataRows = fiscalData.map(row => {
-    const record = openRecord(row.dataEncrypted)
+    const record = openRecord(row.dataEncrypted, customerFiscalDataAad(storeId, row.id))
     return {
       customerId: row.customerId,
       updatedAt: row.updatedAt,

@@ -39,7 +39,10 @@ const IDEMPOTENT = [
     'fiscal_contingency_batches',
     'abandon_reason'
   ],
-  ['20270223100000_fiscal_purchase_document.rollback.sql', 'fiscal_documents', 'purchase_id']
+  ['20270223100000_fiscal_purchase_document.rollback.sql', 'fiscal_documents', 'purchase_id'],
+  ['20270316100000_finance_sweep_refund_writeoff.rollback.sql', 'order_returns', 'refunded_at'],
+  ['20270316100000_finance_sweep_refund_writeoff.rollback.sql', 'shipments', 'written_off_at'],
+  ['20270317100000_orders_paid_at.rollback.sql', 'orders', 'paid_at']
 ] as const
 
 // The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away
@@ -838,6 +841,8 @@ describe('Rollbacks that are safe to run twice', () => {
       // The voids of the records (20270227100000) point at the table too: its rollback goes first as well (with none here)
       // The codes the records hold (20270227100000) point at the table too, and so do the voids: that rollback goes first (none here)
       // The marks of the sellers the index could not read (20270228100000) point at it too: that rollback goes first (none decided here)
+      // Its history of decisions (20270312100000) points at the marks: that rollback goes first (none here)
+      await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_decisions')
       await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_marks')
       await client.query('DROP TABLE IF EXISTS excluded_subject_document_codes')
       await client.query('DROP TABLE IF EXISTS excluded_subject_purchase_voids')
@@ -971,6 +976,8 @@ describe('Rollbacks that are safe to run twice', () => {
           `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
            VALUES ('o', 'rb-p', 'key_mismatch', 'someone', now(), 'key_lost', 's12345678')`
         )
+        // The history of the decisions (20270312100000) goes first in a real rollback (nothing is in it here)
+        await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_decisions')
         await client.query('SAVEPOINT refused')
         await expect(client.query(sql)).rejects.toThrow(/archive it/)
         await client.query('ROLLBACK TO SAVEPOINT refused')
@@ -997,6 +1004,8 @@ describe('Rollbacks that are safe to run twice', () => {
         )
         expect(await columns()).toBe(4)
         expect(await functions()).toBe(4)
+        // The history of the decisions (20270312100000) points at the marks: its rollback goes first (nothing is in it here)
+        await client.query('DROP TABLE IF EXISTS excluded_subject_seller_index_decisions')
         await client.query(sql)
         expect(await columns()).toBe(0)
         expect(await functions()).toBe(0)
@@ -1031,6 +1040,154 @@ describe('Rollbacks that are safe to run twice', () => {
 
   // The rollback of the kinds of evidence of an invalidation: with no file of the new kinds the check goes back to the five kinds and the
   // second run finds it done; with one, the first run FAILS and nothing changes (the files a receiver was owed are never deleted).
+  // The history of the decisions about the unreadable sellers is evidence: the rollback REFUSES while it holds a row; with none it gives the function
+  // its old body, drops the table and the function of its triggers, and runs a second time on the result.
+  describe('20270312100000_seller_index_decision_history.rollback.sql', () => {
+    const sql = body('20270312100000_seller_index_decision_history.rollback.sql')
+    const count = async (query: string): Promise<number> =>
+      (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
+    const writesHistory = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'fiscal_settle_unreadable_seller' AND prosrc LIKE '%excluded_subject_seller_index_decisions%'`
+      )
+    const table = (): Promise<number> =>
+      count(`SELECT (to_regclass('excluded_subject_seller_index_decisions') IS NOT NULL)::int AS n`)
+    // The guards read the rows of every organization: a decision, a seller request or a decided mark that another suite left makes the cases wrong
+    // (the one of 20270228100000 reads the last two). Say so
+    beforeAll(async () => {
+      const left = await count(
+        `SELECT ((SELECT count(*) FROM excluded_subject_seller_index_decisions)
+               + (SELECT count(*) FROM data_subject_requests WHERE type = 'excluded_subject_seller')
+               + (SELECT count(*) FROM excluded_subject_seller_index_marks WHERE settled_at IS NOT NULL))::int AS n`
+      )
+      if (left !== 0) {
+        throw new Error(
+          `${left} decision(s), seller request(s) or decided mark(s) of another suite are in the database: they must be cleaned up by that suite`
+        )
+      }
+    })
+
+    it('is refused by the rollback of 20270228100000 while the history exists (it goes first)', async () => {
+      const older = body('20270228100000_dsr_excluded_subject_seller_request.rollback.sql')
+      await client.query('BEGIN')
+      try {
+        await expect(client.query(older)).rejects.toThrow(/roll back 20270312100000 first/)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('refuses, and changes nothing, while the history holds a decision', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_decisions (id, organization_id, purchase_id, key_id, reason, decided_by, decided_at)
+           VALUES ('rb-d1', 'o', 'rb-p', 's12345678', 'key_lost', 'someone', now())`
+        )
+        await client.query('SAVEPOINT refused')
+        await expect(client.query(sql)).rejects.toThrow(/archive it/)
+        await client.query('ROLLBACK TO SAVEPOINT refused')
+        expect(await table()).toBe(1)
+        expect(await writesHistory()).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    // The backfill of the migration, run as written in the file (the statement is cut out of it) over marks that were decided in the form the function
+    // writes and one fixed by hand with free text: the first is copied as it is, the second becomes `legacy_reason`, and nothing stops the migration
+    it('copies the decided marks to the history and gives a free-text reason the code `legacy_reason`', async () => {
+      const migration = readFileSync(
+        join(
+          __dirname,
+          '../../libs/core/database/prisma/migrations/20270312100000_seller_index_decision_history/migration.sql'
+        ),
+        'utf8'
+      )
+      const start = migration.indexOf('INSERT INTO excluded_subject_seller_index_decisions')
+      const backfill = migration.slice(
+        start,
+        migration.indexOf('settled_at IS NOT NULL;', start) + 'settled_at IS NOT NULL;'.length
+      )
+      expect(start).toBeGreaterThan(-1)
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
+           VALUES ('rb-bf', 'p-ok', 'key_mismatch', 'u1', now(), 'key_lost', 's12345678'),
+                  ('rb-bf', 'p-odd', 'key_mismatch', 'u2', now(), 'Key lost, by hand!', 's12345678'),
+                  ('rb-bf', 'p-open', 'key_mismatch', NULL, NULL, NULL, NULL)`
+        )
+        await client.query(backfill)
+        const rows = await client.query<{ purchase_id: string; reason: string }>(
+          `SELECT purchase_id, reason FROM excluded_subject_seller_index_decisions WHERE organization_id = 'rb-bf' ORDER BY purchase_id`
+        )
+        expect(rows.rows).toEqual([
+          { purchase_id: 'p-odd', reason: 'legacy_reason' },
+          { purchase_id: 'p-ok', reason: 'key_lost' }
+        ])
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    // A settle in flight holds the marks and waits for the history: the rollback takes the marks FIRST (it waits for the settle to end), never the
+    // history first (a deadlock). Only the guard block is run (cut out of the script): the later `DROP TABLE` would also wait for a holder of the
+    // marks (dropping the foreign key takes a lock on the referenced table), so the whole script would hide a missing lock. With the lock line
+    // of the marks gone the block ends and nothing times out
+    it('waits for a holder of the marks before it takes the history (the order of the settle)', async () => {
+      const start = sql.indexOf('DO $guard$')
+      expect(start).toBeGreaterThan(-1)
+      const guard = sql.slice(
+        start,
+        sql.indexOf('$guard$;', start + 'DO $guard$'.length) + '$guard$;'.length
+      )
+      const holder = new pg.Client({ connectionString: connectionUrls().owner })
+      await holder.connect()
+      try {
+        await holder.query('BEGIN')
+        await holder.query('LOCK TABLE excluded_subject_seller_index_marks IN ROW EXCLUSIVE MODE')
+        await client.query('BEGIN')
+        try {
+          await client.query("SET LOCAL lock_timeout = '300ms'")
+          await expect(client.query(guard)).rejects.toMatchObject({ code: '55P03' })
+        } finally {
+          await client.query('ROLLBACK')
+        }
+      } finally {
+        await holder.query('ROLLBACK').catch(() => undefined)
+        await holder.end()
+      }
+    })
+
+    it('gives the function its old body and drops the table and the function of its triggers, and runs a second time', async () => {
+      await client.query('BEGIN')
+      try {
+        expect(await writesHistory()).toBe(1)
+        await client.query(sql)
+        expect(await table()).toBe(0)
+        expect(await writesHistory()).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'fiscal_settle_unreadable_seller'`
+          )
+        ).toBe(1)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'forbid_seller_index_decision_change'`
+          )
+        ).toBe(0)
+        await client.query(sql)
+        expect(await table()).toBe(0)
+        expect(await writesHistory()).toBe(0)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
   describe('20270216100000_fiscal_void_evidence_kinds.rollback.sql', () => {
     const sql = body('20270216100000_fiscal_void_evidence_kinds.rollback.sql')
     const checkKinds = async (): Promise<string> =>

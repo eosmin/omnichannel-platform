@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto'
+
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, customerFiscalDataAad } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import { FiscalResourceTypes, SealedValueKind } from '@platform/core/domain'
 import {
@@ -61,10 +63,12 @@ export class FiscalCustomerDataService {
     await this.assertCustomer(this.prisma.client, storeId, customerId, true)
     const row = await this.prisma.client.customerFiscalData.findFirst({
       where: { storeId, customerId },
-      select: { dataEncrypted: true }
+      select: { id: true, dataEncrypted: true }
     })
     if (row === null) return null
-    return maskedCustomerFiscalData(this.open(row.dataEncrypted, { customerId }))
+    return maskedCustomerFiscalData(
+      this.open(row.dataEncrypted, { customerId }, customerFiscalDataAad(storeId, row.id))
+    )
   }
 
   async put(
@@ -89,11 +93,14 @@ export class FiscalCustomerDataService {
       }
       const row = await tx.customerFiscalData.findFirst({
         where: { storeId, customerId },
-        select: { dataEncrypted: true }
+        select: { id: true, dataEncrypted: true }
       })
       // A row that cannot be opened is never merged into silently (the fields the patch does not name would be lost): the person clears it
       // first (DELETE does not open it) and writes the data again
-      const current = row === null ? receiverOf({}) : this.open(row.dataEncrypted, { customerId })
+      const current =
+        row === null
+          ? receiverOf({})
+          : this.open(row.dataEncrypted, { customerId }, customerFiscalDataAad(storeId, row.id))
       const next: FiscalReceiver = {
         name: 'name' in patch ? (patch.name ?? null) : current.name,
         taxId: 'taxId' in patch ? (patch.taxId ?? null) : current.taxId,
@@ -123,15 +130,19 @@ export class FiscalCustomerDataService {
         return { kind: row === null ? ('unchanged' as const) : ('cleared' as const), kept: false }
       }
       await this.check(tx, organizationId, receiverOf(stored), current)
-      const sealed = new Uint8Array(this.cipher.seal(stored))
+      // The value is bound to its row: the id of a new row is chosen before the insert, so the seal can name it
+      const rowId = row?.id ?? randomUUID()
+      const sealed = new Uint8Array(
+        this.cipher.sealBindable(stored, customerFiscalDataAad(storeId, rowId))
+      )
       if (row === null) {
         await tx.customerFiscalData.create({
-          data: { storeId, customerId, dataEncrypted: sealed, updatedBy: actor.userId }
+          data: { id: rowId, storeId, customerId, dataEncrypted: sealed, updatedBy: actor.userId }
         })
       } else {
         // Filtered by the store like every query of a tenant-scoped table
         await tx.customerFiscalData.updateMany({
-          where: { storeId, customerId },
+          where: { id: rowId, storeId, customerId },
           data: { dataEncrypted: sealed, updatedBy: actor.userId }
         })
       }
@@ -240,10 +251,10 @@ export class FiscalCustomerDataService {
 
   // A row that cannot be opened (a key that changed) is an error to fix by writing the data again, never an empty answer that a person
   // would read as "this customer has no tax id"
-  private open(sealed: Uint8Array, ref: SealedRef): FiscalReceiver {
+  private open(sealed: Uint8Array, ref: SealedRef, aad: string): FiscalReceiver {
     try {
       return receiverOf(
-        openSealed(this.cipher, this.logger, sealed, SealedValueKind.CUSTOMER_DATA, ref)
+        openSealed(this.cipher, this.logger, sealed, SealedValueKind.CUSTOMER_DATA, ref, false, aad)
       )
     } catch {
       throw new PlatformException(

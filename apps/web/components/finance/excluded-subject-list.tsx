@@ -1,7 +1,7 @@
 'use client'
 
 import { useFormatter, useTranslations } from 'next-intl'
-import { type ReactElement, useState } from 'react'
+import { type ReactElement, useRef, useState } from 'react'
 
 import { voidReasonOf } from '../../lib/finance/excluded-subject-void'
 import { useExcludedSubjectPurchasePages } from '../../lib/finance/use-excluded-subject-purchases'
@@ -23,6 +23,8 @@ export function ExcludedSubjectList({ storeId }: { storeId: string }): ReactElem
   const list = useExcludedSubjectPurchasePages(storeId, true)
   // The record being voided: its id and its day, nothing else of it
   const [voiding, setVoiding] = useState<{ id: string; day: string } | null>(null)
+  // A voided row has no button left: the focus goes to the title of the list, which is always there
+  const title = useRef<HTMLHeadingElement>(null)
 
   if (list.isError && list.data === undefined) {
     return <LoadFailed error={list.error} onRetry={() => void list.refetch()} />
@@ -42,7 +44,7 @@ export function ExcludedSubjectList({ storeId }: { storeId: string }): ReactElem
   const rows = list.data.pages.flatMap(page => page.data)
   return (
     <section className="flex flex-col gap-3" aria-labelledby="xs-list-title">
-      <h2 id="xs-list-title" className="text-lg font-semibold">
+      <h2 id="xs-list-title" ref={title} tabIndex={-1} className="text-lg font-semibold">
         {t('title')}
       </h2>
       {rows.length === 0 ? (
@@ -95,6 +97,11 @@ export function ExcludedSubjectList({ storeId }: { storeId: string }): ReactElem
                   variant="outline"
                   size="sm"
                   className="self-start sm:self-center"
+                  aria-label={t('voidActionLabel', {
+                    day: dayText(row.purchasedOn),
+                    seller: row.seller.nameMasked ?? t('noMask'),
+                    id: row.id.slice(0, 8)
+                  })}
                   onClick={() => setVoiding({ id: row.id, day: dayText(row.purchasedOn) })}
                 >
                   {t('voidAction')}
@@ -126,6 +133,7 @@ export function ExcludedSubjectList({ storeId }: { storeId: string }): ReactElem
           purchaseId={voiding.id}
           day={voiding.day}
           open
+          onVoidedFocus={() => title.current?.focus()}
           onOpenChange={open => {
             if (!open) setVoiding(null)
           }}
