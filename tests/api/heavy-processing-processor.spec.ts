@@ -28,6 +28,7 @@ describe('HeavyProcessingProcessor', () => {
   const reconcileFiscal = jest.fn().mockResolvedValue(undefined)
   const resealFiscal = jest.fn().mockResolvedValue(undefined)
   const resealCredentials = jest.fn().mockResolvedValue(undefined)
+  const bindSealed = jest.fn().mockResolvedValue(undefined)
   const indexSellers = jest.fn().mockResolvedValue(undefined)
   const checkChain = jest.fn().mockResolvedValue(undefined)
   const submitFiscal = jest.fn().mockResolvedValue(undefined)
@@ -69,7 +70,7 @@ describe('HeavyProcessingProcessor', () => {
       probe: probeContingency
     } as never, // the contingency of the issuer: what it is handed is what is tested
     { process: processBatch } as never, // the lots of a reported contingency: what it is handed is what is tested
-    { reconcile: resealCredentials } as never, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
+    { reconcile: resealCredentials, bind: bindSealed } as never, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
     { reconcile: indexSellers } as never // the blind index of the sellers of the purchases from an excluded subject: what it is handed is what is tested
   )
 
@@ -300,6 +301,30 @@ describe('HeavyProcessingProcessor', () => {
         UnrecoverableError
       )
       expect(resealCredentials).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('bind-sealed-values jobs', () => {
+    const ORG_ID = '8d88e80f-cecb-408a-bd99-9da2db20a7da'
+    const bind = (data: unknown): Promise<void> =>
+      processor.process({
+        name: JobNames.BIND_SEALED_VALUES,
+        data: JSON.parse(JSON.stringify(data)) as unknown,
+        attemptsMade: 0,
+        opts: { attempts: 3 }
+      } as unknown as ProcessorJob)
+
+    it('hands the organization to the binding of the sealed values, nothing else', async () => {
+      bindSealed.mockClear()
+      await bind({ organizationId: ORG_ID })
+      expect(bindSealed).toHaveBeenCalledWith(ORG_ID)
+      expect(resealCredentials).not.toHaveBeenCalledWith(ORG_ID, expect.anything())
+    })
+
+    it('rejects, without a retry, a job that is not an organization id', async () => {
+      bindSealed.mockClear()
+      await expect(bind({ organizationId: 'not-an-id' })).rejects.toBeInstanceOf(UnrecoverableError)
+      expect(bindSealed).not.toHaveBeenCalled()
     })
   })
 

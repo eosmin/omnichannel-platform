@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common'
 import type { Counter } from '@prometheus-io/client'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { WebhookStatus } from '@platform/core/domain'
 import { DomainEvents } from '@platform/core/event-bus'
@@ -79,7 +79,11 @@ export class TenantWebhookDeliverer {
     try {
       // Inside the try: a secret that cannot be opened (the key changed, a damaged column) is a failure that is written down and
       // counted, not a job that dies in BullMQ with nothing in the log of the webhook
-      const secret = openSecret(this.cipher, webhook.secret)
+      const secret = openSecret(
+        this.cipher,
+        webhook.secret,
+        sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, webhookId)
+      )
       statusCode = await sendSigned({
         url: webhook.url,
         secret,

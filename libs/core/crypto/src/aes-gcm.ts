@@ -57,7 +57,37 @@ export function encrypt(plaintext: string, key: Buffer, aad?: string): Buffer<Ar
   return Buffer.concat([Buffer.from([version]), iv, body, cipher.getAuthTag()])
 }
 
-export function decrypt(payload: Uint8Array, key: Buffer, aad?: string): string {
+// How an open treats a value sealed without associated data (format 1) when the caller gives the data it expects:
+//  - 'accept' (the default): it opens, as it always did (what was sealed before the data existed, and the columns not moved to a bound seal yet);
+//  - 'refuse': it does not open. A column whose values are all bound uses it, so a format 1 value copied from another row (which carries no
+//    data to check) cannot be passed off as that column's own. It needs `aad`: refusing without data to check is a mistake of the caller.
+export const LegacySeal = { ACCEPT: 'accept', REFUSE: 'refuse' } as const
+export type LegacySeal = (typeof LegacySeal)[keyof typeof LegacySeal]
+export interface OpenOptions {
+  legacy?: LegacySeal
+}
+
+// The format byte of a sealed value (what an upgrade sweep reads, without opening anything), or undefined when it is not even shaped like one
+export function sealedFormatOf(payload: Uint8Array): number | undefined {
+  if (payload.length < HEADER_BYTES + TAG_BYTES) return undefined
+  const version = payload[0]
+  return version === FORMAT_VERSION_PLAIN || version === FORMAT_VERSION_BOUND ? version : undefined
+}
+
+// True when the value carries associated data in its tag (format 2)
+export function isBoundSealed(payload: Uint8Array): boolean {
+  return sealedFormatOf(payload) === FORMAT_VERSION_BOUND
+}
+
+export function decrypt(
+  payload: Uint8Array,
+  key: Buffer,
+  aad?: string,
+  options: OpenOptions = {}
+): string {
+  if (options.legacy === LegacySeal.REFUSE && aad === undefined) {
+    throw new Error('refusing a value sealed without associated data needs the data to check')
+  }
   if (key.length !== KEY_BYTES) {
     throw new DecryptionError('the encryption key must be 32 bytes', DecryptionFailure.KEY_MISSING)
   }
@@ -66,6 +96,12 @@ export function decrypt(payload: Uint8Array, key: Buffer, aad?: string): string 
   const version = bytes[0]
   if (version !== FORMAT_VERSION_PLAIN && version !== FORMAT_VERSION_BOUND) {
     throw new DecryptionError('unknown format version')
+  }
+  if (version === FORMAT_VERSION_PLAIN && options.legacy === LegacySeal.REFUSE) {
+    throw new DecryptionError(
+      'value sealed without associated data',
+      DecryptionFailure.KEY_MISMATCH
+    )
   }
   // A bound value never opens without its associated data. A plain (version 1) value has no data to check: it opens even when `aad` is given,
   // which is the compatibility with what was sealed before the data existed (a caller that must refuse version 1 has to check the format itself)

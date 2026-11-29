@@ -7,7 +7,15 @@ import { PinoLogger } from 'nestjs-pino'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import { dsrExportPasswordAad } from '@platform/core/compliance'
-import { CredentialCipher, DecryptionError, failureOf, SealedWith } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  DecryptionError,
+  failureOf,
+  isBoundSealed,
+  SealedPurposes,
+  sealedAad,
+  SealedWith
+} from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import {
   CREDENTIALS_RESEAL_MISMATCH,
@@ -41,6 +49,11 @@ export interface CredentialsResealReport {
   conflicts: number
   // Values that opened with neither key (or could not be sealed again): left exactly as they were, by the code of the failure
   failed: Record<string, number>
+  // Values of a column that is bound to its row (associated data) still sealed without it, by target, counted from the first byte of what was
+  // read (nothing is opened for the count). It is what is left after this run: the value sealed bound in this run is not in it. A target that
+  // was cut by the cap (`truncated`) holds more than it shows, and a value lost to a change meanwhile stays counted (an upper bound: the next run
+  // looks at it again).
+  pendingBinding: Record<string, number>
   // A target that hit the cap of one run (the next run goes on from the start: what is done is skipped quickly)
   truncated: boolean
 }
@@ -51,7 +64,8 @@ export type CredentialsResealUnit = <T>(work: () => Promise<T>) => Promise<T>
 interface SealedRow {
   id: string
   sealed: Uint8Array
-  // What binds the value to its row, when the value was sealed with it
+  // What binds the value to its row, when its column is bound (a value of such a column that was sealed before the binding opens without it
+  // and is sealed again with it)
   aad?: string
 }
 
@@ -62,6 +76,8 @@ interface Target {
   resourceType: string
   // A set of credentials (JSON object) or a plain text
   format: SealedFormat
+  // Whether the column is bound to its row: every row `read` returns carries its `aad`
+  bound: boolean
   read(organizationId: string, after: string | undefined, take: number): Promise<SealedRow[]>
   // Compare-and-swap: true only when the row still held the old bytes (they are in the WHERE) and the organization is the row's
   swap(organizationId: string, row: SealedRow, next: Uint8Array<ArrayBuffer>): Promise<boolean>
@@ -74,6 +90,7 @@ const emptyReport = (enabled: boolean): CredentialsResealReport => ({
   resealed: 0,
   conflicts: 0,
   failed: {},
+  pendingBinding: {},
   truncated: false
 })
 
@@ -112,12 +129,21 @@ export class CredentialsResealService {
     return this.targets.map(target => target.id)
   }
 
-  async run(organizationId: string, unit: CredentialsResealUnit): Promise<CredentialsResealReport> {
-    if (!this.cipher.hasPreviousKey) return emptyReport(false)
+  // `bindingOnly` is the nightly sweep that gives every value of a bound column its associated data (Step 7.3-S18): it does not need a previous
+  // key, it only looks at the columns that are bound, it does not open a value that already carries the data, and it logs one line for the whole
+  // run (the caller's), not one per value. Without it the run is the re-seal of a rotation of the key, as before, and it also seals bound any value
+  // of a bound column that it meets.
+  async run(
+    organizationId: string,
+    unit: CredentialsResealUnit,
+    options: { bindingOnly?: boolean } = {}
+  ): Promise<CredentialsResealReport> {
+    const bindingOnly = options.bindingOnly === true
+    if (!bindingOnly && !this.cipher.hasPreviousKey) return emptyReport(false)
     const report = emptyReport(true)
     // Failures written to the log in this run, all targets: the rest are only counted
     let logged = 0
-    for (const target of this.targets) {
+    for (const target of this.targets.filter(t => !bindingOnly || t.bound)) {
       let cursor: string | undefined
       // Values of this target sealed again, or lost to a conflict, in this run: the only ones that count against the cap of writes (the ones
       // already current and the ones that never open are skipped, so they cannot starve the rows behind them)
@@ -131,18 +157,25 @@ export class CredentialsResealService {
           target.read(organizationId, cursor, CredentialsReseal.PAGE_SIZE)
         )
         for (const row of rows) {
+          const unbound = row.aad !== undefined && !isBoundSealed(row.sealed)
+          // In the sweep of the binding a value that is bound already is only a byte looked at (nothing is opened or written): it counts against
+          // no cap, so a column with more rows than the cap of reads is still reached to the end and the sweep can finish
+          const free = bindingOnly && !unbound
           if (
-            worked >= CredentialsReseal.MAX_VALUES_PER_TARGET ||
-            read >= CredentialsReseal.MAX_SCANNED_PER_TARGET
+            !free &&
+            (worked >= CredentialsReseal.MAX_VALUES_PER_TARGET ||
+              read >= CredentialsReseal.MAX_SCANNED_PER_TARGET)
           ) {
             report.truncated = true
             capped = true
             break
           }
           report.scanned += 1
-          read += 1
+          if (!free) read += 1
+          if (unbound)
+            report.pendingBinding[target.id] = (report.pendingBinding[target.id] ?? 0) + 1
           try {
-            const outcome = await unit(() => this.reseal(target, organizationId, row))
+            const outcome = await unit(() => this.reseal(target, organizationId, row, bindingOnly))
             if (outcome === CredentialsResealOutcome.CURRENT) {
               report.current += 1
               continue
@@ -153,6 +186,11 @@ export class CredentialsResealService {
               continue
             }
             report.resealed += 1
+            if (unbound) {
+              const left = (report.pendingBinding[target.id] ?? 1) - 1
+              if (left > 0) report.pendingBinding[target.id] = left
+              else delete report.pendingBinding[target.id]
+            }
             // After the unit resolved: an entry for a swap that was rolled back would be false evidence
             this.audit.log({
               action: AuditAction.CREDENTIALS_VALUE_RESEALED,
@@ -172,7 +210,8 @@ export class CredentialsResealService {
                   : CREDENTIALS_RESEAL_WRITE_FAILED
             report.failed[code] = (report.failed[code] ?? 0) + 1
             logged += 1
-            if (logged <= CredentialsReseal.MAX_LOGGED_FAILURES) {
+            // The sweep of the binding writes its one line at the end (by code), not one per value
+            if (!bindingOnly && logged <= CredentialsReseal.MAX_LOGGED_FAILURES) {
               this.logger.error(
                 {
                   errorName: errorName(error),
@@ -193,7 +232,7 @@ export class CredentialsResealService {
         cursor = last.id
       }
     }
-    if (logged > CredentialsReseal.MAX_LOGGED_FAILURES) {
+    if (!bindingOnly && logged > CredentialsReseal.MAX_LOGGED_FAILURES) {
       this.logger.error(
         { organizationId, notLogged: logged - CredentialsReseal.MAX_LOGGED_FAILURES },
         'more sealed values were not sealed again than the log names (the report counts them by code)'
@@ -206,19 +245,25 @@ export class CredentialsResealService {
   private async reseal(
     target: Target,
     organizationId: string,
-    row: SealedRow
+    row: SealedRow,
+    bindingOnly: boolean
   ): Promise<CredentialsResealOutcome> {
     const aad = row.aad
+    // Current means: sealed with the current key AND, where its column is bound, with its data. A value that carries no data is sealed again
+    // (with the same key) so that it gets it
+    const bound = aad === undefined || isBoundSealed(row.sealed)
+    // The sweep of the binding does not even open a value that is bound already
+    if (bindingOnly && bound) return CredentialsResealOutcome.CURRENT
     let next: Uint8Array<ArrayBuffer>
     if (target.format === SealedFormats.TEXT) {
       const opened = this.cipher.openTextRotating(row.sealed, aad)
-      if (opened.sealedWith === SealedWith.CURRENT) return CredentialsResealOutcome.CURRENT
+      if (opened.sealedWith === SealedWith.CURRENT && bound) return CredentialsResealOutcome.CURRENT
       next = this.cipher.sealText(opened.text, aad)
       // What was sealed again must open, with the current key alone, to the very same text (before the write)
       if (this.cipher.openText(next, aad) !== opened.text) throw new ResealMismatchError()
     } else {
       const opened = this.cipher.openRotating(row.sealed, aad)
-      if (opened.sealedWith === SealedWith.CURRENT) return CredentialsResealOutcome.CURRENT
+      if (opened.sealedWith === SealedWith.CURRENT && bound) return CredentialsResealOutcome.CURRENT
       next = this.cipher.seal(opened.credentials, aad)
       if (!isDeepStrictEqual(this.cipher.open(next, aad), opened.credentials)) {
         throw new ResealMismatchError()
@@ -236,6 +281,7 @@ export class CredentialsResealService {
         id: SealedTargetIds.CONNECTION_CREDENTIALS,
         resourceType: SealedResourceTypes.CHANNEL_CONNECTION,
         format: SealedFormats.JSON,
+        bound: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().channelConnection.findMany({
@@ -257,6 +303,7 @@ export class CredentialsResealService {
         id: SealedTargetIds.CARRIER_CREDENTIALS,
         resourceType: SealedResourceTypes.CARRIER_CONNECTION,
         format: SealedFormats.JSON,
+        bound: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().carrierConnection.findMany({
@@ -278,6 +325,7 @@ export class CredentialsResealService {
         id: SealedTargetIds.CARRIER_WEBHOOK_SECRET,
         resourceType: SealedResourceTypes.CARRIER_CONNECTION,
         format: SealedFormats.JSON,
+        bound: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().carrierConnection.findMany({
@@ -299,15 +347,21 @@ export class CredentialsResealService {
         id: SealedTargetIds.WEBHOOK_SECRET,
         resourceType: SealedResourceTypes.WEBHOOK,
         format: SealedFormats.JSON,
+        bound: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().webhook.findMany({
               where: { store: { organizationId }, ...after(cursor) },
-              select: { id: true, secret: true },
+              select: { id: true, storeId: true, secret: true },
               orderBy: { id: 'asc' },
               take
             })
-          ).map(r => ({ id: r.id, sealed: r.secret })),
+          ).map(r => ({
+            id: r.id,
+            sealed: r.secret,
+            // Bound to its store and its row; a secret sealed before the binding (format 1) opens without the data and is sealed again with it
+            aad: sealedAad(SealedPurposes.WEBHOOK_SECRET, r.storeId, r.id)
+          })),
         swap: async (organizationId, row, next) =>
           (
             await client().webhook.updateMany({
@@ -327,6 +381,7 @@ export class CredentialsResealService {
         id: SealedTargetIds.INVITATION_OUTBOX,
         resourceType: SealedResourceTypes.INVITATION,
         format: SealedFormats.JSON,
+        bound: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().invitation.findMany({
@@ -360,6 +415,7 @@ export class CredentialsResealService {
         id: SealedTargetIds.DSR_NOTIFY_ADDRESS,
         resourceType: SealedResourceTypes.DATA_SUBJECT_REQUEST,
         format: SealedFormats.TEXT,
+        bound: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().dataSubjectRequest.findMany({
@@ -384,6 +440,7 @@ export class CredentialsResealService {
         id: SealedTargetIds.DSR_EXPORT_PASSWORD,
         resourceType: SealedResourceTypes.DATA_SUBJECT_REQUEST,
         format: SealedFormats.TEXT,
+        bound: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().dataSubjectRequest.findMany({
@@ -418,6 +475,7 @@ export class CredentialsResealService {
       id,
       resourceType: SealedResourceTypes.PLUGIN_INSTALLATION,
       format: SealedFormats.JSON,
+      bound: false,
       read: async (organizationId, cursor, take) => {
         const rows = await client().pluginInstallation.findMany({
           where: {

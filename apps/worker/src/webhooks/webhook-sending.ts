@@ -75,10 +75,12 @@ export class UnreadableSecret extends Error {
   }
 }
 
-export function openSecret(cipher: CredentialCipher, sealed: Uint8Array): string {
+// `aad` is the data the secret was sealed against, when its column is bound to its row (the secret of a webhook of a store is; the one of a
+// plugin installation is not yet)
+export function openSecret(cipher: CredentialCipher, sealed: Uint8Array, aad?: string): string {
   let secret: unknown
   try {
-    secret = cipher.openRotating(sealed).credentials['secret']
+    secret = cipher.openRotating(sealed, aad).credentials['secret']
   } catch {
     // A wrong key, damaged bytes or JSON that is not what was sealed: all of them are a secret nobody can read
     throw new UnreadableSecret()
