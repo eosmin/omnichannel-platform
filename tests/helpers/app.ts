@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { getQueueToken } from '@nestjs/bullmq'
 import type { INestApplication, Type } from '@nestjs/common'
 import type { NestExpressApplication } from '@nestjs/platform-express'
@@ -5,6 +7,7 @@ import { Test, type TestingModuleBuilder } from '@nestjs/testing'
 import { PinoLogger } from 'nestjs-pino'
 
 import { localCarrierPlugin } from '@platform/carriers/local'
+import { CREDENTIALS_KEY_CHECK_REDIS_KEY } from '@platform/core/crypto'
 import { EventsBridge } from '@platform/core/event-bus'
 import { configureHttpApp } from '@platform/core/http'
 import { QueueNames } from '@platform/core/queues'
@@ -55,6 +58,10 @@ export async function createTestApp(
     // budget is not counted here. tests/api/authenticated-user-rate-limit.spec.ts puts the real guard back and proves it.
     .overrideProvider(AuthenticatedUserRateLimitGuard)
     .useValue({ canActivate: (): boolean => true })
+    // The memory of the start check of the key of the credentials (Step 7.3) is one for each app: a suite that gives the app another key (the
+    // ones of the switch of the binding) must not make the others see a wrong key, whatever the order of the suites
+    .overrideProvider(CREDENTIALS_KEY_CHECK_REDIS_KEY)
+    .useValue(`test:credentials-key-check:${randomUUID()}`)
     // The carriers of a suite are the fake ones it registers: a fake borrows the id of a carrier (there are only three), so the
     // official carriers must not hold them. The `local` courier stays, as it has no API to be replaced by.
     .overrideProvider(CarrierRegistry)

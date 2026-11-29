@@ -1,10 +1,12 @@
 import { Global, Module } from '@nestjs/common'
 import { TerminusModule } from '@nestjs/terminus'
 
+import { env } from '@platform/core/config/env'
 import {
   CREDENTIALS_KEY_CHECK_REDIS_KEY,
   DEFAULT_CREDENTIALS_KEY_CHECK_REDIS_KEY
 } from '@platform/core/crypto'
+import { queuePrefixFor } from '@platform/core/queues-module'
 
 import { CryptoPlatformModule } from '../crypto-platform.module'
 
@@ -16,7 +18,13 @@ import { CredentialsKeyIndicator } from './credentials-key.indicator'
 @Module({
   imports: [TerminusModule, CryptoPlatformModule],
   providers: [
-    { provide: CREDENTIALS_KEY_CHECK_REDIS_KEY, useValue: DEFAULT_CREDENTIALS_KEY_CHECK_REDIS_KEY },
+    {
+      // Under the prefix of the environment (the one of the queues: from the name of the database, or QUEUE_PREFIX), so that two environments that
+      // share a Redis do not see each other's key as a wrong one
+      provide: CREDENTIALS_KEY_CHECK_REDIS_KEY,
+      useFactory: (): string =>
+        `${queuePrefixFor(env.DATABASE_URL, env.QUEUE_PREFIX)}:${DEFAULT_CREDENTIALS_KEY_CHECK_REDIS_KEY}`
+    },
     CredentialsKeyIndicator
   ],
   exports: [CredentialsKeyIndicator]

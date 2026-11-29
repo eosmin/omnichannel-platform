@@ -215,12 +215,13 @@ needs a count of zero unbound values in every environment first; it is not part 
 ## The check of the key at start (Step 7.3, owner only)
 
 At start the api and the worker compare a fingerprint of `CREDENTIALS_ENCRYPTION_KEY` (never the key) with the one the platform remembered at the last
-start, kept in Redis under `platform:credentials-key-check` with no expiry. A key that is a different one would make every connection of every store
+start, kept in Redis under `<queue prefix>:platform:credentials-key-check` with no expiry (the queue prefix is the one of the environment, derived from the name
+of the database or set by `QUEUE_PREFIX`, so two environments that share a Redis do not see each other's key; a Redis of its own per environment is still the clean way). A key that is a different one would make every connection of every store
 open to nothing, with an error to every store; the check says it at start instead.
 
 - **Same key, or the first start:** nothing to do (the first key a platform sees is taken as the right one and remembered).
 - **A rotation** (`CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` is set and is the key that was remembered): accepted, the new key is remembered and the old one
-  is kept as "the key from before the last rotation" (`platform:credentials-key-check:before`). Nothing to do; this is what step 3 of the rotation
+  is kept as "the key from before the last rotation" (`<queue prefix>:platform:credentials-key-check:before`). Nothing to do; this is what step 3 of the rotation
   above relies on.
 - **A rotation rolled back** (the old key alone comes back, or a replica of the old configuration starts during the rotation): accepted, with a
   warning, because it is the key from before the last rotation; the way back of this runbook (the old key as current and the new one as previous)
@@ -229,6 +230,9 @@ open to nothing, with an error to every store; the check says it at start instea
   key), the gauge `platform_credentials_key_ok` is 0 and `/health/ready` answers 503 with `credentialsKey` down. The process is NOT stopped: with the
   readiness red a rolling deploy keeps the replicas that have the right key and the new ones take no traffic. Put back the right key (or do the rotation
   with the old key as `..._PREVIOUS`) and restart; the readiness goes green.
+- **When a rotation is over** (step 6: the old key is retired and nothing is sealed with it any more), delete the key from before the rotation:
+  `DEL <queue prefix>:platform:credentials-key-check:before` in the Redis of the platform. While it is there, the old key alone is accepted at start
+  as a rotation rolled back; once it is deleted, the old key alone is a wrong key and the readiness says so.
 - **When you did mean to change the key and nothing is sealed with the old one** (a new environment, a database that was emptied): delete the memory
   (`DEL platform:credentials-key-check` in the Redis of the platform) and restart; the new key is remembered.
 - **What it does not see:** a Redis that was emptied makes the platform take the key it has as the right one, and the very first start has nothing to

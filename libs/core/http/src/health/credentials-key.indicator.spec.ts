@@ -42,6 +42,10 @@ const KEY_A = randomBytes(32)
 const KEY_B = randomBytes(32)
 const REMEMBERED = DEFAULT_CREDENTIALS_KEY_CHECK_REDIS_KEY
 
+type Log = 'log' | 'warn' | 'error'
+const logOf = (indicator: CredentialsKeyIndicator, level: Log) =>
+  jest.spyOn((indicator as unknown as { logger: Record<Log, (m: string) => void> }).logger, level)
+
 describe('CredentialsKeyIndicator', () => {
   it('remembers the key the first time, with NX so that replicas that start together agree, and is ready', async () => {
     const { indicator, redis, gauge, store } = build(new CredentialCipher(KEY_A))
@@ -75,7 +79,7 @@ describe('CredentialsKeyIndicator', () => {
 
     expect(wrong.gauge.set).toHaveBeenLastCalledWith(0)
     expect(await wrong.indicator.isHealthy('k')).toEqual({
-      k: { status: 'down', credentialsKey: CredentialsKeyVerdicts.MISMATCH }
+      k: { status: 'down' }
     })
     expect(wrong.redis.set).not.toHaveBeenCalled()
     expect(first.store.get(REMEMBERED)).toBe(remembered)
@@ -90,7 +94,9 @@ describe('CredentialsKeyIndicator', () => {
     await before.indicator.check()
     const rotating = build(new CredentialCipher(KEY_B, KEY_A), before.store)
 
+    const rotatedLog = logOf(rotating.indicator, 'log')
     await expect(rotating.indicator.check()).resolves.toBe(CredentialsKeyVerdicts.ROTATED)
+    expect(rotatedLog).toHaveBeenCalledTimes(1)
     expect(await rotating.indicator.isHealthy('k')).toEqual({ k: { status: 'up' } })
     expect(rotating.gauge.set).toHaveBeenLastCalledWith(1)
 
@@ -107,7 +113,11 @@ describe('CredentialsKeyIndicator', () => {
   it('says nothing of the key when Redis cannot be read: the readiness stays as Redis has it and the gauge says it is fine', async () => {
     const { indicator, redis, gauge } = build(new CredentialCipher(KEY_A))
     redis.get.mockRejectedValueOnce(new Error('redis down'))
+    const unverifiedLog = logOf(indicator, 'warn')
     await expect(indicator.check()).resolves.toBe(CredentialsKeyVerdicts.UNVERIFIED)
+    expect(unverifiedLog).toHaveBeenCalledTimes(1)
+    // and says nothing of the error of Redis
+    expect(JSON.stringify(unverifiedLog.mock.calls)).not.toContain('redis down')
     expect(await indicator.isHealthy('k')).toEqual({ k: { status: 'up' } })
     expect(gauge.set).toHaveBeenLastCalledWith(1)
   })
@@ -118,7 +128,9 @@ describe('CredentialsKeyIndicator', () => {
     await build(new CredentialCipher(KEY_B, KEY_A), before.store).indicator.check()
     // the old configuration (the old key alone) starts again
     const rolledBack = build(new CredentialCipher(KEY_A), before.store)
+    const rolledBackLog = logOf(rolledBack.indicator, 'warn')
     await expect(rolledBack.indicator.check()).resolves.toBe(CredentialsKeyVerdicts.ROLLED_BACK)
+    expect(rolledBackLog).toHaveBeenCalledTimes(1)
     expect(await rolledBack.indicator.isHealthy('k')).toEqual({ k: { status: 'up' } })
     expect(rolledBack.gauge.set).toHaveBeenLastCalledWith(1)
     // while a third key is a wrong one
@@ -136,7 +148,7 @@ describe('CredentialsKeyIndicator', () => {
     })
     await expect(loser.indicator.check()).resolves.toBe(CredentialsKeyVerdicts.MISMATCH)
     expect(await loser.indicator.isHealthy('k')).toEqual({
-      k: { status: 'down', credentialsKey: CredentialsKeyVerdicts.MISMATCH }
+      k: { status: 'down' }
     })
   })
 
@@ -155,7 +167,7 @@ describe('CredentialsKeyIndicator', () => {
       expect(late.redis.get.mock.calls.length).toBe(reads)
       jest.advanceTimersByTime(11_000)
       expect(await late.indicator.isHealthy('k')).toEqual({
-        k: { status: 'down', credentialsKey: CredentialsKeyVerdicts.MISMATCH }
+        k: { status: 'down' }
       })
     } finally {
       jest.useRealTimers()

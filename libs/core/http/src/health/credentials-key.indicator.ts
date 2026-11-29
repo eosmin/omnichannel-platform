@@ -125,8 +125,6 @@ export class CredentialsKeyIndicator implements OnApplicationBootstrap {
       await this.check()
     }
     const session = this.indicators.check(key)
-    return this.verdict === CredentialsKeyVerdicts.MISMATCH
-      ? session.down({ credentialsKey: CredentialsKeyVerdicts.MISMATCH })
-      : session.up()
+    return this.verdict === CredentialsKeyVerdicts.MISMATCH ? session.down() : session.up()
   }
 }
