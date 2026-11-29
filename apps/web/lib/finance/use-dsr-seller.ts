@@ -121,6 +121,7 @@ export function useSettleDsrSellerIndexMark(
     mutationFn: variables =>
       settleDsrSellerIndexMark(apiClient, storeId, variables.purchaseId, variables.body),
     gcTime: 0,
+    // Defence in depth: the client of the app already tries no mutation again
     retry: false,
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSellerIndex(storeId) })

@@ -1,15 +1,17 @@
 /**
  * @jest-environment jsdom
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { ApiError } from '@platform/api-client'
 import { ClientPermissions } from '@platform/core/auth'
 import { SellerIndexSettleReasons } from '@platform/core/domain'
 
+import { createQueryClient } from '../../lib/query-client'
+
 import { DsrSellerIndexPanel } from './dsr-seller-index-panel'
-import { settleReasonOf } from './dsr-seller-settle-dialog'
+import { SETTLE_STUCK_MS, settleReasonOf } from './dsr-seller-settle-dialog'
 
 const mockStatus = jest.fn<Promise<unknown>, unknown[]>()
 const mockSettle = jest.fn<Promise<unknown>, unknown[]>()
@@ -54,9 +56,14 @@ const serve = (pending: number, ...data: object[]): void => {
 
 // The status is read once per test, with no retry of the read (the app retries a 5xx, which a test must not wait for); the mutations keep the
 // defaults of the library, so what the hook sets itself is what the tests see
-function renderPanel(
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-): ReturnType<typeof render> {
+function realClient(): QueryClient {
+  const client = createQueryClient()
+  const defaults = client.getDefaultOptions()
+  client.setDefaultOptions({ ...defaults, queries: { ...defaults.queries, retry: false } })
+  return client
+}
+
+function renderPanel(client = realClient()): ReturnType<typeof render> {
   return render(
     <QueryClientProvider client={client}>
       <DsrSellerIndexPanel storeId="s1" />
@@ -166,6 +173,33 @@ describe('the settle dialog', () => {
       target: { value: SellerIndexSettleReasons.KEY_LOST }
     })
   }
+
+  it('lets the person leave a request that never answers, after a while', async () => {
+    jest.useFakeTimers()
+    try {
+      mockSettle.mockReturnValue(new Promise(() => undefined))
+      await open()
+      fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+      // The library hands its state to React on a timer of its own
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0)
+      })
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'cancel' }).disabled).toBe(true)
+      act(() => {
+        jest.advanceTimersByTime(SETTLE_STUCK_MS - 1)
+      })
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'cancel' }).disabled).toBe(true)
+      act(() => {
+        jest.advanceTimersByTime(1)
+      })
+      const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'cancel' })
+      expect(cancel.disabled).toBe(false)
+      fireEvent.click(cancel)
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 
   it('says in its own words that somebody decided first (a conflict)', async () => {
     mockSettle.mockRejectedValue(new ApiError(409, 'RESOURCE_CONFLICT', 'conflict'))
@@ -290,7 +324,7 @@ describe('what the panel does when something fails or is odd', () => {
 
 describe('what the settle leaves behind (the library defaults, as the app sets them for mutations)', () => {
   it('sends one call when the api fails, and keeps nothing of the call once the dialog is gone', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const client = realClient()
     serve(1, mark('aaaaaaaa-1111'))
     mockSettle.mockRejectedValue(new Error('down'))
     const view = renderPanel(client)
@@ -310,7 +344,7 @@ describe('what the settle leaves behind (the library defaults, as the app sets t
   })
 
   it('keeps nothing of a decision that went through', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const client = realClient()
     serve(1, mark('aaaaaaaa-1111'))
     mockSettle.mockResolvedValue(mark('aaaaaaaa-1111'))
     renderPanel(client)

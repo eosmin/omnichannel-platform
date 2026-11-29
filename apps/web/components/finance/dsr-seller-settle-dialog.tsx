@@ -17,6 +17,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { SelectField } from './fields'
 
 const REASON_FIELD = 'dsr-seller-settle-reason'
+// The api client has no timeout of its own, so a request that never answers would keep the dialog shut: after this long the person may leave
+export const SETTLE_STUCK_MS = 20_000
 
 // The reason a person chose, if it is one of the closed list (a value outside it never reaches the api)
 export function settleReasonOf(value: string): SellerIndexSettleReason | undefined {
@@ -99,9 +101,22 @@ function SettleForm({
   const [refusal, setRefusal] = useState<string | null>(null)
   const form = useRef<HTMLFormElement>(null)
   const { reset, isPending } = settling
+  // Defence in depth: `gcTime: 0` already collects the mutation when the dialog goes
   useEffect(() => reset, [reset])
+  // A request that has not answered after SETTLE_STUCK_MS no longer holds the dialog (the status is read again whenever it does end)
+  const [stuck, setStuck] = useState(false)
   useEffect(() => {
-    onBusyChange(isPending)
+    if (!isPending) {
+      setStuck(false)
+      onBusyChange(false)
+      return undefined
+    }
+    onBusyChange(true)
+    const timer = setTimeout(() => {
+      setStuck(true)
+      onBusyChange(false)
+    }, SETTLE_STUCK_MS)
+    return () => clearTimeout(timer)
   }, [isPending, onBusyChange])
   useEffect(() => {
     form.current?.querySelector<HTMLElement>(`[data-field="${REASON_FIELD}"]`)?.focus()
@@ -172,7 +187,12 @@ function SettleForm({
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" disabled={settling.isPending} onClick={onDone}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={settling.isPending && !stuck}
+          onClick={onDone}
+        >
           {t('cancel')}
         </Button>
         <Button type="submit" disabled={settling.isPending}>
