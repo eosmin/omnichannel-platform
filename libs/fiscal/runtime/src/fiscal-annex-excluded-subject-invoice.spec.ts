@@ -194,6 +194,20 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
     )
   })
 
+  it('does not say a substitute is pending when the original is not final, and picks the same invoice whatever the order when none is an original', async () => {
+    const held = doc({ id: 'd1', voidClaimKey: 'claim' })
+    const substitute = doc({ id: 'd0', replacesDocumentId: 'd1' })
+    const pending = await run([held, substitute])
+    expect(pending.purchase?.invoice.state).toBe(FiscalAnnexInvoiceStates.PENDING)
+    expect(pending.purchase?.invoice).not.toHaveProperty('replacementPending')
+    const first = doc({ id: 'a', replacesDocumentId: 'x' })
+    const second = doc({ id: 'b', replacesDocumentId: 'y' })
+    const one = await run([first, second])
+    const other = await run([second, first])
+    expect(one.result.purchaseDigests?.[0]?.invoiceDocumentId).toBe('a')
+    expect(other.result.purchaseDigests?.[0]?.invoiceDocumentId).toBe('a')
+  })
+
   it('declares the substitute once the original is voided (it is the only live invoice)', async () => {
     const substitute = doc({ id: 'd0', replacesDocumentId: 'd1' })
     const { purchase } = await run([substitute])

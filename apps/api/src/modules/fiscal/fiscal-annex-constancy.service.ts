@@ -198,6 +198,7 @@ export class FiscalAnnexConstancyService {
           status: true,
           voidClaimKey: true,
           voidEventCode: true,
+          replacesDocumentId: true,
           issuedAt: true
         }
       })

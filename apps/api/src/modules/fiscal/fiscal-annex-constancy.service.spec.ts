@@ -22,6 +22,7 @@ const live = (extra: Record<string, unknown> = {}) => ({
   status: FiscalDocumentStatus.ACCEPTED,
   voidClaimKey: null,
   voidEventCode: null,
+  replacesDocumentId: null as string | null,
   issuedAt: new Date('2026-10-05T18:00:00Z') as Date | null,
   ...extra
 })
@@ -124,7 +125,7 @@ describe('the constancia of the annex 5 under its lock', () => {
 
   it('refuses the export when a substitute was made first after the read, and accepts it when the read already held both', async () => {
     const original = live()
-    const substitute = live({ id: 'd0' })
+    const substitute = live({ id: 'd0', replacesDocumentId: 'd1' })
     const { service, written } = setup({ documents: [original, substitute] })
     await expect(
       record(service, file(excludedSubjectInvoiceStamp(original)))
@@ -133,7 +134,15 @@ describe('the constancia of the annex 5 under its lock', () => {
     })
     expect(written.header).toHaveLength(0)
     const read = file(excludedSubjectInvoicesStamp([original, substitute]))
-    expect((await record(service, read)).exportId).toBe('export-new')
+    expect(await record(service, read)).toMatchObject({ exportId: 'export-new' })
+    // The moves of the substitute itself (queued, sent, accepted) change no cell of the file and refuse nothing
+    const moving = setup({
+      documents: [
+        original,
+        live({ id: 'd0', replacesDocumentId: 'd1', status: FiscalDocumentStatus.QUEUED })
+      ]
+    })
+    expect(await record(moving.service, read)).toMatchObject({ exportId: 'export-new' })
   })
 
   it('refuses the export when a record came into the month after the read', async () => {

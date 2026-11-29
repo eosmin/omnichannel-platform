@@ -360,7 +360,11 @@ export class FiscalAnnexService {
       ])
     }
     for (const [purchaseId, group] of byPurchase) {
-      const document = group.find(row => row.replacesDocumentId === null) ?? group[0]
+      // Two live rows always include the original; with none (a repair of the data) the lowest id is declared, so the choice never depends on the
+      // order the rows were read in
+      const document =
+        group.find(row => row.replacesDocumentId === null) ??
+        [...group].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]
       if (document === undefined) continue
       const replacementPending = group.length > 1
       const stamp = excludedSubjectInvoicesStamp(group)
@@ -374,8 +378,7 @@ export class FiscalAnnexService {
             state: FiscalAnnexInvoiceStates.PENDING,
             seal: null,
             generationCode: null,
-            issuedAt: null,
-            ...(replacementPending ? { replacementPending } : {})
+            issuedAt: null
           },
           digest: `${FiscalAnnexInvoiceStates.PENDING}:${group
             .map(row => row.id)

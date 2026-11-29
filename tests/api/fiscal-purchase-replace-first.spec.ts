@@ -182,6 +182,20 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       expect(await owner.fiscalDocument.count({ where: { purchaseId: queued.purchaseId } })).toBe(1)
     })
 
+    it('refuses while an invalidation of the original is on its way, and makes nothing', async () => {
+      const original = await accepted()
+      await owner.fiscalDocument.update({
+        where: { id: original.documentId },
+        data: { voidClaimKey: 'claim-in-flight', voidClaimUntil: new Date(Date.now() + 60_000) }
+      })
+      const answer = await replaceOf(original.documentId)
+      expect(answer.status).toBe(CONFLICT)
+      expect(reasonOf(answer)).toBe(FiscalConflictReasons.VOID_IN_PROGRESS)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId: original.purchaseId } })).toBe(
+        1
+      )
+    })
+
     it('does not replace a substitute, whether or not its original was invalidated', async () => {
       const original = await accepted()
       const made = ((await replaceOf(original.documentId)).body as { data: { id: string } }).data.id

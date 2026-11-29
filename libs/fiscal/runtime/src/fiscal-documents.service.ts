@@ -792,6 +792,16 @@ export class FiscalDocumentsService {
         throw this.invalid(old.status as FiscalDocumentStatus)
       }
       const purchaseId = old.purchaseId
+      // An invalidation of the original that is already on its way (claimed, or its event made) may name no substitute: none is made beside it
+      if (old.voidClaimKey !== null || old.voidEventCode !== null) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'an invalidation of the invoice is in progress',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.VOID_IN_PROGRESS }
+        )
+      }
+      if (old.linesSnapshot === null) throw this.invalid(old.status as FiscalDocumentStatus)
       const voided = await tx.excludedSubjectPurchaseVoid.findFirst({
         where: { organizationId, purchaseId },
         select: { id: true }
@@ -882,7 +892,7 @@ export class FiscalDocumentsService {
           environment: issuer.environment,
           issuerSnapshot: toJson(this.issuerInput(issuer)),
           // The record is immutable, so what the original was made of is what the substitute is made of
-          linesSnapshot: old.linesSnapshot ?? {},
+          linesSnapshot: toJson(old.linesSnapshot),
           receiverEncrypted: this.copyReceiverFrom(old, newId),
           ...copiedMasksOf(old),
           currency: old.currency,
