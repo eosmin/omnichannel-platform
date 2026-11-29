@@ -605,10 +605,10 @@ describe('Rollbacks that are safe to run twice', () => {
     }
   })
 
-  // The rollback of the seller's data request (DSR-seller PR 2a): the table of marks, the three functions, the columns and the checks go; a request
-  // of the seller kind (it has no store, and the check that allows that goes too) is removed with them; a customer's request stays; the second run
-  // finds it done
-  it('20270228100000_dsr_excluded_subject_seller_request.rollback.sql drops the marks, the functions and the columns, with rows, and runs a second time', async () => {
+  // The rollback of the seller's data request (DSR-seller PR 2a): it REFUSES while any request of the seller kind exists (closed ones are the evidence
+  // of what was kept) or any mark was decided by a person, and changes nothing then; without them the table of marks, the three functions, the
+  // columns and the checks go, a customer's request stays, and the second run finds it done
+  describe('20270228100000_dsr_excluded_subject_seller_request.rollback.sql', () => {
     const sql = body('20270228100000_dsr_excluded_subject_seller_request.rollback.sql')
     const count = async (query: string): Promise<number> =>
       (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
@@ -620,62 +620,100 @@ describe('Rollbacks that are safe to run twice', () => {
       count(
         `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('fiscal_flag_unreadable_seller', 'fiscal_settle_unreadable_seller', 'fiscal_claim_seller_index_alert', 'guard_seller_index_mark')`
       )
-    await client.query('BEGIN')
-    try {
-      await client.query('SET LOCAL session_replication_role = replica')
-      await client.query(
+    const request = (id: string, status: string, hashLetter: string): Promise<unknown> =>
+      client.query(
         `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
-         VALUES ('rb-dsr-seller', 'o', NULL, 'excluded_subject_seller', 'completed', 'excluded_subject_seller', now(), 's12345678:' || repeat('a', 64)),
-                ('rb-dsr-customer', 'o', 's', 'erasure', 'manual_review', 'customer', now(), NULL)`
+         VALUES ($1, 'o', NULL, 'excluded_subject_seller', $2, 'excluded_subject_seller', now(), 's12345678:' || repeat($3, 64))`,
+        [id, status, hashLetter]
       )
-      await client.query(
-        `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code) VALUES ('o', 'rb-p', 'key_mismatch')`
-      )
-      expect(await columns()).toBe(4)
-      expect(await functions()).toBe(4)
-      // An open request is a legal deadline running: the rollback refuses until it is decided, and changes nothing
-      await client.query('SAVEPOINT open_seller')
-      await client.query(
-        `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at, seller_document_hash)
-         VALUES ('rb-dsr-open', 'o', NULL, 'excluded_subject_seller', 'manual_review', 'excluded_subject_seller', now(), 's12345678:' || repeat('b', 64))`
-      )
-      await expect(client.query(sql)).rejects.toThrow(/still open/)
-      await client.query('ROLLBACK TO SAVEPOINT open_seller')
-      expect(await columns()).toBe(4)
-      await client.query(sql)
-      expect(await columns()).toBe(0)
-      expect(await functions()).toBe(0)
-      expect(
-        await count(
-          `SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE 'chk_dsr_seller%'`
+
+    it.each(['manual_review', 'in_progress', 'completed', 'rejected'])(
+      'refuses, and changes nothing, while a seller request is %s',
+      async status => {
+        await client.query('BEGIN')
+        try {
+          await client.query('SET LOCAL session_replication_role = replica')
+          await request('rb-dsr-seller', status, 'a')
+          await client.query('SAVEPOINT refused')
+          await expect(client.query(sql)).rejects.toThrow(/archive it/)
+          await client.query('ROLLBACK TO SAVEPOINT refused')
+          expect(await columns()).toBe(4)
+          expect(await functions()).toBe(4)
+          expect(
+            await count(
+              `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-seller'`
+            )
+          ).toBe(1)
+        } finally {
+          await client.query('ROLLBACK')
+        }
+      }
+    )
+
+    it('refuses, and changes nothing, while a decision about an unreadable seller exists', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code, settled_by, settled_at, settle_reason, settled_key_id)
+           VALUES ('o', 'rb-p', 'key_mismatch', 'someone', now(), 'key_lost', 's12345678')`
         )
-      ).toBe(0)
-      expect(
-        await count(
-          `SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'uq_dsr_seller_open'`
+        await client.query('SAVEPOINT refused')
+        await expect(client.query(sql)).rejects.toThrow(/archive it/)
+        await client.query('ROLLBACK TO SAVEPOINT refused')
+        expect(await functions()).toBe(4)
+        expect(
+          await count(`SELECT count(*)::int AS n FROM excluded_subject_seller_index_marks`)
+        ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('drops the marks, the functions, the columns and the checks with rows that are not evidence, and runs a second time', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO data_subject_requests (id, organization_id, store_id, type, status, subject_type, deadline_at)
+           VALUES ('rb-dsr-customer', 'o', 's', 'erasure', 'manual_review', 'customer', now())`
         )
-      ).toBe(0)
-      expect(
-        await count(
-          `SELECT (to_regclass('excluded_subject_seller_index_marks') IS NOT NULL)::int AS n`
+        // A mark nobody decided is derived (the nightly sweep makes it again)
+        await client.query(
+          `INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code) VALUES ('o', 'rb-p', 'key_mismatch')`
         )
-      ).toBe(0)
-      expect(
-        await count(
-          `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-seller'`
-        )
-      ).toBe(0)
-      expect(
-        await count(
-          `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-customer'`
-        )
-      ).toBe(1)
-      await client.query(sql)
-      expect(await columns()).toBe(0)
-      expect(await functions()).toBe(0)
-    } finally {
-      await client.query('ROLLBACK')
-    }
+        expect(await columns()).toBe(4)
+        expect(await functions()).toBe(4)
+        await client.query(sql)
+        expect(await columns()).toBe(0)
+        expect(await functions()).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE 'chk_dsr_seller%'`
+          )
+        ).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'uq_dsr_seller_open'`
+          )
+        ).toBe(0)
+        expect(
+          await count(
+            `SELECT (to_regclass('excluded_subject_seller_index_marks') IS NOT NULL)::int AS n`
+          )
+        ).toBe(0)
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM data_subject_requests WHERE id = 'rb-dsr-customer'`
+          )
+        ).toBe(1)
+        await client.query(sql)
+        expect(await columns()).toBe(0)
+        expect(await functions()).toBe(0)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
   })
 
   // The rollback of the kinds of evidence of an invalidation: with no file of the new kinds the check goes back to the five kinds and the

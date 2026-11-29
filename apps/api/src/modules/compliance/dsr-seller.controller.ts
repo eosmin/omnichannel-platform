@@ -6,6 +6,10 @@ import { CurrentUser } from '@platform/core/auth-module'
 import {
   type CreateDsrSellerRequestBody,
   createDsrSellerRequestSchema,
+  type DsrSellerApproveBody,
+  dsrSellerApproveSchema,
+  type DsrSellerDecisionBody,
+  dsrSellerDecisionSchema,
   lowercasedUuidSchema,
   type SettleUnreadableSellerBody,
   settleUnreadableSellerSchema
@@ -22,14 +26,7 @@ import {
   type ResolvedTenant
 } from '../tenancy'
 
-import {
-  type DsrApproveBody,
-  dsrApproveBodySchema,
-  type DsrDecisionBody,
-  dsrDecisionBodySchema,
-  type ListDsrSellerQuery,
-  listDsrSellerQuerySchema
-} from './compliance.schemas'
+import { type ListDsrSellerQuery, listDsrSellerQuerySchema } from './compliance.schemas'
 import {
   DsrSellerIndexService,
   type SellerIndexMarkView,
@@ -100,7 +97,7 @@ export class DsrSellerController {
     @CurrentStore() store: ResolvedTenant['store'],
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', id()) requestId: string,
-    @Body(new ZodValidationPipe(dsrApproveBodySchema)) body: DsrApproveBody,
+    @Body(new ZodValidationPipe(dsrSellerApproveSchema)) body: DsrSellerApproveBody,
     @Req() req: AuthenticatedRequest
   ): Promise<DsrSellerRequestView> {
     return this.requests.approve(organization.id, requestId, body, actorOf(user, store, req))
@@ -115,7 +112,7 @@ export class DsrSellerController {
     @CurrentStore() store: ResolvedTenant['store'],
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', id()) requestId: string,
-    @Body(new ZodValidationPipe(dsrDecisionBodySchema)) body: DsrDecisionBody,
+    @Body(new ZodValidationPipe(dsrSellerDecisionSchema)) body: DsrSellerDecisionBody,
     @Req() req: AuthenticatedRequest
   ): Promise<DsrSellerRequestView> {
     return this.requests.reject(organization.id, requestId, body, actorOf(user, store, req))
@@ -130,7 +127,7 @@ export class DsrSellerController {
     @CurrentStore() store: ResolvedTenant['store'],
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', id()) requestId: string,
-    @Body(new ZodValidationPipe(dsrDecisionBodySchema)) body: DsrDecisionBody,
+    @Body(new ZodValidationPipe(dsrSellerDecisionSchema)) body: DsrSellerDecisionBody,
     @Req() req: AuthenticatedRequest
   ): Promise<DsrSellerRequestView> {
     return this.requests.close(organization.id, requestId, body, actorOf(user, store, req))

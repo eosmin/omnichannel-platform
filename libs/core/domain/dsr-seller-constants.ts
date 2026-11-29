@@ -14,8 +14,6 @@ export const DsrSellerLimits = {
   // What the reviewer wrote to say how the person's identity was checked. Sealed, never shown back, never logged, never audited
   IDENTITY_PROOF_MIN_LENGTH: 10,
   IDENTITY_PROOF_MAX_LENGTH: 500,
-  // The reason a reviewer gives when approving, rejecting or settling (it goes to the notes of the request)
-  REASON_MAX_LENGTH: 500,
   PAGE_SIZE: 100
 } as const
 
@@ -38,6 +36,33 @@ export const createDsrSellerRequestSchema = z.strictObject({
   )
 })
 export type CreateDsrSellerRequestBody = z.infer<typeof createDsrSellerRequestSchema>
+
+// Why a reviewer approves, rejects or closes a seller's request: a CLOSED list of codes, never free text. Free text about a third party would end
+// up in the row and in the view (and a person who is not a customer cannot be shown what was typed about them)
+export const DsrSellerDecisionReasons = {
+  IDENTITY_VERIFIED: 'identity_verified',
+  IDENTITY_NOT_VERIFIED: 'identity_not_verified',
+  REQUEST_WITHDRAWN: 'request_withdrawn',
+  DUPLICATE_REQUEST: 'duplicate_request',
+  NOT_APPLICABLE: 'not_applicable',
+  LEGAL_RETENTION: 'legal_retention'
+} as const
+export type DsrSellerDecisionReason =
+  (typeof DsrSellerDecisionReasons)[keyof typeof DsrSellerDecisionReasons]
+export const DSR_SELLER_DECISION_REASONS = Object.values(DsrSellerDecisionReasons) as [
+  DsrSellerDecisionReason,
+  ...DsrSellerDecisionReason[]
+]
+// Approving is a written decision: the box is ticked and the reason is a code
+export const dsrSellerApproveSchema = z.strictObject({
+  confirm: z.literal(true),
+  reason: z.enum(DSR_SELLER_DECISION_REASONS)
+})
+export type DsrSellerApproveBody = z.infer<typeof dsrSellerApproveSchema>
+export const dsrSellerDecisionSchema = z.strictObject({
+  reason: z.enum(DSR_SELLER_DECISION_REASONS)
+})
+export type DsrSellerDecisionBody = z.infer<typeof dsrSellerDecisionSchema>
 
 // Why a person left an unreadable seller out of the index: a code, never free text (the decision is audited)
 export const SellerIndexSettleReasons = {

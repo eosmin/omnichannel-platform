@@ -17,6 +17,7 @@ import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/cryp
 import { isUniqueViolationOf, PrismaService, type PrismaTransaction } from '@platform/core/database'
 import {
   type CreateDsrSellerRequestBody,
+  type DsrSellerDecisionBody,
   DAY_MS,
   DsrSellerIndexNames,
   DsrSellerLimits,
@@ -37,8 +38,6 @@ import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 
 import { lockScope } from '../finance/finance.support'
 import type { Actor } from '../tenancy'
-
-import type { DsrDecisionBody } from './compliance.schemas'
 
 const TYPE = DsrType.EXCLUDED_SUBJECT_SELLER
 const ENDED: readonly string[] = [DsrStatus.COMPLETED, DsrStatus.REJECTED, DsrStatus.CANCELLED]
@@ -67,6 +66,7 @@ export interface DsrSellerRequestView {
   indexGaps: number
   rejectionReason: string | null
   retainedRecordsSummary: DsrSellerRetainedSummary | null
+  // The code of the last decision (a closed list, never text a person typed)
   notes: string | null
 }
 
@@ -343,7 +343,7 @@ export class DsrSellerService {
   async approve(
     organizationId: string,
     id: string,
-    body: DsrDecisionBody,
+    body: DsrSellerDecisionBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
     const view = await this.prisma.transaction(async tx => {
@@ -387,7 +387,7 @@ export class DsrSellerService {
   async reject(
     organizationId: string,
     id: string,
-    body: DsrDecisionBody,
+    body: DsrSellerDecisionBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
     const view = await this.prisma.transaction(async tx => {
@@ -423,7 +423,7 @@ export class DsrSellerService {
   async close(
     organizationId: string,
     id: string,
-    body: DsrDecisionBody,
+    body: DsrSellerDecisionBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
     const view = await this.prisma.transaction(async tx => {

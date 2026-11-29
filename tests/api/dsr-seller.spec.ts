@@ -13,7 +13,13 @@ import {
 } from '@platform/core/compliance'
 import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
-import { DAY_MS, DsrStatus, DsrType, retentionEndsOn } from '@platform/core/domain'
+import {
+  DAY_MS,
+  DsrSellerDecisionReasons,
+  DsrStatus,
+  DsrType,
+  retentionEndsOn
+} from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 
 import { actorWithPermissions } from '../helpers/actors'
@@ -32,7 +38,7 @@ const NOT_FOUND = 404
 const CONFLICT = 409
 
 const PROOF = 'Identity card seen by the accountant on 2026-11-28, original document'
-const REASON = 'Checked against the file of the purchases'
+const REASON = DsrSellerDecisionReasons.IDENTITY_VERIFIED
 const NUMBER = '01234567-8'
 const NUMBER_DIGITS = '012345678'
 const DOCUMENT_TYPE = '13'
@@ -440,6 +446,32 @@ describe('The data requests of the seller of a purchase from an excluded subject
       ])
       expect(codeOf((await approve(id, secondAdmin)).body)).toBe(ErrorCodes.DSR_NOT_REVIEWABLE)
       expect(emailsOf(app).jobs).toHaveLength(0)
+    })
+
+    it('takes the reason of a decision from a closed list: free text about the seller is refused and never stored', async () => {
+      const { id } = await inReview()
+      const typed = 'He is the brother of the owner, DUI 01234567-8'
+      for (const response of [
+        await api(app, secondAdmin, ctx.storeA)
+          .post(ApiRoutes.compliance.dsrSellerApprove(id))
+          .send({ confirm: true, reason: typed }),
+        await api(app, ctx.adminA, ctx.storeA)
+          .post(ApiRoutes.compliance.dsrSellerReject(id))
+          .send({ reason: typed }),
+        await api(app, secondAdmin, ctx.storeA)
+          .post(ApiRoutes.compliance.dsrSellerClose(id))
+          .send({ reason: typed })
+      ]) {
+        expect(response.status).toBe(BAD_REQUEST)
+      }
+      const row = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })
+      expect(row.notes).toBeNull()
+      expect(row.status).toBe(DsrStatus.MANUAL_REVIEW)
+      const approved = await approve(id, secondAdmin)
+      expect(approved.status).toBe(OK)
+      expect((approved.body as { notes: string }).notes).toBe(
+        DsrSellerDecisionReasons.IDENTITY_VERIFIED
+      )
     })
 
     it('refuses the decisions to a person without both permissions', async () => {
