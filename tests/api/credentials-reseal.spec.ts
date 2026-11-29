@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 
 import type { INestApplication } from '@nestjs/common'
 import type { PinoLogger } from 'nestjs-pino'
@@ -267,12 +267,17 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
       subjectType: DsrType.EXCLUDED_SUBJECT_SELLER,
       deadlineAt: new Date(Date.now() + 30 * DAY_MS)
     }
+    const proofId = randomUUID()
+    const proofAad = sealedAad(SealedPurposes.DSR_SELLER_PROOF, ctx.orgA.id, proofId)
     const withProof = await owner.dataSubjectRequest.create({
       data: {
+        id: proofId,
         ...sellerBase,
         status: DsrStatus.MANUAL_REVIEW,
         sellerDocumentHash: `s${'1'.repeat(8)}:${'a'.repeat(64)}`,
-        sellerIdentityProofSealed: new Uint8Array(oldCipher.seal({ proof: 'seen in person' }))
+        sellerIdentityProofSealed: new Uint8Array(
+          oldCipher.seal({ proof: 'seen in person' }, proofAad)
+        )
       },
       select: { id: true }
     })
@@ -286,7 +291,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     expect(report).toMatchObject({ enabled: true, failed: {}, truncated: false })
     expect(report.resealed).toBeGreaterThanOrEqual(11)
     const proof = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: withProof.id } })
-    expect(newCipher.open(proof.sellerIdentityProofSealed as Uint8Array)).toEqual({
+    expect(newCipher.open(proof.sellerIdentityProofSealed as Uint8Array, proofAad)).toEqual({
       proof: 'seen in person'
     })
     expect(() => oldCipher.open(proof.sellerIdentityProofSealed as Uint8Array)).toThrow()

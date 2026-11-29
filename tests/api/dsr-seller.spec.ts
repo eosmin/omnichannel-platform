@@ -10,7 +10,7 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import { DAY_MS, DsrStatus, DsrType, retentionEndsOn } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
@@ -178,7 +178,10 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(Buffer.from(row.sellerIdentityProofSealed ?? []).toString('utf8')).not.toContain(PROOF)
       const cipher = app.get(CredentialCipher, { strict: false })
       expect(
-        cipher.openRotating(row.sellerIdentityProofSealed ?? new Uint8Array()).credentials
+        cipher.openRotating(
+          row.sellerIdentityProofSealed ?? new Uint8Array(),
+          sealedAad(SealedPurposes.DSR_SELLER_PROOF, ctx.orgA.id, view.id)
+        ).credentials
       ).toEqual({
         proof: PROOF
       })

@@ -9,7 +9,9 @@
 //  - the row id is the id of the row that holds the value (chosen before the insert, so the value can be sealed against it).
 export const SealedPurposes = {
   // The HMAC secret of a webhook subscription of a store (Webhook.secret)
-  WEBHOOK_SECRET: 'webhook.secret'
+  WEBHOOK_SECRET: 'webhook.secret',
+  // The proof of identity a reviewer wrote when opening the request for a seller's data (DataSubjectRequest.sellerIdentityProofSealed)
+  DSR_SELLER_PROOF: 'dsr-seller.proof'
 } as const
 export type SealedPurpose = (typeof SealedPurposes)[keyof typeof SealedPurposes]
 

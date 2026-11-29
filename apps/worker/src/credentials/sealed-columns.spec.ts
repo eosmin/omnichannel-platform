@@ -75,7 +75,8 @@ describe('the sealed columns of the schema', () => {
 const BOUND_COLUMNS = [
   'Webhook.secret',
   'Invitation.emailOutbox',
-  'DataSubjectRequest.resultPasswordSealed'
+  'DataSubjectRequest.resultPasswordSealed',
+  'DataSubjectRequest.sellerIdentityProofSealed'
 ]
 const PENDING_BINDING: Record<string, string> = {
   'ChannelConnection.credentials': 'S18-PR2',

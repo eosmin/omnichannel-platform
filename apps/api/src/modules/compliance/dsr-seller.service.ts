@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { Inject, Injectable } from '@nestjs/common'
 import { z } from 'zod'
 
@@ -10,7 +12,7 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import { isUniqueViolationOf, PrismaService, type PrismaTransaction } from '@platform/core/database'
 import {
   type CreateDsrSellerRequestBody,
@@ -175,7 +177,14 @@ export class DsrSellerService {
       body.documentNumber,
       this.indexKey
     )
-    const sealedProof = new Uint8Array(this.cipher.seal({ proof: body.identityProof }))
+    // The id is chosen before the insert so the proof is bound to its request and its organization: a copy in another row does not open
+    const requestId = randomUUID()
+    const sealedProof = new Uint8Array(
+      this.cipher.seal(
+        { proof: body.identityProof },
+        sealedAad(SealedPurposes.DSR_SELLER_PROOF, organizationId, requestId)
+      )
+    )
     const now = new Date()
     const outcome = await this.prisma
       .transaction(async tx => {
@@ -218,6 +227,7 @@ export class DsrSellerService {
         })
         const created = await tx.dataSubjectRequest.create({
           data: {
+            id: requestId,
             organizationId,
             storeId: null,
             type: TYPE,

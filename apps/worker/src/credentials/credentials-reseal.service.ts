@@ -485,6 +485,9 @@ export class CredentialsResealService {
         id: SealedTargetIds.DSR_SELLER_PROOF,
         resourceType: SealedResourceTypes.DATA_SUBJECT_REQUEST,
         format: SealedFormats.JSON,
+        // Bound to its request from the first write (nothing is stored without the data), so there is nothing to wait for
+        bound: true,
+        switched: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().dataSubjectRequest.findMany({
@@ -496,7 +499,13 @@ export class CredentialsResealService {
           ).flatMap(r =>
             r.sellerIdentityProofSealed === null
               ? []
-              : [{ id: r.id, sealed: r.sellerIdentityProofSealed }]
+              : [
+                  {
+                    id: r.id,
+                    sealed: r.sellerIdentityProofSealed,
+                    aad: sealedAad(SealedPurposes.DSR_SELLER_PROOF, organizationId, r.id)
+                  }
+                ]
           ),
         swap: async (organizationId, row, next) =>
           (
