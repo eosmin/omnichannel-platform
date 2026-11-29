@@ -26,6 +26,7 @@ import { MUNICIPALITIES } from '../catalogs/municipalities'
 import {
   SvAddressKeys,
   SvContingency,
+  SvExcludedSubject,
   SvIdentityDocuments,
   SvProviderDataKeys,
   SvVat
@@ -280,7 +281,8 @@ function recipientOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
   }
 }
 
-// The seller of an invoice of an excluded subject: a person with a national id, another document or a tax number, with an address (invented)
+// The seller of an invoice of an excluded subject: a person with a national id, another document or a tax number, with an address (invented).
+// The kind of document is the code the purchase keeps (the annex 5 of the F-07); the provider translates it to the CAT-022 one of the DTE.
 function sellerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
   const name = personName(rng)
   const roll = rng.next()
@@ -288,18 +290,18 @@ function sellerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
     roll < 0.5
       ? {
           taxId: nationalIdWithCheckDigit(rng),
-          documentType: SvIdentityDocuments.NATIONAL_ID,
+          documentType: SvExcludedSubject.SELLER_DUI,
           tag: 'seller_national_id'
         }
       : roll < 0.8
         ? {
             taxId: fakeTaxNumber(rng),
-            documentType: SvIdentityDocuments.TAX_ID,
+            documentType: SvExcludedSubject.SELLER_NIT,
             tag: 'seller_tax_number'
           }
         : {
             taxId: `P${rng.digits(8)}`,
-            documentType: SvIdentityDocuments.OTHER,
+            documentType: SvExcludedSubject.SELLER_OTHER,
             tag: 'seller_other_document'
           }
   return {

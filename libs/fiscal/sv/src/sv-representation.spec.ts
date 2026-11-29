@@ -7,7 +7,7 @@ import {
 import type { StoredFiscalDocument } from '@platform/fiscal/sdk'
 
 import { IDENTITY_DOCUMENTS } from './catalogs/identity-documents'
-import { SvLimits, SvProviderDataKeys, SvRepresentation } from './sv-constants'
+import { SvIdentityDocuments, SvLimits, SvProviderDataKeys, SvRepresentation } from './sv-constants'
 import { representDocument } from './sv-representation'
 import {
   acceptedDocument,
@@ -378,7 +378,8 @@ describe('the representation of the invoice of an excluded subject (14)', () => 
       'Receptor (Sujeto excluido)'
     ])
     const receiver = rep?.sections.find(section => section.heading.startsWith('Receptor'))
-    const word = IDENTITY_DOCUMENTS.find(row => row.code === SELLER.documentType)?.name
+    // The seller is a DUI in the code of the purchase (F-07 `2`); the DTE and its picture carry the word of CAT-022 `13`
+    const word = IDENTITY_DOCUMENTS.find(row => row.code === SvIdentityDocuments.NATIONAL_ID)?.name
     expect(word).toBeDefined()
     expect(receiver?.rows).toEqual(
       expect.arrayContaining([

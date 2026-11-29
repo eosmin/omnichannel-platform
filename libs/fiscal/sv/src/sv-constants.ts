@@ -712,6 +712,14 @@ export const SvExcludedSubject = {
   OPERATION_TYPES: ['1', '2', '3', '4']
 } as const
 
+// The kind of document of the seller as the DTE of an excluded subject (type 14) carries it: the catalog CAT-022, not the code of the annex
+// 5 of the F-07 that the purchase keeps (column A: 1 NIT, 2 DUI, 3 other document). The two lists are not the same numbers.
+export const SvSellerIdentityKinds: Readonly<Record<string, string>> = {
+  [SvExcludedSubject.SELLER_NIT]: SvIdentityDocuments.TAX_ID,
+  [SvExcludedSubject.SELLER_DUI]: SvIdentityDocuments.NATIONAL_ID,
+  [SvExcludedSubject.SELLER_OTHER]: SvIdentityDocuments.OTHER
+}
+
 // The code of generation of a DTE: a UUID, written with dashes by the person and without them in the file
 export const SV_GENERATION_CODE =
   /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/u

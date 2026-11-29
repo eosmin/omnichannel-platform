@@ -7,6 +7,7 @@ import {
 } from '@platform/core/domain'
 
 import { buildDocument, resolveDocumentType } from './sv-build'
+import { isIdentityDocument } from './sv-catalog'
 import { SvBuildError, SvBuildErrors, SvDocumentTypes, SvProviderDataKeys } from './sv-constants'
 import {
   BUSINESS,
@@ -1338,20 +1339,77 @@ describe('the invoice of an excluded subject (14)', () => {
     expect(lacking.missingReceiverFields).toEqual(['name', 'taxId', 'address'])
   })
 
-  it('takes a seller who has a tax number or another document, and the activity only when the catalog knows it', () => {
-    const tax = payloadOf(
-      purchase({ receiver: { ...SELLER, taxId: '0614-020202-102-3', documentType: '36' } })
-    )
-    expect(tax['receptor']).toMatchObject({ tipoDocumento: '36', numDocumento: '06140202021023' })
+  // The purchase keeps the kind of document of the seller as the annex 5 of the F-07 does (1 NIT, 2 DUI, 3 other); the DTE carries CAT-022
+  // (36, 13, 37): the provider translates at its border, and a code of the annex is never written into the document as it is
+  it.each([
+    ['1', '0614-020202-102-3', '36', '06140202021023'],
+    ['2', '01234567-8', '13', '012345678'],
+    ['3', 'P1234567', '37', 'P1234567']
+  ])(
+    'writes the seller of the annex code %s as the kind %s of the catalog of the authority',
+    (code, taxId, kind, number) => {
+      const document = purchase({ receiver: { ...SELLER, taxId, documentType: code } })
+      expect(build(document).missingReceiverFields).toEqual([])
+      const payload = payloadOf(document)
+      expect(payload['receptor']).toMatchObject({ tipoDocumento: kind, numDocumento: number })
+      // The schema of the authority does not list the kinds, so what keeps a code of the annex out of the document is that the kind is one of
+      // the catalog (CAT-022) the provider itself knows
+      expect(isIdentityDocument(kind)).toBe(true)
+      expect(schemaErrors('14', payload)).toEqual([])
+    }
+  )
+
+  it('keeps what the person wrote for another document, with its letters, dashes and spaces', () => {
+    for (const written of ['P1234567', 'ab-12 34', 'N0 12345678']) {
+      const receptor = payloadOf(
+        purchase({ receiver: { ...SELLER, taxId: ` ${written} `, documentType: '3' } })
+      )['receptor']
+      expect(receptor).toMatchObject({ tipoDocumento: '37', numDocumento: written })
+    }
+  })
+
+  it('takes the activity of the seller only when the catalog knows it', () => {
     const other = purchase({
-      receiver: { ...SELLER, taxId: 'P1234567', documentType: '37', economicActivity: '47119' }
+      receiver: { ...SELLER, taxId: 'P1234567', documentType: '3', economicActivity: '47119' }
     })
-    expect(payloadOf(other)['receptor']).toMatchObject({
-      tipoDocumento: '37',
-      numDocumento: 'P1234567',
-      codActividad: '47119'
-    })
+    expect(payloadOf(other)['receptor']).toMatchObject({ codActividad: '47119' })
     expect(schemaErrors('14', payloadOf(other))).toEqual([])
+    const unknown = purchase({
+      receiver: { ...SELLER, taxId: 'P1234567', documentType: '3', economicActivity: '00000' }
+    })
+    expect(payloadOf(unknown)['receptor']).toMatchObject({ codActividad: null })
+  })
+
+  it('does not guess the kind: a code neither the annex nor the catalog has, or none, asks for the kind again', () => {
+    for (const documentType of ['4', '0', '', '1x', ' 2', 'constructor', null, undefined]) {
+      const built = build(
+        purchase({ receiver: { ...SELLER, documentType: documentType as string | null } })
+      )
+      expect(built.payload).toEqual({})
+      expect(built.missingReceiverFields).toEqual(['documentType'])
+    }
+  })
+
+  it('takes a kind of the catalog as it is, since a person who repairs a queued receiver picks from the catalog', () => {
+    for (const [kind, taxId, number] of [
+      ['36', '0614-020202-102-3', '06140202021023'],
+      ['13', '01234567-8', '012345678'],
+      ['37', 'P1234567', 'P1234567'],
+      ['03', 'AB123456', 'AB123456']
+    ] as const) {
+      const receptor = payloadOf(purchase({ receiver: { ...SELLER, taxId, documentType: kind } }))[
+        'receptor'
+      ]
+      expect(receptor).toMatchObject({ tipoDocumento: kind, numDocumento: number })
+    }
+  })
+
+  it('reads the number by the rules of the kind: a DUI is 9 digits, so a number of 14 is asked for again', () => {
+    const built = build(
+      purchase({ receiver: { ...SELLER, documentType: '2', taxId: '0614-020202-102-3' } })
+    )
+    expect(built.payload).toEqual({})
+    expect(built.missingReceiverFields).toEqual(['taxId'])
   })
 
   it('takes the number of the series of its own type, like every type, and is built in contingency like any other', () => {
