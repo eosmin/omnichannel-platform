@@ -296,7 +296,9 @@ export const ApiRoutes = {
     // The sources whose automatic entry failed, still waiting for a person (TDD_18 §6.1)
     postings: '/finance/postings',
     // POST posts the entry of a failed source again, now: the person fixed what failed (a mapping, an account)
-    postingRetry: (id: string) => `/finance/postings/${id}/retry`
+    postingRetry: (id: string) => `/finance/postings/${id}/retry`,
+    // POST leaves a failure of a refunded payment as it is, with the reason of the person (the sale is never posted)
+    postingDismiss: (id: string) => `/finance/postings/${id}/dismiss`
   },
 
   // Fiscal documents (TDD_18 §8, §12): the issuer of the ORGANIZATION and the documents of its sales

@@ -35,6 +35,7 @@ import { FinanceAccountsService } from './finance-accounts.service'
 import { attachment } from './finance-csv-format'
 import { FinanceEntriesService } from './finance-entries.service'
 import { FinancePeriodsService } from './finance-periods.service'
+import { type DismissPostingBody, dismissPostingSchema } from './finance-reports.schemas'
 import { FinanceSettingsService } from './finance-settings.service'
 import { FinanceSetupService } from './finance-setup.service'
 import { FinanceStoreTaxSettingsService } from './finance-store-tax-settings.service'
@@ -523,6 +524,22 @@ export class FinanceController {
     @Query(new ZodValidationPipe(balancesQuerySchema)) query: BalancesQuery
   ): Promise<{ data: BalanceView[] }> {
     return this.entries.balances(organization.id, query)
+  }
+
+  // Dismissing leaves a sale unposted for good: it is the accountant's call (manual entries), never the one of whoever maps accounts
+  @RequirePermissions(Permissions.FINANCE_POST_MANUAL)
+  @NoStore()
+  @Post(ApiRoutes.finance.postingDismiss(':id'))
+  @HttpCode(HttpStatusCodes.OK)
+  dismissPosting(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', id()) failureId: string,
+    @Body(new ZodValidationPipe(dismissPostingSchema)) body: DismissPostingBody,
+    @Req() req: AuthenticatedRequest
+  ): ReturnType<FinanceEntriesService['dismissPosting']> {
+    return this.entries.dismissPosting(organization.id, failureId, body, actorOf(user, store, req))
   }
 
   @RequirePermissions(Permissions.FINANCE_MANAGE_ACCOUNTS)

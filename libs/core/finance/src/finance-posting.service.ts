@@ -328,11 +328,12 @@ export class FinancePostingService {
             sourceType: input.sourceType,
             sourceId: input.sourceId,
             eventKind: input.kind,
-            resolvedAt: null
+            OR: [{ resolvedAt: null }, { dismissedAt: { not: null } }]
           },
           select: { id: true }
         })
         const posted = await this.entryUnderKey(tx, input)
+        // A failure that a person dismissed is closed for good: it is not opened again here either
         if (open !== null || posted !== null) return
         await this.recordFailure(tx, input, FinancePostingFailureReason.NOT_QUEUED)
       },
@@ -2056,8 +2057,10 @@ export class FinancePostingService {
     }
     const before = await tx.financePostingFailure.findUnique({
       where,
-      select: { reason: true, resolvedAt: true, attempts: true }
+      select: { reason: true, resolvedAt: true, attempts: true, dismissedAt: true }
     })
+    // A person decided to leave this one as it is (a refunded payment): the job that runs again, the sweep or a lost job never reopen it
+    if (before?.dismissedAt != null) return
     const row = await tx.financePostingFailure.upsert({
       where,
       create: {

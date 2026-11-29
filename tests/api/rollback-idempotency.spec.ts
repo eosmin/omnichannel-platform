@@ -1303,4 +1303,81 @@ describe('Rollbacks that are safe to run twice', () => {
       }
     })
   })
+
+  // The rollback of the dismissal of a failed posting: with no dismissal it takes the guard, the index and the columns away and runs a second
+  // time on the result (the columns are gone, so it does not read them); with a dismissal it REFUSES and changes nothing (who dismissed, when
+  // and why is the record of an accounting decision).
+  describe('20270320100000_finance_posting_failure_dismissal.rollback.sql', () => {
+    const sql = body('20270320100000_finance_posting_failure_dismissal.rollback.sql')
+    // The suites share the database and run one at a time: a dismissal that another one left committed would make the script refuse in
+    // the first case, so it is said here and not hidden by a delete (a dismissal is a record that nobody deletes)
+    beforeAll(async () => {
+      const held = await client.query<{ held: string }>(
+        `SELECT count(*) AS held FROM finance_posting_failures WHERE dismissed_at IS NOT NULL`
+      )
+      if (Number(held.rows[0]?.held) !== 0) {
+        throw new Error(
+          'finance_posting_failures holds a dismissal that an earlier suite left: its cleanup is incomplete'
+        )
+      }
+    })
+    const count = async (query: string): Promise<number> =>
+      (await client.query(query)).rowCount ?? 0
+    const hasTrigger = (): Promise<number> =>
+      count(
+        `SELECT 1 FROM pg_trigger WHERE tgname = 'trg_finance_posting_failures_dismissal' AND NOT tgisinternal`
+      )
+    const hasFunction = (): Promise<number> =>
+      count(`SELECT 1 FROM pg_proc WHERE proname = 'guard_finance_posting_failure_dismissal'`)
+    const insert = (id: string, dismissed: boolean): Promise<unknown> =>
+      client.query(
+        dismissed
+          ? `INSERT INTO finance_posting_failures (id, organization_id, source_type, source_id, event_kind, reason, resolved_at,
+               dismissed_at, dismissed_by_user_id, dismissed_reason, updated_at)
+             VALUES ($1, 'o', 'order', $1, 'sale', 'payment_refunded', now(), now(), 'u', 'refunded in full', now())`
+          : `INSERT INTO finance_posting_failures (id, organization_id, source_type, source_id, event_kind, reason, updated_at)
+             VALUES ($1, 'o', 'order', $1, 'sale', 'payment_refunded', now())`,
+        [id]
+      )
+
+    it('takes the guard and the columns away, keeps the rows, and runs a second time on the result', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await insert('rb-f1', false)
+        expect(await hasTrigger()).toBe(1)
+        expect(await hasColumn('finance_posting_failures', 'dismissed_at')).toBe(true)
+        await client.query(sql)
+        expect(await hasTrigger()).toBe(0)
+        expect(await hasFunction()).toBe(0)
+        expect(await hasColumn('finance_posting_failures', 'dismissed_at')).toBe(false)
+        expect(await hasColumn('finance_posting_failures', 'dismissed_reason')).toBe(false)
+        expect(await count(`SELECT 1 FROM finance_posting_failures WHERE id = 'rb-f1'`)).toBe(1)
+        await client.query(sql)
+        expect(await hasColumn('finance_posting_failures', 'dismissed_at')).toBe(false)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('refuses while a failure was dismissed, and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await insert('rb-f2', true)
+        await client.query('SAVEPOINT rollback_try')
+        await expect(client.query(sql)).rejects.toThrow(/holds a dismissed failure/)
+        await client.query('ROLLBACK TO SAVEPOINT rollback_try')
+        expect(await hasTrigger()).toBe(1)
+        expect(await hasColumn('finance_posting_failures', 'dismissed_reason')).toBe(true)
+        expect(
+          await count(
+            `SELECT 1 FROM finance_posting_failures WHERE id = 'rb-f2' AND dismissed_at IS NOT NULL`
+          )
+        ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
 })

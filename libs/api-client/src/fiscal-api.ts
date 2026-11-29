@@ -160,6 +160,8 @@ const providerSchema = z.object({
       .record(z.string(), z.array(z.object({ code: z.string(), label: z.string() })))
       .optional(),
     issuerFieldCatalogs: z.record(z.string(), z.string()).optional(),
+    // Which catalog each coded field of a purchase from an excluded subject is chosen from
+    purchaseFieldCatalogs: z.record(z.string(), z.string()).optional(),
     // What an invalidation asks of the person besides the reason; none declared is the reason alone
     voidInputs: z
       .object({
