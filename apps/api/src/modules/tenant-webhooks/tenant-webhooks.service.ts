@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
+
 import { Injectable } from '@nestjs/common'
 
 import { AuditAction, type AuditActionType } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher, generateToken } from '@platform/core/crypto'
+import { CredentialCipher, generateToken, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import {
   isUniqueViolation,
   lockStoreForWrite,
@@ -101,12 +103,18 @@ export class TenantWebhooksService {
             limit: WebhookLimits.MAX_PER_STORE
           })
         }
+        // The id is chosen first so that the secret is sealed against the row that will hold it
+        const id = randomUUID()
         return tx.webhook.create({
           data: {
+            id,
             storeId,
             url: body.url,
             events: body.events,
-            secret: this.cipher.seal({ secret }),
+            secret: this.cipher.seal(
+              { secret },
+              sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, id)
+            ),
             createdBy: actor.userId
           },
           select: WEBHOOK_SELECT
@@ -173,7 +181,12 @@ export class TenantWebhooksService {
       await this.lock(tx, storeId, webhookId)
       return tx.webhook.update({
         where: { id: webhookId },
-        data: { secret: this.cipher.seal({ secret }) },
+        data: {
+          secret: this.cipher.seal(
+            { secret },
+            sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, webhookId)
+          )
+        },
         select: WEBHOOK_SELECT
       })
     })

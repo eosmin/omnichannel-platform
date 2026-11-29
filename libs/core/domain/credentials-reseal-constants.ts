@@ -33,6 +33,9 @@ export const SealedResourceTypes = {
   DATA_SUBJECT_REQUEST: 'data_subject_request'
 } as const
 
+// Whether the nightly sweep that binds the values already stored may run (`SEALED_BINDING_SWEEP_ENABLED`, off by default; Step 7.3-S18)
+export const SEALED_BINDING_SWEEP_ENABLED = Symbol('SEALED_BINDING_SWEEP_ENABLED')
+
 export const CredentialsReseal = {
   // Rows read and swapped per page of one target of one organization
   PAGE_SIZE: 100,

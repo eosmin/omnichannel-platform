@@ -33,6 +33,7 @@ import {
   type ProcessImageJob,
   type ReconcileFinanceJob,
   type ResealCredentialsJob,
+  type BindSealedValuesJob,
   type SellerIndexSweepJob,
   type ProbeFiscalContingencyJob,
   type ProcessFiscalBatchJob,
@@ -84,6 +85,7 @@ type HeavyJob =
   | ReconcileInventoryJob
   | ReconcileFinanceJob
   | ResealCredentialsJob
+  | BindSealedValuesJob
   | SellerIndexSweepJob
   | WarnFiscalDeadlinesJob
   | VerifyLedgerChainJob
@@ -150,6 +152,9 @@ const warnFiscalDeadlinesJobSchema = exactly<WarnFiscalDeadlinesJob>()(
   z.object({ organizationId: z.uuid(), correlationId: jobCorrelationIdSchema })
 )
 const resealCredentialsJobSchema = exactly<ResealCredentialsJob>()(
+  z.object({ organizationId: z.uuid(), correlationId: jobCorrelationIdSchema })
+)
+const bindSealedValuesJobSchema = exactly<BindSealedValuesJob>()(
   z.object({ organizationId: z.uuid(), correlationId: jobCorrelationIdSchema })
 )
 const sellerIndexSweepJobSchema = exactly<SellerIndexSweepJob>()(
@@ -373,6 +378,15 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       await this.skipIfGone(job, () =>
         this.credentialsResealer.reconcile(reseal.data.organizationId)
       )
+      return
+    }
+    if (job.name === JobNames.BIND_SEALED_VALUES) {
+      const bind = bindSealedValuesJobSchema.safeParse(job.data)
+      if (!bind.success) {
+        throw new JobRejectedError('the sealed binding job does not fit its schema')
+      }
+      // An organization deleted after the job was queued has nothing left to bind: the job is done, not retried
+      await this.skipIfGone(job, () => this.credentialsResealer.bind(bind.data.organizationId))
       return
     }
     if (job.name === JobNames.SELLER_INDEX_SWEEP) {

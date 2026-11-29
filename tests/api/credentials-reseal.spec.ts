@@ -4,7 +4,12 @@ import type { INestApplication } from '@nestjs/common'
 import type { PinoLogger } from 'nestjs-pino'
 
 import { dsrExportPasswordAad } from '@platform/core/compliance'
-import { CredentialCipher, DecryptionFailure } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  DecryptionFailure,
+  SealedPurposes,
+  sealedAad
+} from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import { DAY_MS, DsrStatus, DsrType, SealedTargetIds } from '@platform/core/domain'
@@ -67,6 +72,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     otherRequest: ''
   }
   let invitationAad = ''
+  let webhookAad = ''
 
   beforeAll(async () => {
     owner = ownerClient()
@@ -85,6 +91,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     ids.invitation = (await createInvitation(owner, { storeId: a, prefix })).id
     ids.request = (await createDataSubjectRequest(owner, { storeId: a })).id
     invitationAad = invitationOutboxAad(a, ids.invitation)
+    webhookAad = sealedAad(SealedPurposes.WEBHOOK_SECRET, a, ids.webhook)
     const b = ctx.storeB.id
     ids.otherConnection = (
       await createChannelConnection(owner, { storeId: b, channelType: `${prefix}-chan-b` })
@@ -216,7 +223,9 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
       prisma(),
       cipher,
       { log: (entry: unknown) => audited.push(entry) } as never,
-      logger
+      logger,
+      // The switch of the binding, on: the cases of the sweep need it
+      true
     )
   const rotated = (): CredentialCipher => new CredentialCipher(newKey, oldKey)
 
@@ -287,7 +296,9 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     ).toBeNull()
     const rows = await columns()
     const json = (k: string, aad?: string): unknown => newCipher.open(rows[k] as Uint8Array, aad)
-    expect(json('webhook')).toEqual({ secret: SECRET })
+    // Bound to its store and its row (Step 7.3-S18): it opens with that data
+    expect(json('webhook', webhookAad)).toEqual({ secret: SECRET })
+    expect(() => newCipher.open(rows['webhook'] as Uint8Array)).toThrow()
     expect(json('connection')).toEqual({ token: SECRET })
     expect(json('carrier')).toEqual({ apiKey: SECRET })
     expect(json('carrierWebhook')).toEqual({ secret: SECRET })
@@ -389,6 +400,65 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     expect(() => newCipher.open(sealedNow)).toThrow()
   })
 
+  describe('the sweep of the binding, with no previous key (Step 7.3-S18)', () => {
+    const bindOnly = { bindingOnly: true }
+
+    // Only the webhooks hold a value of the bound columns in these cases: what the earlier cases left in the others is cleared
+    beforeEach(async () => {
+      await owner.invitation.update({ where: { id: ids.invitation }, data: { emailOutbox: null } })
+      await owner.dataSubjectRequest.update({
+        where: { id: ids.request },
+        data: { resultPasswordSealed: null }
+      })
+    })
+
+    it('binds a webhook secret written before the binding, once, to its store and row; a second run opens and writes nothing; another organization is untouched', async () => {
+      await owner.webhook.update({
+        where: { id: ids.webhook },
+        data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET })) }
+      })
+      const otherBefore = await owner.webhook.findUniqueOrThrow({ where: { id: ids.otherWebhook } })
+
+      const first = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+
+      expect(first).toMatchObject({ enabled: true, failed: {}, truncated: false })
+      expect(first.resealed).toBeGreaterThanOrEqual(1)
+      const row = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
+      expect((row.secret as Uint8Array)[0]).toBe(2)
+      expect(newCipher.open(row.secret as Uint8Array, webhookAad)).toEqual({ secret: SECRET })
+      expect(() => newCipher.open(row.secret as Uint8Array)).toThrow()
+      // The sweep with no previous key never touches the columns that are not bound yet
+      expect(first.pendingBinding).toEqual({})
+
+      audited.length = 0
+      const second = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+      expect(second).toMatchObject({ resealed: 0, conflicts: 0, failed: {} })
+      expect(audited).toEqual([])
+      const again = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
+      expect(
+        Buffer.from(again.secret as Uint8Array).equals(Buffer.from(row.secret as Uint8Array))
+      ).toBe(true)
+      const otherAfter = await owner.webhook.findUniqueOrThrow({ where: { id: ids.otherWebhook } })
+      expect(
+        Buffer.from(otherAfter.secret as Uint8Array).equals(
+          Buffer.from(otherBefore.secret as Uint8Array)
+        )
+      ).toBe(true)
+    })
+
+    it('leaves a secret that no key opens byte for byte as it was and counts it as pending, by column, without opening what is bound', async () => {
+      const foreign = new Uint8Array(stranger.seal({ secret: SECRET }))
+      await owner.webhook.update({ where: { id: ids.webhook }, data: { secret: foreign } })
+
+      const report = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+
+      expect(report.failed).toEqual({ [DecryptionFailure.KEY_MISMATCH]: 1 })
+      expect(report.pendingBinding).toEqual({ [SealedTargetIds.WEBHOOK_SECRET]: 1 })
+      const row = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
+      expect(Buffer.from(row.secret as Uint8Array).equals(Buffer.from(foreign))).toBe(true)
+    })
+  })
+
   it('a row that changes between the read and the swap is a conflict, the change is kept, and the next run picks the row up', async () => {
     await sealAllWithOldKey()
     const changed = new Uint8Array(oldCipher.seal({ token: 'changed-by-a-person' }))
@@ -438,7 +508,12 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     expect(other).toMatchObject({ failed: {} })
     expect(other.resealed).toBeGreaterThanOrEqual(1)
     const otherRow = await owner.webhook.findUniqueOrThrow({ where: { id: ids.otherWebhook } })
-    expect(newCipher.open(otherRow.secret)).toEqual({ secret: SECRET })
+    expect(
+      newCipher.open(
+        otherRow.secret,
+        sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeB.id, ids.otherWebhook)
+      )
+    ).toEqual({ secret: SECRET })
     // The values of the first organization are still there for the next night with the right key
     const retry = await service(rotated()).run(ctx.orgA.id, unitOf(ctx.orgA.id))
     expect(retry.failed).toEqual({})

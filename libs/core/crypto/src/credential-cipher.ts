@@ -2,7 +2,14 @@ import { createHmac, hkdfSync } from 'node:crypto'
 
 import { z } from 'zod'
 
-import { DecryptionError, DecryptionFailure, decrypt, encrypt, failureOf } from './aes-gcm'
+import {
+  DecryptionError,
+  DecryptionFailure,
+  decrypt,
+  encrypt,
+  failureOf,
+  type OpenOptions
+} from './aes-gcm'
 
 const credentialsSchema = z.record(z.string(), z.unknown())
 export type Credentials = z.output<typeof credentialsSchema>
@@ -33,8 +40,8 @@ export class CredentialCipher {
   }
 
   // The database is a boundary like any other: what comes out is checked to be an object again
-  open(sealed: Uint8Array, aad?: string): Credentials {
-    return this.parse(decrypt(sealed, this.key, aad))
+  open(sealed: Uint8Array, aad?: string, options?: OpenOptions): Credentials {
+    return this.parse(decrypt(sealed, this.key, aad, options))
   }
 
   // The open of the rotation: the current key first, then the previous one when a rotation is on. A value that opens with neither throws
@@ -42,17 +49,18 @@ export class CredentialCipher {
   // dropped, and the caller learns which key opened it to seal it again with the current one
   openRotating(
     sealed: Uint8Array,
-    aad?: string
+    aad?: string,
+    options?: OpenOptions
   ): { credentials: Credentials; sealedWith: SealedWith } {
     try {
-      return { credentials: this.open(sealed, aad), sealedWith: SealedWith.CURRENT }
+      return { credentials: this.open(sealed, aad, options), sealedWith: SealedWith.CURRENT }
     } catch (error) {
       const previous = this.previousKey
       // Only a failed tag can mean "another key"; a value that is not even shaped like a sealed one is damaged under any key
       if (previous === undefined || failureOf(error) !== DecryptionFailure.KEY_MISMATCH) throw error
       try {
         return {
-          credentials: this.parse(decrypt(sealed, previous, aad)),
+          credentials: this.parse(decrypt(sealed, previous, aad, options)),
           sealedWith: SealedWith.PREVIOUS
         }
       } catch {
@@ -68,14 +76,18 @@ export class CredentialCipher {
 
   // Opens a sealed text with the current key, or with the previous one while a rotation is on; says which opened it. Throws what the
   // CURRENT key threw when neither opens it (see openRotating)
-  openTextRotating(sealed: Uint8Array, aad?: string): { text: string; sealedWith: SealedWith } {
+  openTextRotating(
+    sealed: Uint8Array,
+    aad?: string,
+    options?: OpenOptions
+  ): { text: string; sealedWith: SealedWith } {
     try {
-      return { text: decrypt(sealed, this.key, aad), sealedWith: SealedWith.CURRENT }
+      return { text: decrypt(sealed, this.key, aad, options), sealedWith: SealedWith.CURRENT }
     } catch (error) {
       const previous = this.previousKey
       if (previous === undefined || failureOf(error) !== DecryptionFailure.KEY_MISMATCH) throw error
       try {
-        return { text: decrypt(sealed, previous, aad), sealedWith: SealedWith.PREVIOUS }
+        return { text: decrypt(sealed, previous, aad, options), sealedWith: SealedWith.PREVIOUS }
       } catch {
         throw error
       }
@@ -83,8 +95,8 @@ export class CredentialCipher {
   }
 
   // A text that must open with the current key alone (the check of a value that was sealed again)
-  openText(sealed: Uint8Array, aad?: string): string {
-    return decrypt(sealed, this.key, aad)
+  openText(sealed: Uint8Array, aad?: string, options?: OpenOptions): string {
+    return decrypt(sealed, this.key, aad, options)
   }
 
   // A keyed fingerprint of a text, to tell whether a secret is the same one without keeping anything it can be guessed from: HMAC-SHA256

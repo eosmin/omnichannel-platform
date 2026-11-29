@@ -2,7 +2,13 @@ import { randomBytes } from 'node:crypto'
 
 import type { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher, DecryptionFailure, SealedWith } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  DecryptionFailure,
+  SealedPurposes,
+  sealedAad,
+  SealedWith
+} from '@platform/core/crypto'
 import {
   CREDENTIALS_RESEAL_MISMATCH,
   CredentialsReseal,
@@ -15,6 +21,12 @@ import { CredentialsResealService, type CredentialsResealUnit } from './credenti
 // value that does not open to the same content is never written, a write that finds the row changed is a conflict and not a loss, a run
 // without a previous key reads nothing, and a run stops at the cap and the next one goes on.
 describe('CredentialsResealService (what the database run cannot show)', () => {
+  // The secret of a webhook is bound to its store and its row: what the run writes opens only with this data
+  const STORE = 'store-1'
+  const aadOf = (id: string): string => sealedAad(SealedPurposes.WEBHOOK_SECRET, STORE, id)
+  const withStore = <T extends { id: string }>(rows: T[]): (T & { storeId: string })[] =>
+    rows.map(r => ({ ...r, storeId: STORE }))
+
   const oldKey = randomBytes(32)
   const newKey = randomBytes(32)
   const logger = { setContext: () => undefined, error: () => undefined } as unknown as PinoLogger
@@ -27,7 +39,9 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
     const findMany = jest.fn().mockImplementation((args: { where?: { id?: { gt: string } } }) => {
       const gt = args.where?.id?.gt
       return Promise.resolve(
-        rows.filter(r => gt === undefined || r.id > gt).slice(0, CredentialsReseal.PAGE_SIZE)
+        withStore(
+          rows.filter(r => gt === undefined || r.id > gt).slice(0, CredentialsReseal.PAGE_SIZE)
+        )
       )
     })
     const empty = { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() }
@@ -45,8 +59,12 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       empty
     }
   }
-  const make = (prisma: unknown, cipher: CredentialCipher): CredentialsResealService =>
-    new CredentialsResealService(prisma as never, cipher, audit as never, logger)
+  const make = (
+    prisma: unknown,
+    cipher: CredentialCipher,
+    bindStored = true
+  ): CredentialsResealService =>
+    new CredentialsResealService(prisma as never, cipher, audit as never, logger, bindStored)
 
   beforeEach(() => audit.log.mockReset())
 
@@ -141,7 +159,9 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
         webhook: {
           findMany: jest.fn((a: { where?: { id?: { gt: string } } }) =>
             Promise.resolve(
-              webhooks.filter(after(a.where?.id?.gt)).slice(0, CredentialsReseal.PAGE_SIZE)
+              withStore(
+                webhooks.filter(after(a.where?.id?.gt)).slice(0, CredentialsReseal.PAGE_SIZE)
+              )
             )
           ),
           updateMany: jest.fn(
@@ -190,6 +210,12 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
     expect(
       installs.every(r => cipher.openRotating(r.secret).sealedWith === SealedWith.CURRENT)
     ).toBe(true)
+    // and the capped webhooks that were sealed again are bound to their rows
+    expect(
+      webhooks
+        .slice(0, 3)
+        .every(r => cipher.openRotating(r.secret, aadOf(r.id)).sealedWith === SealedWith.CURRENT)
+    ).toBe(true)
     expect(report.resealed).toBe(CredentialsReseal.MAX_VALUES_PER_TARGET + installs.length)
   })
 
@@ -222,7 +248,8 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       prisma as never,
       cipher,
       audit as never,
-      noisy
+      noisy,
+      true
     ).run('org-1', unit)
 
     expect(report.resealed).toBe(3)
@@ -230,5 +257,170 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
     expect(report.truncated).toBe(false)
     // The first lines name the rows; one more says how many were left out
     expect(errors).toHaveBeenCalledTimes(CredentialsReseal.MAX_LOGGED_FAILURES + 1)
+  })
+
+  describe('the sweep of the binding (Step 7.3-S18)', () => {
+    const bindOnly = { bindingOnly: true }
+    const plain = (secret: string, key = newKey): Uint8Array<ArrayBuffer> =>
+      new Uint8Array(new CredentialCipher(key).seal({ secret }))
+    const swapIn =
+      (rows: { id: string; secret: Uint8Array<ArrayBuffer> }[]) =>
+      (args: { where: { id: string }; data: { secret: Uint8Array<ArrayBuffer> } }) => {
+        const row = rows.find(r => r.id === args.where.id)
+        if (row !== undefined) row.secret = args.data.secret
+        return Promise.resolve({ count: 1 })
+      }
+
+    it('binds a value sealed without the data, with no previous key, and a second run opens nothing and writes nothing', async () => {
+      const cipher = new CredentialCipher(newKey)
+      const rows = [{ id: 'w-1', secret: plain('s-1') }]
+      const prisma = prismaWith(rows, 1)
+      prisma.updateMany.mockImplementation(swapIn(rows))
+      const service = make(prisma, cipher)
+
+      const first = await service.run('org-1', unit, bindOnly)
+
+      expect(first).toMatchObject({ enabled: true, resealed: 1, pendingBinding: {} })
+      expect(cipher.open(rows[0]?.secret ?? new Uint8Array(), aadOf('w-1'))).toEqual({
+        secret: 's-1'
+      })
+      expect(audit.log).toHaveBeenCalledTimes(1)
+
+      const writes = prisma.updateMany.mock.calls.length
+      const opens = jest.spyOn(cipher, 'openRotating')
+      const second = await service.run('org-1', unit, bindOnly)
+      expect(second).toMatchObject({ resealed: 0, current: 1, pendingBinding: {} })
+      expect(opens).not.toHaveBeenCalled()
+      expect(prisma.updateMany.mock.calls.length).toBe(writes)
+    })
+
+    it('binds a value sealed with the previous key too, and seals it with the current one', async () => {
+      const cipher = new CredentialCipher(newKey, oldKey)
+      const rows = [{ id: 'w-1', secret: plain('s-1', oldKey) }]
+      const prisma = prismaWith(rows, 1)
+      prisma.updateMany.mockImplementation(swapIn(rows))
+
+      await make(prisma, cipher).run('org-1', unit, bindOnly)
+
+      expect(
+        cipher.openRotating(rows[0]?.secret ?? new Uint8Array(), aadOf('w-1')).sealedWith
+      ).toBe(SealedWith.CURRENT)
+    })
+
+    it('is not starved by bound values: more of them than the cap of reads do not keep the sweep from the unbound ones behind', async () => {
+      const cipher = new CredentialCipher(newKey)
+      // One bound value stands for all (the sweep looks at its first byte and opens nothing)
+      const bound = new Uint8Array(cipher.seal({ secret: 'b' }, aadOf('x')))
+      const rows: { id: string; secret: Uint8Array<ArrayBuffer> }[] = Array.from(
+        { length: CredentialsReseal.MAX_SCANNED_PER_TARGET + 10 },
+        (_, i) => ({ id: `a-${String(i).padStart(6, '0')}`, secret: bound })
+      )
+      rows.push(...[0, 1, 2].map(i => ({ id: `z-${i}`, secret: plain(`s-${i}`) })))
+      const prisma = prismaWith(rows, 1)
+      prisma.updateMany.mockImplementation(swapIn(rows))
+
+      const report = await make(prisma, cipher).run('org-1', unit, bindOnly)
+
+      expect(report).toMatchObject({ resealed: 3, truncated: false, pendingBinding: {} })
+      expect(rows.slice(-3).every(r => r.secret[0] === 2)).toBe(true)
+    })
+
+    it('with the switch off the sweep reads nothing, and the re-seal of a rotation keeps a stored value unbound and a bound one bound', async () => {
+      const cipher = new CredentialCipher(newKey, oldKey)
+      const rows = [
+        { id: 'w-1', secret: plain('s-1', oldKey) },
+        {
+          id: 'w-2',
+          secret: new Uint8Array(new CredentialCipher(oldKey).seal({ secret: 's-2' }, aadOf('w-2')))
+        }
+      ]
+      const prisma = prismaWith(rows, 1)
+      prisma.updateMany.mockImplementation(swapIn(rows))
+      const off = make(prisma, cipher, false)
+
+      const sweep = await off.run('org-1', unit, bindOnly)
+      expect(sweep).toMatchObject({ enabled: false, scanned: 0 })
+      expect(prisma.findMany).not.toHaveBeenCalled()
+
+      const rotation = await off.run('org-1', unit)
+      expect(rotation.resealed).toBe(2)
+      // Sealed again with the new key, and as it was: no data for the one stored without them, its data for the other
+      expect(rows[0]?.secret[0]).toBe(1)
+      expect(cipher.open(rows[0]?.secret ?? new Uint8Array())).toEqual({ secret: 's-1' })
+      expect(rows[1]?.secret[0]).toBe(2)
+      expect(cipher.open(rows[1]?.secret ?? new Uint8Array(), aadOf('w-2'))).toEqual({
+        secret: 's-2'
+      })
+    })
+
+    it('reads only the bound columns', async () => {
+      const prisma = prismaWith([], 1)
+      await make(prisma, new CredentialCipher(newKey)).run('org-1', unit, bindOnly)
+      expect(prisma.findMany).toHaveBeenCalled()
+      // the invitations and the requests are bound too; the connections and the plugins are not yet
+      expect(prisma.empty.findMany).toHaveBeenCalledTimes(2)
+    })
+
+    it('leaves a value that opens with no key as it was, counts it as pending, and writes no line per value', async () => {
+      const stranger = plain('x', randomBytes(32))
+      const rows = [{ id: 'w-1', secret: stranger }]
+      const prisma = prismaWith(rows, 1)
+      const errors = jest.fn()
+      const noisy = { setContext: () => undefined, error: errors } as unknown as PinoLogger
+
+      const report = await new CredentialsResealService(
+        prisma as never,
+        new CredentialCipher(newKey),
+        audit as never,
+        noisy,
+        true
+      ).run('org-1', unit, bindOnly)
+
+      expect(report.failed).toEqual({ [DecryptionFailure.KEY_MISMATCH]: 1 })
+      expect(report.pendingBinding).toEqual({ 'webhook-secret': 1 })
+      expect(prisma.updateMany).not.toHaveBeenCalled()
+      expect(errors).not.toHaveBeenCalled()
+      expect(rows[0]?.secret).toBe(stranger)
+    })
+
+    it('counts a value lost to a change meanwhile as still pending', async () => {
+      const rows = [{ id: 'w-1', secret: plain('s-1') }]
+      const prisma = prismaWith(rows, 0)
+
+      const report = await make(prisma, new CredentialCipher(newKey)).run('org-1', unit, bindOnly)
+
+      expect(report).toMatchObject({
+        resealed: 0,
+        conflicts: 1,
+        pendingBinding: { 'webhook-secret': 1 }
+      })
+    })
+
+    it('does not bind a value that moved to another row: it does not open with the data of its new row', async () => {
+      const cipher = new CredentialCipher(newKey)
+      const copied = new Uint8Array(cipher.seal({ secret: 's-1' }, aadOf('w-OTHER')))
+      const rows = [{ id: 'w-1', secret: copied }]
+      const prisma = prismaWith(rows, 1)
+
+      const report = await make(prisma, cipher).run('org-1', unit, bindOnly)
+
+      // A bound value is not even opened by the sweep (it is "current"): the check that refuses it is the open of the reader (tests/security)
+      expect(report).toMatchObject({ current: 1, resealed: 0 })
+      expect(() => cipher.open(copied, aadOf('w-1'))).toThrow()
+    })
+
+    it('the re-seal of a rotation also binds a value that the current key already opened', async () => {
+      const cipher = new CredentialCipher(newKey, oldKey)
+      const rows = [{ id: 'w-1', secret: plain('s-1') }]
+      const prisma = prismaWith(rows, 1)
+      prisma.updateMany.mockImplementation(swapIn(rows))
+
+      const report = await make(prisma, cipher).run('org-1', unit)
+
+      expect(report.resealed).toBe(1)
+      expect(cipher.open(rows[0]?.secret ?? new Uint8Array(), aadOf('w-1'))).toEqual({
+        secret: 's-1'
+      })
+    })
   })
 })
