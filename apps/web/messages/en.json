@@ -7732,6 +7732,22 @@
         "save": "Save",
         "cancel": "Cancel",
         "done": "Document saved.",
+        "rectify": {
+          "notice": "This document was already in the annex exported for {months}. Changing it needs a rectification.",
+          "who": "Only someone who manages the fiscal documents of every store can rectify.",
+          "effect": "Those months are exported again, and the next export of each says the document changed since it was exported.",
+          "save": "Rectify and save",
+          "reason": {
+            "label": "Reason for the rectification",
+            "none": "Choose a reason",
+            "required": "Choose the reason for the rectification."
+          },
+          "reasons": {
+            "data_entry_error": "Data entry error",
+            "supplier_correction": "The supplier corrected the document",
+            "accountant_instruction": "Instruction of the accountant"
+          }
+        },
         "state": {
           "complete": "Document complete for the annex",
           "missing": "Document data missing for the annex",
@@ -8839,7 +8855,9 @@
           "changed_since_export": "{count, plural, one {# receipt changed since the last file of this month.} other {# receipts changed since the last file of this month.}}",
           "added_since_export": "{count, plural, one {# receipt is new since the last file of this month.} other {# receipts are new since the last file of this month.}}",
           "removed_since_export": "{count, plural, one {# receipt of the last file of this month is no longer in it.} other {# receipts of the last file of this month are no longer in it.}}",
-          "excluded_subject_without_document": "{count, plural, one {# purchase from an excluded subject has no seal or generation code yet: it is in the file with those two cells empty. Complete them before you load the file.} other {# purchases from excluded subjects have no seal or generation code yet: they are in the file with those two cells empty. Complete them before you load the file.}}"
+          "excluded_subject_without_document": "{count, plural, one {# purchase from an excluded subject has no seal or generation code yet: it is in the file with those two cells empty. Complete them before you load the file.} other {# purchases from excluded subjects have no seal or generation code yet: they are in the file with those two cells empty. Complete them before you load the file.}}",
+          "excluded_subject_invoice_pending": "{count, plural, one {# purchase from an excluded subject has its invoice made but not accepted yet: it is in the file with the seal and generation code cells empty. Check the state of the invoice (in flight, refused or with an invalidation pending) and take the file again once it is accepted.} other {# purchases from excluded subjects have their invoice made but not accepted yet: they are in the file with the seal and generation code cells empty. Check the state of the invoice (in flight, refused or with an invalidation pending) and take the file again once it is accepted.}}",
+          "excluded_subject_invoice_date_differs": "{count, plural, one {# purchase has its seal and code from an invoice made on another day than the date of the purchase: the file declares it under the date of the purchase, and the manual ties that column to the date of the document. Check it before you load the file.} other {# purchases have their seal and code from an invoice made on another day than the date of the purchase: the file declares them under the date of the purchase, and the manual ties that column to the date of the document. Check them before you load the file.}}"
         },
         "refused": {
           "title": "The file of this month cannot be made yet",
