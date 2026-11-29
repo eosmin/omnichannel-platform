@@ -4,7 +4,7 @@ import type { Response } from 'express'
 import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
-import { ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId, ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -17,6 +17,7 @@ import {
 } from '../tenancy'
 import type { ResolvedTenant } from '../tenancy'
 
+import { setCsvFormat } from './finance-csv-format'
 import {
   type AgingQuery,
   agingQuerySchema,
@@ -40,7 +41,8 @@ interface Organization {
 }
 
 // What a financial file is told: it is an attachment and no shared cache keeps it
-function attachment(res: Response, name: string): void {
+function attachment(res: Response, name: string, format: CsvFormatId): void {
+  setCsvFormat(res, format)
   res.setHeader('Content-Type', ExportContentTypes.CSV)
   res.setHeader('Content-Disposition', `attachment; filename="${name}.${ExportFileExtensions.CSV}"`)
   res.setHeader('Cache-Control', 'no-store')
@@ -111,7 +113,7 @@ export class FinanceStatementsController {
       query,
       actorOf(user, store, req)
     )
-    attachment(res, `income-statement-${query.from}-${query.to}`)
+    attachment(res, `income-statement-${query.from}-${query.to}`, CsvFormatId.FINANCE_STATEMENT)
     return statementCsv(rows)
   }
 
@@ -130,7 +132,7 @@ export class FinanceStatementsController {
       query,
       actorOf(user, store, req)
     )
-    attachment(res, `balance-sheet-${query.asOf}`)
+    attachment(res, `balance-sheet-${query.asOf}`, CsvFormatId.FINANCE_STATEMENT)
     return statementCsv(rows)
   }
 
@@ -149,7 +151,7 @@ export class FinanceStatementsController {
       query,
       actorOf(user, store, req)
     )
-    attachment(res, `cash-flow-${query.from}-${query.to}`)
+    attachment(res, `cash-flow-${query.from}-${query.to}`, CsvFormatId.FINANCE_STATEMENT)
     return statementCsv(rows)
   }
 
@@ -171,7 +173,7 @@ export class FinanceStatementsController {
       query,
       actorOf(user, store, req)
     )
-    attachment(res, `${query.kind}-aging-${query.asOf}`)
+    attachment(res, `${query.kind}-aging-${query.asOf}`, CsvFormatId.FINANCE_AGING)
     return agingCsv(query.kind, query.asOf, rows)
   }
 }

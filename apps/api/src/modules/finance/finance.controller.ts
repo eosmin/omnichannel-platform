@@ -18,7 +18,7 @@ import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import { HttpStatusCodes } from '@platform/core/errors'
-import { ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId, ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -32,6 +32,7 @@ import {
 } from '../tenancy'
 
 import { FinanceAccountsService } from './finance-accounts.service'
+import { setCsvFormat } from './finance-csv-format'
 import { FinanceEntriesService } from './finance-entries.service'
 import { FinancePeriodsService } from './finance-periods.service'
 import { FinanceSettingsService } from './finance-settings.service'
@@ -328,6 +329,7 @@ export class FinanceController {
   ): Promise<string> {
     const file = await this.vatReport.csv(organization.id, query, actorOf(user, store, req))
     res.setHeader('Content-Type', ExportContentTypes.CSV)
+    setCsvFormat(res, CsvFormatId.FINANCE_VAT_REPORT)
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="vat-${query.from}-${query.to}.${ExportFileExtensions.CSV}"`

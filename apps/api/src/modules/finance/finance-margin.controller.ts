@@ -4,7 +4,7 @@ import type { Response } from 'express'
 import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
-import { ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId, ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -17,6 +17,7 @@ import {
 } from '../tenancy'
 import type { ResolvedTenant } from '../tenancy'
 
+import { setCsvFormat } from './finance-csv-format'
 import { marginCsv } from './finance-margin.csv'
 import { FinanceMarginService, type MarginView } from './finance-margin.service'
 import { type FlowQuery, marginQuerySchema } from './finance-reports.schemas'
@@ -60,6 +61,7 @@ export class FinanceMarginController {
   ): Promise<string> {
     const rows = await this.margin.marginCsvRows(organization.id, query, actorOf(user, store, req))
     res.setHeader('Content-Type', ExportContentTypes.CSV)
+    setCsvFormat(res, CsvFormatId.FINANCE_MARGIN)
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="margin-${query.from}-${query.to}.${ExportFileExtensions.CSV}"`

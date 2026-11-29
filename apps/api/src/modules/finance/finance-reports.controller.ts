@@ -18,7 +18,7 @@ import { ApiRoutes } from '@platform/core/api'
 import { type AuthenticatedUser, Permissions } from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import { HttpStatusCodes } from '@platform/core/errors'
-import { ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
+import { CsvFormatId, ExportContentTypes, ExportFileExtensions } from '@platform/core/exports'
 import { NoStore, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 
@@ -37,6 +37,7 @@ import {
   FinanceChainService
 } from './finance-chain.service'
 import { FinanceCloseService } from './finance-close.service'
+import { setCsvFormat } from './finance-csv-format'
 import { FinanceEntriesService } from './finance-entries.service'
 import { journalCsvHeader, journalCsvRows, ledgerCsv, trialBalanceCsv } from './finance-reports.csv'
 import {
@@ -77,7 +78,8 @@ interface Organization {
 const id = () => new ZodValidationPipe(idSchema)
 
 // What a financial file is told: it is an attachment and no shared cache keeps it
-function attachment(res: Response, name: string): void {
+function attachment(res: Response, name: string, format: CsvFormatId): void {
+  setCsvFormat(res, format)
   res.setHeader('Content-Type', ExportContentTypes.CSV)
   res.setHeader('Content-Disposition', `attachment; filename="${name}.${ExportFileExtensions.CSV}"`)
   res.setHeader('Cache-Control', 'no-store')
@@ -187,7 +189,7 @@ export class FinanceReportsController {
       query,
       actorOf(user, store, req)
     )
-    attachment(res, `trial-balance-${query.periodId}`)
+    attachment(res, `trial-balance-${query.periodId}`, CsvFormatId.FINANCE_TRIAL_BALANCE)
     return trialBalanceCsv(rows)
   }
 
@@ -206,7 +208,7 @@ export class FinanceReportsController {
       query,
       actorOf(user, store, req)
     )
-    attachment(res, `ledger-${account.code}-${query.from}-${query.to}`)
+    attachment(res, `ledger-${account.code}-${query.from}-${query.to}`, CsvFormatId.FINANCE_LEDGER)
     return ledgerCsv(rows)
   }
 
@@ -236,7 +238,7 @@ export class FinanceReportsController {
     })
     try {
       pages = await this.reports.journalCsv(organization.id, query, actorOf(user, store, req))
-      attachment(res, `journal-${query.from}-${query.to}`)
+      attachment(res, `journal-${query.from}-${query.to}`, CsvFormatId.FINANCE_JOURNAL)
     } catch (error) {
       // Whatever failed after the place was taken gives it back (the generator never started, so its `finally` will not)
       await pages?.dispose()
