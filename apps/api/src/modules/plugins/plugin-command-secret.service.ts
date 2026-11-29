@@ -80,7 +80,7 @@ export class PluginCommandSecretService {
       const written = await tx.pluginInstallation.updateMany({
         where: { id: installationId, storeId: store.id, status: PluginInstallationStatus.ACTIVE },
         data: {
-          commandSecret: sealCommandSecret(this.cipher, secret),
+          commandSecret: sealCommandSecret(this.cipher, secret, store.id, installationId),
           commandSecretPrevious: installation.commandSecret,
           commandSecretRotatedAt: now
         }

@@ -87,8 +87,11 @@ const CONDITIONS: Readonly<Record<string, string>> = {
 }
 
 interface Layout {
-  // The key of the party of the document that is the receiver, and the column of the table that names the related document
+  // The column of the table that names the related document
   readonly relatedColumn: boolean
+  // A purchase (the invoice of an excluded subject): the receiver is the SELLER, a natural person, and the body is the purchases, with no
+  // sales columns
+  readonly purchase?: boolean
   readonly summary: readonly (readonly [label: string, key: string, always: boolean])[]
 }
 
@@ -145,7 +148,21 @@ const LAYOUTS: Readonly<Record<string, Layout>> = {
     ]
   },
   [SvDocumentTypes.CREDIT_NOTE]: ADJUSTMENT,
-  [SvDocumentTypes.DEBIT_NOTE]: ADJUSTMENT
+  [SvDocumentTypes.DEBIT_NOTE]: ADJUSTMENT,
+  // The invoice of an excluded subject (Anexo II, the FSEE; Manual Funcional p.13): the total of the operations (127, A), the global discount
+  // (133, B), the sub-total (139, A), the income tax withheld (147, B: the amount, or 0.00 when there is none) and the total to pay (153, A).
+  // The official layout draws the discount and the withholding even when they are zero, so they are always shown; `totalDescu` (135) is C.
+  [SvDocumentTypes.EXCLUDED_SUBJECT]: {
+    relatedColumn: false,
+    purchase: true,
+    summary: [
+      ['Total de Operaciones', 'totalCompra', true],
+      ['Descuento global al total de operaciones', 'descu', true],
+      ['Sub-Total', 'subTotal', true],
+      ['Retención Renta', 'reteRenta', true],
+      ['Total a pagar', 'totalPagar', true]
+    ]
+  }
 }
 
 function identification(id: Json, seal: string | null): FiscalRepresentationSection {
@@ -214,12 +231,13 @@ function relatedDocuments(value: unknown): FiscalRepresentationSection | null {
 function party(
   role: 'Emisor' | 'Receptor',
   value: unknown,
-  showAddress: boolean
+  showAddress: boolean,
+  seller = false
 ): FiscalRepresentationSection {
   const data = isRecord(value) ? value : {}
   const kind = text(data['tipoDocumento'])
   return {
-    heading: role,
+    heading: seller ? 'Receptor (Sujeto excluido)' : role,
     rows: rows([
       [`Nombre (${role})`, text(data['nombre'])],
       ['Nombre comercial', text(data['nombreComercial'])],
@@ -232,7 +250,8 @@ function party(
       ['NRC', text(data['nrc'])],
       ['Actividad económica', text(data['descActividad'])],
       ...(showAddress ? addressRows(data['direccion'], role) : []),
-      ['Teléfono', text(data['telefono'])],
+      // The phone of the seller is optional (C) and a natural person's: the official layout does not draw it
+      ...(seller ? [] : ([['Teléfono', text(data['telefono'])]] as const)),
       ['Correo electrónico', text(data['correo'])],
       ...(role === 'Emisor'
         ? ([
@@ -244,7 +263,36 @@ function party(
   }
 }
 
+// The body of a purchase: the columns of the official layout (the code of the item is B, shown when the document has it)
+function purchaseTable(body: readonly Json[]): FiscalRepresentationTable {
+  return {
+    columns: [
+      'N°',
+      'Cantidad',
+      'Unidad de Medida',
+      'Código',
+      'Descripción',
+      'Precio Unitario',
+      'Descuento por ítem',
+      'Compras'
+    ],
+    wideColumn: 4,
+    numericColumns: [0, 1, 5, 6, 7],
+    rows: body.map(item => [
+      text(item['numItem']) ?? '',
+      text(item['cantidad']) ?? '',
+      UNIT_NAMES.get(String(item['uniMedida'])) ?? SvRepresentation.EMPTY,
+      text(item['codigo']) ?? SvRepresentation.EMPTY,
+      text(item['descripcion']) ?? '',
+      price(item['precioUni']),
+      price(item['montoDescu']),
+      money(item['compra'])
+    ])
+  }
+}
+
 function itemsTable(body: readonly Json[], layout: Layout): FiscalRepresentationTable {
+  if (layout.purchase === true) return purchaseTable(body)
   const columns = [
     'N°',
     ...(layout.relatedColumn ? ['N° Documento relacionado'] : []),
@@ -325,7 +373,14 @@ export function representDocument(doc: StoredFiscalDocument): FiscalRepresentati
       identification(id, seal),
       party('Emisor', payload['emisor'], true),
       ...(isRecord(payload['receptor'])
-        ? [party('Receptor', payload['receptor'], doc.documentType !== SvDocumentTypes.INVOICE)]
+        ? [
+            party(
+              'Receptor',
+              payload['receptor'],
+              doc.documentType !== SvDocumentTypes.INVOICE,
+              layout.purchase === true
+            )
+          ]
         : []),
       ...(related === null ? [] : [related])
     ],

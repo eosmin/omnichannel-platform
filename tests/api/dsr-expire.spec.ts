@@ -22,7 +22,8 @@ import { mailOf, testMailCipher } from '../helpers/mail-seal'
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64)
+  encryptionKeyHex: 'a'.repeat(64),
+  bindSealed: false
 }
 
 describe('the sweep of data requests whose verification expired', () => {

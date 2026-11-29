@@ -1,9 +1,23 @@
-import { FiscalDocumentKind, FiscalEnvironment, FiscalLimits } from '@platform/core/domain'
+import {
+  FiscalDocumentKind,
+  PaymentMethod,
+  FiscalEnvironment,
+  FiscalLimits
+} from '@platform/core/domain'
 import type { StoredFiscalDocument } from '@platform/fiscal/sdk'
 
+import { IDENTITY_DOCUMENTS } from './catalogs/identity-documents'
 import { SvLimits, SvProviderDataKeys, SvRepresentation } from './sv-constants'
 import { representDocument } from './sv-representation'
-import { acceptedDocument, BUSINESS, credited, ISSUER, line } from './testing/sv-fixtures'
+import {
+  acceptedDocument,
+  BUSINESS,
+  credited,
+  ISSUER,
+  line,
+  purchase,
+  SELLER
+} from './testing/sv-fixtures'
 
 const SEAL = 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678'
 const JWS = 'aaa.bbb.ccc'
@@ -346,5 +360,107 @@ describe('the representation of an accepted document', () => {
       (rep?.totals.length ?? 0) +
       (rep?.footnotes.length ?? 0)
     expect(other).toBeLessThan(FiscalLimits.REPRESENTATION_MAX_OTHER_ROWS)
+  })
+})
+
+// The invoice of an excluded subject (14): the layout of the Anexo II (FSEE) and the official model of the Manual Funcional (p.13)
+describe('the representation of the invoice of an excluded subject (14)', () => {
+  const excluded = (over: Parameters<typeof purchase>[0] = {}): StoredFiscalDocument =>
+    kept(acceptedDocument(purchase(over)))
+
+  it('draws the seller as the receiver with the address, the document by the word of its catalog and no phone', () => {
+    const seller = { ...SELLER, email: 'vendedor@example.test', phone: '+50370001111' }
+    const rep = representDocument(excluded({ receiver: seller }))
+    expect(rep?.title).toBe(SvRepresentation.TITLES['14'])
+    expect(rep?.sections.map(section => section.heading)).toEqual([
+      'Identificación',
+      'Emisor',
+      'Receptor (Sujeto excluido)'
+    ])
+    const receiver = rep?.sections.find(section => section.heading.startsWith('Receptor'))
+    const word = IDENTITY_DOCUMENTS.find(row => row.code === SELLER.documentType)?.name
+    expect(word).toBeDefined()
+    expect(receiver?.rows).toEqual(
+      expect.arrayContaining([
+        { label: 'Nombre (Receptor)', value: SELLER.name },
+        { label: 'Tipo de documento de identificación', value: word },
+        { label: 'Complemento', value: 'Calle 5, casa 3' },
+        { label: 'Correo electrónico', value: 'vendedor@example.test' }
+      ])
+    )
+    expect(receiver?.rows.map(row => row.label)).toEqual(
+      expect.arrayContaining(['Departamento', 'Municipio', 'Dirección Distrito (Receptor)'])
+    )
+    // The phone of the seller is not drawn (C): no row of the picture carries it (the file of the document, the signed one, does)
+    expect(receiver?.rows.some(row => row.label === 'Teléfono')).toBe(false)
+    const stored = (rep?.file?.content['receptor'] as { telefono: string | null }).telefono
+    expect(stored).toBeTruthy()
+    expect(JSON.stringify({ ...rep, file: null })).not.toContain(stored as string)
+  })
+
+  it('draws the body of purchases and the summary of the official model, the withholding even when it is 0.00', () => {
+    const rep = representDocument(excluded())
+    expect(rep?.table?.columns).toEqual([
+      'N°',
+      'Cantidad',
+      'Unidad de Medida',
+      'Código',
+      'Descripción',
+      'Precio Unitario',
+      'Descuento por ítem',
+      'Compras'
+    ])
+    expect(rep?.table?.columns[rep.table.wideColumn]).toBe('Descripción')
+    expect(rep?.table?.rows).toEqual([
+      [
+        '1',
+        '3',
+        expect.any(String),
+        SvRepresentation.EMPTY,
+        'Café en grano',
+        '12.50',
+        '0.00',
+        '37.50'
+      ]
+    ])
+    expect(rep?.totals.map(row => row.label)).toEqual([
+      'Total de Operaciones',
+      'Descuento global al total de operaciones',
+      'Sub-Total',
+      'Retención Renta',
+      'Total a pagar'
+    ])
+    expect(valueOf(rep, 'Retención Renta')).toBe('0.00')
+    expect(valueOf(rep, 'Total a pagar')).toBe('37.50')
+  })
+
+  it('subtracts the income tax withheld from the total to pay and relates no document', () => {
+    const rep = representDocument(
+      excluded({
+        withheldIncomeTaxCents: 375,
+        payments: [{ method: PaymentMethod.CASH, amountCents: 3375, reference: null }]
+      })
+    )
+    expect(valueOf(rep, 'Total de Operaciones')).toBe('37.50')
+    expect(valueOf(rep, 'Sub-Total')).toBe('37.50')
+    expect(valueOf(rep, 'Retención Renta')).toBe('3.75')
+    expect(valueOf(rep, 'Total a pagar')).toBe('33.75')
+    expect(rep?.sections.some(section => section.heading === 'Documentos relacionados')).toBe(false)
+  })
+
+  it('has the file of the document, the seal, the test notice and the consultation code like the other types', () => {
+    const rep = representDocument(excluded())
+    expect(valueOf(rep, 'Sello de Recepción')).toBe(SEAL)
+    expect(rep?.file?.content).toMatchObject({ selloRecibido: SEAL, firmaElectronica: JWS })
+    expect(rep?.file?.filename).toBe(`${rep?.name}.json`)
+    expect(rep?.qrUrl).toContain(`codGen=${rep?.name}`)
+    // The sandbox environment of the fixture: the same notice as every other type
+    expect(rep?.notices).toEqual([SvRepresentation.TEST_NOTICE])
+  })
+
+  it('is the same bytes every time it is drawn', () => {
+    expect(JSON.stringify(representDocument(excluded()))).toBe(
+      JSON.stringify(representDocument(excluded()))
+    )
   })
 })

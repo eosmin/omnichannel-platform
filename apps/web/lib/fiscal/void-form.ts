@@ -1,11 +1,14 @@
 import type { FiscalProviderView } from '@platform/api-client'
 import {
+  FiscalConflictReasons,
   FiscalFieldLimits,
   FiscalLimits,
   type FiscalVoidKind,
   voidFiscalDocumentSchema,
   type VoidFiscalDocumentBody
 } from '@platform/core/domain'
+
+import { conflictMonthsOf } from '../finance/purchase-rectification'
 
 // The reason a person gives to void a fiscal document (and to confirm an issuer change): it goes to the authority's records through the
 // provider and to the audit log. One line of visible text, as the api reads it: a line break or an invisible character is `invalid`.
@@ -129,4 +132,10 @@ export function voidBodyOf(
       ? { replacementDocumentId: draft.replacementDocumentId }
       : {})
   }
+}
+
+// The months of the exported annexes that held the record of an invoice of an excluded subject, when the api refuses the invalidation until it
+// is a rectification (`details.reason`): null for any other refusal, so the form never asks for a rectification in advance
+export function invoiceExportedMonthsOf(error: unknown): readonly string[] | null {
+  return conflictMonthsOf(error, 'reason', FiscalConflictReasons.PURCHASE_INVOICE_EXPORTED)
 }

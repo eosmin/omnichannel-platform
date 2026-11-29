@@ -466,6 +466,50 @@ describe('Rollbacks that are safe to run twice', () => {
     })
   })
 
+  // The rollback of the guard of a void against a live invoice (D20b-3) only drops two triggers and their functions: no row is touched. It runs twice,
+  // and after the rollback of the tables the triggers are on (their absence is what the second run and the order of the rollbacks rely on).
+  describe('20270301100000_excluded_subject_void_live_invoice_guard.rollback.sql', () => {
+    const sql = body('20270301100000_excluded_subject_void_live_invoice_guard.rollback.sql')
+    const guards = async (): Promise<{ triggers: number; functions: number }> => ({
+      triggers:
+        (
+          await client.query(
+            `SELECT 1 FROM pg_trigger WHERE NOT tgisinternal AND tgname IN ('trg_excluded_subject_purchase_voids_no_live_invoice', 'trg_fiscal_documents_no_invoice_of_voided_record')`
+          )
+        ).rowCount ?? -1,
+      functions:
+        (
+          await client.query(
+            `SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('guard_excluded_subject_void_live_invoice', 'guard_excluded_subject_invoice_of_voided_record')`
+          )
+        ).rowCount ?? -1
+    })
+
+    it('drops the two triggers and the two functions, and runs a second time on the result', async () => {
+      await client.query('BEGIN')
+      try {
+        expect(await guards()).toEqual({ triggers: 2, functions: 2 })
+        await client.query(sql)
+        expect(await guards()).toEqual({ triggers: 0, functions: 0 })
+        await client.query(sql)
+        expect(await guards()).toEqual({ triggers: 0, functions: 0 })
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('runs when the table of the voids is gone already (the rollback of the tables went first)', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('DROP TABLE public.excluded_subject_purchase_voids CASCADE')
+        await client.query(sql)
+        expect(await guards()).toEqual({ triggers: 0, functions: 0 })
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
   // The rollback of the hand delivery changes data: the rows recorded by hand go back to not sent, the second run finds none and does not fail
   // on the columns the first one dropped. Rows are written with the foreign keys off for the transaction (the owner), and never committed.
   it('20270208100000_fiscal_delivery_by_hand.rollback.sql puts the hand deliveries back, and runs a second time on the result', async () => {
