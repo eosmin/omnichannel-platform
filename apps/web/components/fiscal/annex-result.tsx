@@ -7,7 +7,11 @@ import type { ReactElement } from 'react'
 
 import { AppPaths } from '@platform/api-client'
 
-import { type AnnexFailure, AnnexFailureKinds } from '../../lib/fiscal/annex-error'
+import {
+  type AnnexFailure,
+  AnnexFailureKinds,
+  AnnexRefusalTargets
+} from '../../lib/fiscal/annex-error'
 import type { AnnexNotice } from '../../lib/fiscal/annex-notices'
 import { useErrorText } from '../../lib/use-error-text'
 
@@ -45,11 +49,36 @@ export function AnnexSaved({
   )
 }
 
+// Where each kind of refusal is fixed, and the words that say so; a refusal with no known target says nothing about it
+const NO_TARGET = 'none'
+const FIXES: Readonly<
+  Record<
+    string,
+    {
+      todo: 'refused.whatToDo' | 'refused.whatToDoExcludedSubject'
+      link: 'refused.purchasesLink' | 'refused.excludedSubjectLink'
+      href: string
+    }
+  >
+> = {
+  [AnnexRefusalTargets.RECEIPTS]: {
+    todo: 'refused.whatToDo',
+    link: 'refused.purchasesLink',
+    href: AppPaths.finance.purchases
+  },
+  [AnnexRefusalTargets.EXCLUDED_SUBJECT]: {
+    todo: 'refused.whatToDoExcludedSubject',
+    link: 'refused.excludedSubjectLink',
+    href: AppPaths.finance.excludedSubjectPurchases
+  }
+}
+
 export function AnnexFailed({ failure }: { failure: AnnexFailure }): ReactElement {
   const t = useTranslations('finance.fiscal.annexes')
   const generic = useErrorText()
   const box = 'flex flex-col gap-2 rounded-md border border-destructive/40 p-3 text-sm'
   if (failure.kind === AnnexFailureKinds.REFUSED) {
+    const fix = FIXES[failure.target ?? NO_TARGET] ?? null
     const body =
       failure.code === null
         ? t('refused.generic')
@@ -73,13 +102,18 @@ export function AnnexFailed({ failure }: { failure: AnnexFailure }): ReactElemen
             </ul>
           </div>
         )}
-        <p>{t('refused.whatToDo')}</p>
-        <Link
-          href={AppPaths.finance.purchases}
-          className="text-primary w-fit underline underline-offset-2 pointer-coarse:min-h-11"
-        >
-          {t('refused.purchasesLink')}
-        </Link>
+        {failure.code === null ? null : <p>{t('refused.oneAtATime')}</p>}
+        {fix === null ? null : (
+          <>
+            <p>{t(fix.todo)}</p>
+            <Link
+              href={fix.href}
+              className="text-primary w-fit underline underline-offset-2 pointer-coarse:min-h-11"
+            >
+              {t(fix.link)}
+            </Link>
+          </>
+        )}
       </div>
     )
   }

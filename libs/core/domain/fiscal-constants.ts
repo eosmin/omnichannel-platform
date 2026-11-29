@@ -79,8 +79,19 @@ export const FiscalAnnexRefusals = {
   PURCHASE_DOCUMENT_MISSING: 'annex_purchase_document_missing',
   PURCHASE_LINES_INCONSISTENT: 'annex_purchase_lines_inconsistent',
   // A purchase from an excluded subject whose sealed seller no key opens (the annex 5 is never made with a hole)
-  EXCLUDED_SUBJECT_SELLER_UNREADABLE: 'annex_excluded_subject_seller_unreadable'
+  EXCLUDED_SUBJECT_SELLER_UNREADABLE: 'annex_excluded_subject_seller_unreadable',
+  // What a provider says is wrong with the purchases of the month when it makes the file (one cause at a time, with the ids of the purchases
+  // and never the seller): the supplier's document of a receipt, its supplier or its tax; the seller, the document, the amounts or the
+  // classification of a purchase from an excluded subject. The provider names them with these values so that the screen has words for them
+  PURCHASE_DOCUMENT_INVALID: 'annex_purchase_document',
+  PURCHASE_SUPPLIER_INVALID: 'annex_purchase_supplier',
+  PURCHASE_AMOUNTS_INVALID: 'annex_purchase_amounts',
+  EXCLUDED_SUBJECT_SELLER_INVALID: 'annex_excluded_subject_seller',
+  EXCLUDED_SUBJECT_DOCUMENT_INVALID: 'annex_excluded_subject_document',
+  EXCLUDED_SUBJECT_AMOUNTS_INVALID: 'annex_excluded_subject_amounts',
+  EXCLUDED_SUBJECT_CLASSIFICATION_INVALID: 'annex_excluded_subject_classification'
 } as const
+export type FiscalAnnexRefusal = (typeof FiscalAnnexRefusals)[keyof typeof FiscalAnnexRefusals]
 
 // What an annex leaves out on purpose and counts (the response header and the audit row carry the counts, never a row): the accountant sees
 // them. A receipt left out WITH a document is counted apart, so a documented purchase is never hidden quietly
