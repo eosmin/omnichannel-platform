@@ -5,6 +5,10 @@ export interface CursorPage<T> {
   hasMore: boolean
 }
 
+// A list that has always been a bare array (a public contract of the plugin api) cannot take the envelope without breaking whoever reads it:
+// it stays an array, is capped, and says in this header where the rest starts (absent when there is no more)
+export const PaginationHeaders = { NEXT_CURSOR: 'x-next-cursor' } as const
+
 export const PaginationLimits = {
   DEFAULT: 25,
   MAX: 100

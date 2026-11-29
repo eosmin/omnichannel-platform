@@ -4,6 +4,7 @@ import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import { type Permission, Permissions } from '@platform/core/auth'
 import { PrismaService } from '@platform/core/database'
+import type { CursorPage } from '@platform/core/domain'
 import {
   ErrorCodes,
   HttpStatusCodes,
@@ -15,6 +16,7 @@ import { lockCustomerForWrite } from '@platform/core/messaging'
 import type { Actor } from '../tenancy'
 
 import type { CreateNoteBody } from './customers.schemas'
+import { encodeCursor, type ListCursor } from './list-cursor'
 
 export interface NoteView {
   id: string
@@ -32,17 +34,45 @@ export class NotesService {
     private readonly audit: AuditService
   ) {}
 
-  async list(storeId: string, customerId: string): Promise<NoteView[]> {
+  async list(
+    storeId: string,
+    customerId: string,
+    query: { cursor?: ListCursor | undefined; limit: number }
+  ): Promise<CursorPage<NoteView>> {
     const customer = await this.prisma.client.customer.findFirst({
       where: { id: customerId, storeId, mergedIntoId: null },
       select: { id: true }
     })
     if (customer === null) throw resourceNotFound('customer')
-    return this.prisma.client.customerNote.findMany({
-      where: { customerId },
+    const { cursor, limit } = query
+    const rows = await this.prisma.client.customerNote.findMany({
+      where: {
+        customerId,
+        // Strictly after the last row of the previous page in (date, id) order
+        ...(cursor === undefined
+          ? {}
+          : {
+              OR: [
+                { createdAt: { lt: cursor.createdAt } },
+                { createdAt: cursor.createdAt, id: { lt: cursor.id } }
+              ]
+            })
+      },
       select: NOTE_SELECT,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1
     })
+    const hasMore = rows.length > limit
+    const data = hasMore ? rows.slice(0, limit) : rows
+    const last = data.at(-1)
+    return {
+      data,
+      nextCursor:
+        hasMore && last !== undefined
+          ? encodeCursor({ createdAt: last.createdAt, id: last.id })
+          : null,
+      hasMore
+    }
   }
 
   create(

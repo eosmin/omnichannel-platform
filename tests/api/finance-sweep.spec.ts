@@ -7,6 +7,7 @@ import { ApiRoutes } from '@platform/core/api'
 import { JobContext, PrismaService } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
+  CodStatus,
   FinanceCountryCodes,
   FinanceEventKind,
   FinancePostingFailureReason,
@@ -421,27 +422,210 @@ describe('The sweep of the books and the guard of the close', () => {
       expect(recent.toQueue.some(job => job.sourceId === id)).toBe(false)
     })
 
-    it('never queues the refund of a completed return: a refund from before E14 may be booked by hand (HC-105)', async () => {
-      const made = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+    it('finds the refund of a return recorded since the sweep dated it, and never one from before: a refund of that time may be booked by hand (HC-105)', async () => {
+      const dated = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const legacy = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
       await owner.orderReturn.update({
-        where: { id: made.id },
+        where: { id: dated.id },
+        data: { refundAmountCents: 500, receivedAt: new Date(), refundedAt: new Date() }
+      })
+      await owner.orderReturn.update({
+        where: { id: legacy.id },
         data: { refundAmountCents: 500, receivedAt: new Date() }
       })
-      const jobs = (await sweep.sweep(ctx.orgA.id)).toQueue.filter(job => job.sourceId === made.id)
-      expect(jobs.some(job => job.kind === FinanceEventKind.RETURN_REFUND)).toBe(false)
-      // The refund is posted under its own key, once: a second job finds the entry
+      expect(
+        (await queuedOf(legacy.id)).some(job => job.kind === FinanceEventKind.RETURN_REFUND)
+      ).toBe(false)
+      const found = (await queuedOf(dated.id)).filter(
+        job => job.kind === FinanceEventKind.RETURN_REFUND
+      )
+      expect(found.map(job => [job.sourceType, job.kind])).toEqual([
+        [FinanceSourceType.RETURN, FinanceEventKind.RETURN_REFUND]
+      ])
+      // The refund is posted under its own key, once: a second job finds the entry, and the sweep stops finding it
       const input = {
         organizationId: ctx.orgA.id,
         sourceType: FinanceSourceType.RETURN,
-        sourceId: made.id,
+        sourceId: dated.id,
         kind: FinanceEventKind.RETURN_REFUND
       }
-      const first = await posting.post(input)
+      const first = await posting.post(found[0] as typeof input)
       expect(first.outcome).toBe(FinancePostingOutcome.POSTED)
       expect(await posting.post(input)).toMatchObject({
         outcome: FinancePostingOutcome.REPLAYED,
         entryId: first.entryId
       })
+      expect(
+        (await queuedOf(dated.id)).some(job => job.kind === FinanceEventKind.RETURN_REFUND)
+      ).toBe(false)
+    })
+
+    it('dates the refund of a return by the day it was recorded, not by the day of the job', async () => {
+      const made = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const day = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+      await owner.orderReturn.update({
+        where: { id: made.id },
+        data: { refundAmountCents: 500, receivedAt: day, refundedAt: day }
+      })
+      const job = (await queuedOf(made.id)).find(
+        candidate => candidate.kind === FinanceEventKind.RETURN_REFUND
+      )
+      expect(job?.occurredAt).toBe(day.toISOString())
+    })
+
+    it('finds the write-off of a guide difference recorded since the sweep dated it, and never one from before (E7)', async () => {
+      const dated = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY)
+      })
+      const legacy = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY)
+      })
+      const day = new Date(Date.now() - 24 * 60 * 60 * 1000)
+      await owner.shipment.update({
+        where: { id: dated.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: day }
+      })
+      await owner.shipment.update({
+        where: { id: legacy.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF }
+      })
+      expect(
+        (await queuedOf(legacy.id)).some(job => job.kind === FinanceEventKind.COD_WRITE_OFF)
+      ).toBe(false)
+      const found = (await queuedOf(dated.id)).filter(
+        job => job.kind === FinanceEventKind.COD_WRITE_OFF
+      )
+      expect(found.map(job => [job.sourceType, job.kind, job.occurredAt])).toEqual([
+        [FinanceSourceType.SHIPMENT, FinanceEventKind.COD_WRITE_OFF, day.toISOString()]
+      ])
+    })
+
+    it('does not find a refund of zero or of none, a write-off of a return guide, or a day older than the window (E14, E7)', async () => {
+      const day = new Date()
+      const before = (await sweep.sweep(ctx.orgA.id)).examined
+      const zero = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const none = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const old = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      await owner.orderReturn.update({
+        where: { id: zero.id },
+        data: { refundAmountCents: 0, refundedAt: day }
+      })
+      await owner.orderReturn.update({ where: { id: none.id }, data: { refundedAt: day } })
+      const longAgo = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000)
+      await owner.orderReturn.update({
+        where: { id: old.id },
+        data: { refundAmountCents: 500, refundedAt: longAgo }
+      })
+      // The guide a return travels in (`returnOf` makes it kind RETURN, the one the OUTBOUND filter of E7 leaves out), written off with a
+      // day: the action writes off only an outbound guide, so the sweep must not look at this one
+      const ofReturn = await createReturn(owner, { storeId: ctx.storeA.id, status: 'completed' })
+      const header = await owner.orderReturn.findUniqueOrThrow({
+        where: { id: ofReturn.id },
+        select: { orderId: true }
+      })
+      const back = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY),
+        returnOf: { returnId: ofReturn.id, orderId: header.orderId }
+      })
+      await owner.shipment.update({
+        where: { id: back.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: day }
+      })
+      const oldGuide = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        status: ShipmentStatus.DELIVERED,
+        codAmountCents: 2515,
+        deliveredAt: NOON(TODAY)
+      })
+      await owner.shipment.update({
+        where: { id: oldGuide.id },
+        data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: longAgo }
+      })
+      const after = await sweep.sweep(ctx.orgA.id)
+      // Not even looked at: a refund of zero is no candidate (the preview would drop it, so the count is what shows it)
+      expect(after.examined).toBe(before)
+      const jobs = after.toQueue
+      for (const id of [zero.id, none.id, old.id, back.id, oldGuide.id]) {
+        expect(
+          jobs.filter(
+            job =>
+              job.sourceId === id &&
+              (job.kind === FinanceEventKind.RETURN_REFUND ||
+                job.kind === FinanceEventKind.COD_WRITE_OFF)
+          )
+        ).toEqual([])
+      }
+    })
+
+    it('never reads the refund or the write-off of another organization (E14, E7)', async () => {
+      const before = (await sweep.sweep(ctx.orgA.id)).examined
+      let theirReturnId: string | undefined
+      let theirGuideId: string | undefined
+      try {
+        const theirReturn = await createReturn(owner, {
+          storeId: ctx.storeB.id,
+          status: 'completed'
+        })
+        theirReturnId = theirReturn.id
+        await owner.orderReturn.update({
+          where: { id: theirReturn.id },
+          data: { refundAmountCents: 500, refundedAt: new Date() }
+        })
+        const theirGuide = await createShipment(owner, {
+          storeId: ctx.storeB.id,
+          status: ShipmentStatus.DELIVERED,
+          codAmountCents: 2515,
+          deliveredAt: NOON(TODAY)
+        })
+        theirGuideId = theirGuide.id
+        await owner.shipment.update({
+          where: { id: theirGuide.id },
+          data: { codStatus: CodStatus.WRITTEN_OFF, writtenOffAt: new Date() }
+        })
+        const theirs = [theirReturn.id, theirGuide.id]
+        const seen = await sweep.sweep(ctx.orgA.id)
+        // Neither looked at (the count of candidates of every event) nor queued (by id, as the other cases do)
+        expect(seen.examined).toBe(before)
+        expect(seen.toQueue.some(job => theirs.includes(job.sourceId))).toBe(false)
+        // The control: the organization that owns them finds both
+        expect(
+          (await sweep.sweep(ctx.orgB.id)).toQueue
+            .filter(job => theirs.includes(job.sourceId))
+            .map(job => job.kind)
+            .sort()
+        ).toEqual([FinanceEventKind.COD_WRITE_OFF, FinanceEventKind.RETURN_REFUND])
+      } finally {
+        // The other organization is left as it was, whatever failed above (a later case needs it empty): children first
+        const orderIds: string[] = []
+        if (theirGuideId !== undefined) {
+          const guide = await owner.shipment.findUnique({
+            where: { id: theirGuideId },
+            select: { orderId: true }
+          })
+          if (guide !== null) orderIds.push(guide.orderId)
+          await owner.shipmentEvent.deleteMany({ where: { shipmentId: theirGuideId } })
+          await owner.shipment.deleteMany({ where: { id: theirGuideId } })
+        }
+        if (theirReturnId !== undefined) {
+          const made = await owner.orderReturn.findUnique({
+            where: { id: theirReturnId },
+            select: { orderId: true }
+          })
+          if (made !== null) orderIds.push(made.orderId)
+          await owner.orderReturnLine.deleteMany({ where: { returnId: theirReturnId } })
+          await owner.orderReturn.deleteMany({ where: { id: theirReturnId } })
+        }
+        await owner.order.deleteMany({ where: { id: { in: orderIds } } })
+      }
     })
 
     it('never reads another organization', async () => {

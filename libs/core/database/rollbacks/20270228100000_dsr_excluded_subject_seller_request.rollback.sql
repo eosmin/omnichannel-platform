@@ -13,6 +13,10 @@ BEGIN
      AND EXISTS (SELECT 1 FROM public.data_subject_requests WHERE type = 'excluded_subject_seller') THEN
     RAISE EXCEPTION 'a data request of a seller exists: archive it before rolling this migration back';
   END IF;
+  -- The history of the decisions (20270312100000) points at the marks: its rollback goes first
+  IF to_regclass('public.excluded_subject_seller_index_decisions') IS NOT NULL THEN
+    RAISE EXCEPTION 'the history of the decisions about the unreadable sellers exists: roll back 20270312100000 first';
+  END IF;
   -- Dynamic, so a second run (the table is gone) is not planned against a table that does not exist
   IF to_regclass('public.excluded_subject_seller_index_marks') IS NOT NULL THEN
     EXECUTE 'SELECT EXISTS (SELECT 1 FROM public.excluded_subject_seller_index_marks WHERE settled_at IS NOT NULL)' INTO decided;

@@ -5,7 +5,8 @@ import {
   type CreateDsrSellerRequestBody,
   type DsrSellerApproveBody,
   type DsrSellerDecisionBody,
-  PaginationLimits
+  PaginationLimits,
+  type SettleUnreadableSellerBody
 } from '@platform/core/domain'
 
 import type { ApiClient } from './api-client'
@@ -133,6 +134,53 @@ export function closeDsrSellerRequest(
     method: 'POST',
     body,
     schema: requestSchema,
+    storeId
+  })
+}
+
+// The sellers the nightly index cannot read (DSR-seller PR 2a), by id: never by what they hold. `needsDecision` is false for a decision taken
+// under a key that is no longer the current one. A code the server adds later stays as the text it came as.
+const indexMarkSchema = z.object({
+  id: z.string(),
+  purchaseId: z.string(),
+  failureCode: z.string(),
+  flaggedAt: z.string(),
+  settledAt: z.string().nullable(),
+  settledBy: z.string().nullable(),
+  settleReason: z.string().nullable(),
+  needsDecision: z.boolean()
+})
+export type DsrSellerIndexMarkView = z.output<typeof indexMarkSchema>
+
+const indexStatusSchema = z.object({
+  pending: z.number().int(),
+  data: z.array(indexMarkSchema),
+  hasMore: z.boolean()
+})
+export type DsrSellerIndexStatusView = z.output<typeof indexStatusSchema>
+
+export function fetchDsrSellerIndexStatus(
+  client: ApiClient,
+  storeId: string,
+  signal?: AbortSignal
+): Promise<DsrSellerIndexStatusView> {
+  return client.request(ApiRoutes.compliance.dsrSellerIndex, {
+    schema: indexStatusSchema,
+    storeId,
+    signal
+  })
+}
+
+export function settleDsrSellerIndexMark(
+  client: ApiClient,
+  storeId: string,
+  purchaseId: string,
+  body: SettleUnreadableSellerBody
+): Promise<DsrSellerIndexMarkView> {
+  return client.request(ApiRoutes.compliance.dsrSellerIndexSettle(encodeURIComponent(purchaseId)), {
+    method: 'POST',
+    body,
+    schema: indexMarkSchema,
     storeId
   })
 }

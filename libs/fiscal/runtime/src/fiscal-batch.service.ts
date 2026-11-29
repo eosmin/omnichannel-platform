@@ -5,7 +5,7 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, fiscalIssuerCredentialsAad } from '@platform/core/crypto'
 import { JobContext, PrismaService, type PrismaTransaction } from '@platform/core/database'
 import {
   FiscalBatchAbandonReasons,
@@ -227,7 +227,9 @@ export class FiscalBatchService {
           this.logger,
           issuer.credentialsEncrypted,
           SealedValueKind.ISSUER_CREDENTIALS,
-          { organizationId, batchId }
+          { organizationId, batchId },
+          false,
+          fiscalIssuerCredentialsAad(organizationId)
         )
       } catch {
         return {

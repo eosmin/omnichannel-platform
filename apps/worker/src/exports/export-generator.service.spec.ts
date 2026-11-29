@@ -6,6 +6,7 @@ import { ExportDiscardStages } from '@platform/core/exports'
 import { ExportStatus, ExportTypes } from '@platform/core/queues'
 
 import { ExportGenerator } from './export-generator.service'
+import { ZipIdleTimeoutError } from './media-zip-export.source'
 
 const STORE = '0b8e7a52-6d1f-4a63-8c4e-2f9d3b7a1e55'
 const USER = '6f1c2b7e-3c1a-4d57-9a38-0d5f7a6b1c11'
@@ -240,6 +241,42 @@ describe('the permissions of the requester when the file of an export is finishe
         UnrecoverableError
       )
       expect(t.updateMany).toHaveBeenCalledWith(IS_DENIED)
+    })
+  })
+
+  describe('a ZIP that made no progress', () => {
+    const IS_FAILED = like({
+      data: like({ status: ExportStatus.FAILED, error: ErrorCodes.EXPORT_FAILED })
+    })
+
+    it('fails the export with no key and deletes what was started on the last attempt', async () => {
+      const t = build([membershipOf(Permissions.CUSTOMERS_EXPORT)], () =>
+        Promise.reject(new ZipIdleTimeoutError())
+      )
+      await expect(t.generator.generate(STORE, EXPORT, true)).rejects.toBeInstanceOf(
+        ZipIdleTimeoutError
+      )
+      expect(t.updateMany).toHaveBeenCalledWith(IS_FAILED)
+      expect(t.updateMany).not.toHaveBeenCalledWith(IS_READY)
+      // No key was ever put on the row
+      const anyKey: unknown = expect.any(String)
+      expect(t.updateMany).not.toHaveBeenCalledWith(like({ data: like({ key: anyKey }) }))
+      expect(t.storage.delete).toHaveBeenCalled()
+      // The log names the export and the kind of failure, not the key of the bucket
+      expect(t.logger.error).toHaveBeenCalledWith(
+        { exportId: EXPORT, errorName: ZipIdleTimeoutError.name },
+        'an export could not be written'
+      )
+    })
+
+    it('is tried again before the last attempt', async () => {
+      const t = build([membershipOf(Permissions.CUSTOMERS_EXPORT)], () =>
+        Promise.reject(new ZipIdleTimeoutError())
+      )
+      await expect(t.generator.generate(STORE, EXPORT, false)).rejects.toBeInstanceOf(
+        ZipIdleTimeoutError
+      )
+      expect(t.updateMany).not.toHaveBeenCalledWith(IS_FAILED)
     })
   })
 

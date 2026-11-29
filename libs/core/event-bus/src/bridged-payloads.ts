@@ -216,6 +216,12 @@ const schemas: { [E in BridgedEvent]: z.ZodType<BridgedPayloads[E], unknown> } =
     type: z.string().min(1).max(32),
     daysLeft: z.number().int().min(0).max(366)
   }),
+  // The same for a request of the organization: no store, and still never the seller
+  [Events.DSR_SELLER_DEADLINE_APPROACHING]: z.object({
+    organizationId: id,
+    requestId: id,
+    daysLeft: z.number().int().min(0).max(366)
+  }),
   [Events.DSR_RETURNED_TO_REVIEW]: z.object({
     storeId: id,
     requestId: id,

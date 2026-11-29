@@ -82,12 +82,12 @@ const BOUND_COLUMNS = [
   'PluginInstallation.commandSecretPrevious',
   'Invitation.emailOutbox',
   'DataSubjectRequest.resultPasswordSealed',
-  'DataSubjectRequest.sellerIdentityProofSealed'
+  'DataSubjectRequest.sellerIdentityProofSealed',
+  'CustomerFiscalData.dataEncrypted',
+  'FiscalIssuer.credentialsEncrypted'
 ]
 const PENDING_BINDING: Record<string, string> = {
   'DataSubjectRequest.notifyToEncrypted': 'S18-PR2b',
-  'CustomerFiscalData.dataEncrypted': 'S18-PR3',
-  'FiscalIssuer.credentialsEncrypted': 'S18-PR3',
   'FiscalDocument.receiverEncrypted': 'S18-PR3',
   'FiscalDocument.builtPayloadEncrypted': 'S18-PR3',
   'FiscalDocument.voidEventEncrypted': 'S18-PR3',

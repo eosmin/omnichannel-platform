@@ -607,4 +607,14 @@ describe('the listeners of domain events open the context of their event', () =>
     expect(body).toContain('this.prisma.detachedTenantTransaction(')
     expect(body).not.toMatch(/this\.prisma\.tenantTransaction\(/)
   })
+
+  // The eleven handlers of finance-posting carry `@EventContextNotNeeded` because the only read they make is the organization of a store,
+  // from `stores` (no row policy), through StoreOrganizations. The reason is only true while that class touches no other table.
+  it('keeps StoreOrganizations to a single read of stores', () => {
+    const file = 'apps/api/src/modules/finance/store-organizations.service.ts'
+    const source = readFileSync(join(ROOT, file), 'utf8')
+    const reads = [...source.matchAll(/this\.prisma\.client\.(\w+)\./g)].map(match => match[1])
+    expect(reads).toEqual(['store'])
+    expect(source).not.toMatch(/\$queryRaw|\$executeRaw|\.\$transaction|tenantTransaction/)
+  })
 })

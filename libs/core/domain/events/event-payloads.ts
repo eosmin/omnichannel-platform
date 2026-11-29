@@ -180,6 +180,13 @@ export interface DsrManualReviewPayload {
   storeId: string
   requestId: string
 }
+// A request of the organization (no store) close to its legal deadline: ids and a number, never the seller
+export interface DsrSellerDeadlinePayload {
+  organizationId: string
+  requestId: string
+  daysLeft: number
+}
+
 export interface DsrDeadlinePayload {
   storeId: string
   requestId: string
@@ -763,6 +770,7 @@ export interface DomainEventPayloads {
   [Events.CARRIER_GUIDES_PURCHASE_VOIDED]: CarrierGuidesMovementPayload
   [Events.REMITTANCE_OVERDUE]: RemittanceOverduePayload
   [Events.DSR_DEADLINE_APPROACHING]: DsrDeadlinePayload
+  [Events.DSR_SELLER_DEADLINE_APPROACHING]: DsrSellerDeadlinePayload
   [Events.DSR_RETURNED_TO_REVIEW]: DsrAttentionPayload
   [Events.DSR_MANUAL_REVIEW]: DsrManualReviewPayload
   [Events.DSR_NOTICE_FAILED]: DsrAttentionPayload

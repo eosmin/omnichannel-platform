@@ -14,6 +14,10 @@ export const ExportLimits = {
   // Rows an audit log CSV may carry: a file that would be larger is refused with the range to narrow (EXPORT_TOO_LARGE), never cut short,
   // because a cut file looks like a whole one to an auditor. The count is taken when the file is asked for
   AUDIT_LOG_MAX_ROWS: 200_000,
+  // A ZIP that moves no byte (none read from the bucket, none sent to it, no file opened) for this long is given up: a bucket that
+  // stops answering would hold the job, its slot of the store and its place in the queue until the lock of the job is lost. A
+  // pause between bytes, not the time of the whole ZIP, so a big ZIP that keeps moving is never cut
+  ZIP_IDLE_TIMEOUT_MS: 120_000,
   // Rows the cleanup of expired files handles per run
   CLEANUP_BATCH: 100,
   // A `failed` or `expired` export is swept for files that no row names for this many days after it settled: a file that could not be

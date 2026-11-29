@@ -2465,6 +2465,32 @@ const resources: IsolationResource[] = [
         where: { purchaseId: id, settledAt: null }
       })) === 1
   },
+  // What was decided about an unreadable seller (DB hardening PR2): append-only rows of the organization that no route reads; the only route that
+  // reaches what they protect is the one that settles the mark, so another organization's attempt gets its refusal and the history stays as it was
+  {
+    name: 'excludedSubjectSellerIndexDecision',
+    create: async (owner, { storeId }) => {
+      const made = await createExcludedPurchaseOf(owner, storeId)
+      await owner.$executeRaw`
+        INSERT INTO excluded_subject_seller_index_marks (organization_id, purchase_id, failure_code)
+        SELECT organization_id, id, 'key_mismatch' FROM excluded_subject_purchases WHERE id = ${made.id}`
+      // A fixture only: the mark stays undecided while the history holds a decision, a state the function never creates (it writes both at once)
+      await owner.$executeRaw`
+        INSERT INTO excluded_subject_seller_index_decisions (id, organization_id, purchase_id, key_id, reason, decided_by, decided_at)
+        SELECT gen_random_uuid()::text, organization_id, id, 's00000001', 'key_lost', 'fixture-user', now() AT TIME ZONE 'UTC'
+          FROM excluded_subject_purchases WHERE id = ${made.id}`
+      return { id: made.id }
+    },
+    scope: 'organization',
+    listPath: ApiRoutes.compliance.dsrSellerIndex,
+    modify: {
+      path: ApiRoutes.compliance.dsrSellerIndexSettle,
+      method: 'post',
+      body: { reason: 'key_lost' }
+    },
+    untouched: async (owner, id) =>
+      (await owner.excludedSubjectSellerIndexDecision.count({ where: { purchaseId: id } })) === 1
+  },
   // The one concept of a purchase from an excluded subject: no route of its own, it is read through its purchase
   {
     name: 'excludedSubjectPurchaseLine',

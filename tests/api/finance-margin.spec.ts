@@ -236,6 +236,9 @@ describe('The margin by product', () => {
       `${ApiRoutes.finance.reports.marginCsv}?${range}&storeId=${ctx.storeB.id}`
     )
     expect(foreignFile.status).toBe(NOT_FOUND)
+    // An error is never kept either: @NoStore only covers the answer of the handler, so the filter writes it on the refusals too
+    expect(foreign.headers['cache-control']).toBe('no-store')
+    expect(foreignFile.headers['cache-control']).toBe('no-store')
   })
 
   it('narrows to a store and compares that store with the ledger lines of the same store', async () => {
@@ -416,7 +419,9 @@ describe('The VAT file', () => {
     )
     const url = `${ApiRoutes.finance.reports.vatCsv}?from=2026-03-01&to=2026-03-31`
 
-    expect((await viewer.get(url)).status).toBe(FORBIDDEN)
+    const refused = await viewer.get(url)
+    expect(refused.status).toBe(FORBIDDEN)
+    expect(refused.headers['cache-control']).toBe('no-store')
     expect(
       (await viewer.get(`${ApiRoutes.finance.reports.vat}?from=2026-03-01&to=2026-03-31`)).status
     ).toBe(OK)
