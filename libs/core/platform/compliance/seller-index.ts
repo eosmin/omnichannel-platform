@@ -20,7 +20,7 @@ const DERIVED_KEY_LABEL = 'excluded-subject-seller-index-key:v1'
 // the key is its entropy (at least 32 characters, `openssl rand -hex 32`, never a phrase a person chose)
 const KEY_NAME_LABEL = 'excluded-subject-seller-index-key-name:v1'
 // The label of what is hashed: a version of the form of the input, so a change of the normalization is a new label and never a silent mismatch
-const INPUT_LABEL = 'seller-document:v1'
+const INPUT_LABEL = 'seller-document:v2'
 
 export const sellerIndexKeyNameOf = (key: string): string =>
   `s${createHmac('sha256', key).update(KEY_NAME_LABEL).digest('hex').slice(0, 8)}`
@@ -39,14 +39,28 @@ export function sellerIndexKeyOf(input: {
 export const normalizeSellerDocumentNumber = (documentNumber: string): string =>
   documentNumber.replace(/[\s-]/g, '').toUpperCase()
 
-// `<id>:<hex>`. The type of the document is part of the input: a number of one kind is not the number of another
+// The code of the type as the provider writes it: two digits ("2" and "02" are one type)
+export const normalizeSellerDocumentType = (documentType: string): string =>
+  documentType.trim().padStart(2, '0')
+
+// `<id>:<hex>`. The ORGANIZATION is part of the input: the same person who sold to two organizations has two different values, so a copy of the
+// column alone (no key) cannot tell that one person sold to both. The type of the document is part of it too: a number of one kind is not the
+// number of another
 export function sellerDocumentHash(
+  organizationId: string,
   documentType: string,
   documentNumber: string,
   indexKey: SellerIndexKey
 ): string {
   const digest = createHmac('sha256', indexKey.key)
-    .update(`${INPUT_LABEL}\n${documentType}\n${normalizeSellerDocumentNumber(documentNumber)}`)
+    .update(
+      [
+        INPUT_LABEL,
+        organizationId,
+        normalizeSellerDocumentType(documentType),
+        normalizeSellerDocumentNumber(documentNumber)
+      ].join('\n')
+    )
     .digest('hex')
   return `${indexKey.id}:${digest}`
 }

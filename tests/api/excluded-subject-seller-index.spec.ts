@@ -123,10 +123,10 @@ describe('The blind index of the seller of a purchase from an excluded subject',
 
     expect(report.indexed).toBeGreaterThanOrEqual(3)
     expect(report.failed).toEqual({})
-    expect(await hashOf(a)).toBe(sellerDocumentHash('13', '012345678', key))
+    expect(await hashOf(a)).toBe(sellerDocumentHash(ctx.orgA.id, '13', '012345678', key))
     // The same document written with a hyphen is the same seller; another document is another
     expect(await hashOf(b)).toBe(await hashOf(a))
-    expect(await hashOf(c)).toBe(sellerDocumentHash('13', '999999999', key))
+    expect(await hashOf(c)).toBe(sellerDocumentHash(ctx.orgA.id, '13', '999999999', key))
     expect(await hashOf(c)).not.toBe(await hashOf(a))
     // Nothing else of the row moved, the seal included
     const after = await owner.excludedSubjectPurchase.findUniqueOrThrow({ where: { id: a } })
@@ -141,14 +141,14 @@ describe('The blind index of the seller of a purchase from an excluded subject',
 
   it('counts by the name of the key what a new key leaves to do, opens nothing to count it, and makes it again', async () => {
     const id = await makeRow(cipher, '555000111', {
-      hash: sellerDocumentHash('13', '555000111', key)
+      hash: sellerDocumentHash(ctx.orgA.id, '13', '555000111', key)
     })
     // The key of the index changed: the row is pending, counted with no seal opened (a sweeper whose cipher opens nothing counts it all the same)
     const blind = sweeper(nextKey, stranger)
     expect(await blind.pending(ctx.orgA.id)).toBeGreaterThanOrEqual(1)
     const report = await sweeper(nextKey).run(ctx.orgA.id)
     expect(report.failed).toEqual({})
-    expect(await hashOf(id)).toBe(sellerDocumentHash('13', '555000111', nextKey))
+    expect(await hashOf(id)).toBe(sellerDocumentHash(ctx.orgA.id, '13', '555000111', nextKey))
     expect(await sweeper(nextKey).pending(ctx.orgA.id)).toBe(0)
   })
 
@@ -159,7 +159,7 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     const report = await sweeper(key).run(ctx.orgA.id)
     expect(report.failed['key_mismatch']).toBeGreaterThanOrEqual(1)
     expect(await hashOf(lost)).toBeNull()
-    expect(await hashOf(fine)).toBe(sellerDocumentHash('13', '444555666', key))
+    expect(await hashOf(fine)).toBe(sellerDocumentHash(ctx.orgA.id, '13', '444555666', key))
     expect(JSON.stringify(logged)).not.toMatch(/111222333|Seller/)
     // The failure is the job's: it fails so that the operator hears of it
     await expect(sweeper(key).reconcile(ctx.orgA.id)).rejects.toThrow(/not indexed/)
@@ -181,7 +181,7 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     await makeRow(cipher, '800000001')
     await makeRow(cipher, '800000002')
     const small = await sweeper(nextKey).run(ctx.orgA.id, { pageSize: 1, maxRows: 1 })
-    expect(small).toMatchObject({ scanned: 1, truncated: true })
+    expect(small).toMatchObject({ indexed: 1, truncated: true })
   })
 
   it('does not touch the rows of another organization', async () => {
@@ -189,7 +189,7 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     await sweeper(key).run(ctx.orgA.id)
     expect(await hashOf(other)).toBeNull()
     await sweeper(key).run(ctx.orgB.id)
-    expect(await hashOf(other)).toBe(sellerDocumentHash('13', '321321321', key))
+    expect(await hashOf(other)).toBe(sellerDocumentHash(ctx.orgB.id, '13', '321321321', key))
   })
 
   describe('the guard and the function', () => {

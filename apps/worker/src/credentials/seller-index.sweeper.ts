@@ -11,7 +11,6 @@ import { CredentialCipher, DecryptionError, failureOf } from '@platform/core/cry
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   SELLER_INDEX_UNREADABLE,
-  SELLER_INDEX_WRITE_FAILED,
   SellerIndexOutcome,
   SellerIndexSweep
 } from '@platform/core/domain'
@@ -61,6 +60,7 @@ export class SellerIndexSweeper {
   }
 
   // How many rows are still to do, by the name of the key and nothing opened
+  // (the request for a seller's data of the next PR refuses while it is not 0)
   pending(organizationId: string): Promise<number> {
     return this.unit(organizationId, () =>
       this.prisma.client.excludedSubjectPurchase.count({
@@ -71,10 +71,11 @@ export class SellerIndexSweeper {
 
   async run(
     organizationId: string,
-    options: { pageSize?: number; maxRows?: number } = {}
+    options: { pageSize?: number; maxRows?: number; maxScanned?: number } = {}
   ): Promise<SellerIndexReport> {
     const pageSize = options.pageSize ?? SellerIndexSweep.PAGE_SIZE
     const maxRows = options.maxRows ?? SellerIndexSweep.MAX_ROWS_PER_RUN
+    const maxScanned = options.maxScanned ?? SellerIndexSweep.MAX_SCANNED_PER_RUN
     const report: SellerIndexReport = {
       scanned: 0,
       indexed: 0,
@@ -102,7 +103,8 @@ export class SellerIndexSweeper {
         })
       )
       for (const row of page) {
-        if (report.scanned >= maxRows) {
+        // Only the rows made (or lost to a conflict) count against the first cap: rows that cannot be done never starve the healthy ones
+        if (report.indexed + report.conflicts >= maxRows || report.scanned >= maxScanned) {
           report.truncated = true
           return report
         }
@@ -112,7 +114,10 @@ export class SellerIndexSweeper {
           if (outcome === SellerIndexOutcome.INDEXED) report.indexed += 1
           else if (outcome === SellerIndexOutcome.CONFLICT) report.conflicts += 1
         } catch (error) {
+          // Only a seal that does not open is the row's fault: a lost database, a deleted organization or a missing key stops the job instead of
+          // being counted, one row at a time, as damage
           const code = failureCodeOf(error)
+          if (code === null) throw error
           report.failed[code] = (report.failed[code] ?? 0) + 1
           if (logged < SellerIndexSweep.MAX_LOGGED_FAILURES) {
             logged += 1
@@ -144,7 +149,12 @@ export class SellerIndexSweeper {
   private async index(organizationId: string, row: Row): Promise<SellerIndexOutcome> {
     const { documentNumber } = this.cipher.openRotating(row.sellerEncrypted).credentials
     if (typeof documentNumber !== 'string') throw new SellerUnreadableError()
-    const next = sellerDocumentHash(row.sellerDocumentType, documentNumber, this.indexKey)
+    const next = sellerDocumentHash(
+      organizationId,
+      row.sellerDocumentType,
+      documentNumber,
+      this.indexKey
+    )
     const answer = await this.prisma.client.$queryRaw<{ changed: boolean }[]>`
       SELECT fiscal_index_excluded_subject(${organizationId}, ${row.id}, ${row.sellerDocumentHash}::text, ${next}::text) AS changed`
     return answer[0]?.changed === true ? SellerIndexOutcome.INDEXED : SellerIndexOutcome.CONFLICT
@@ -160,8 +170,8 @@ class SellerUnreadableError extends Error {
 }
 
 // The code of a failure: the one of the cipher for a seal that does not open, ours for the rest (never the message)
-function failureCodeOf(error: unknown): string {
+function failureCodeOf(error: unknown): string | null {
   if (error instanceof SellerUnreadableError) return SELLER_INDEX_UNREADABLE
   if (error instanceof DecryptionError) return failureOf(error)
-  return SELLER_INDEX_WRITE_FAILED
+  return null
 }

@@ -4,9 +4,11 @@
 export const SellerIndexSweep = {
   // Rows read per page of one organization
   PAGE_SIZE: 100,
-  // The most rows one run of one organization makes (the next night reaches the rest); a row that cannot be done counts too, so a column full of
-  // damaged values does not hold the run on the same rows
+  // The most rows one run of one organization MAKES (or loses to a conflict): the next night reaches the rest
   MAX_ROWS_PER_RUN: 5000,
+  // The most rows one run READS, made or not: a column full of seals that never open does not hold the run on the same first rows, because only
+  // the rows made count against the cap above
+  MAX_SCANNED_PER_RUN: 50_000,
   // The most failures one run writes to the log (the report counts all of them, by code)
   MAX_LOGGED_FAILURES: 20,
   // The limits of the context of the organization of ONE unit of work (a page, a row)
@@ -18,15 +20,13 @@ export const SellerIndexSweep = {
   JOB_BACKOFF_MS: 60_000
 } as const
 
-// What became of one row: made, found already made, or lost to a change meanwhile (the next run sees it again)
+// What became of one row: made, or lost to a change meanwhile (the next run sees it again)
 export const SellerIndexOutcome = {
   INDEXED: 'indexed',
-  CURRENT: 'current',
   CONFLICT: 'conflict'
 } as const
 export type SellerIndexOutcome = (typeof SellerIndexOutcome)[keyof typeof SellerIndexOutcome]
 
 // The failure codes of a row that cannot be indexed (counts and log lines name these, never a value): the seal that no key opens carries the code of
-// the cipher; the others are ours
+// the cipher; the other is ours (a seal that opens to something that is no document number)
 export const SELLER_INDEX_UNREADABLE = 'seller_unreadable'
-export const SELLER_INDEX_WRITE_FAILED = 'write_failed'

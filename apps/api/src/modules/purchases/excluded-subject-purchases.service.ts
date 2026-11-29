@@ -224,6 +224,7 @@ export class ExcludedSubjectPurchasesService {
           ),
           // The blind index of the document, made with the key of its own (never logged, never returned): what finds this seller in a request for data
           sellerDocumentHash: sellerDocumentHash(
+            organizationId,
             body.seller.documentType,
             body.seller.documentNumber,
             this.sellerIndexKey

@@ -529,10 +529,15 @@ export const envSchema = z
     }
     if (
       env.SELLER_INDEX_KEY === undefined ||
-      env.SELLER_INDEX_KEY === env.JWT_SECRET ||
-      env.SELLER_INDEX_KEY === env.CREDENTIALS_ENCRYPTION_KEY ||
-      env.SELLER_INDEX_KEY === env.CONSENT_HASH_KEY ||
-      env.SELLER_INDEX_KEY === env.UNSUBSCRIBE_TOKEN_KEY ||
+      // A value of its own, in any case, and never one that another key holds or held (the previous keys are values to be discarded)
+      [
+        env.JWT_SECRET,
+        env.CREDENTIALS_ENCRYPTION_KEY,
+        env.CREDENTIALS_ENCRYPTION_KEY_PREVIOUS,
+        env.CONSENT_HASH_KEY,
+        env.UNSUBSCRIBE_TOKEN_KEY,
+        env.UNSUBSCRIBE_TOKEN_KEY_PREVIOUS
+      ].some(other => other?.toLowerCase() === env.SELLER_INDEX_KEY?.toLowerCase()) ||
       env.SELLER_INDEX_KEY.startsWith(PLACEHOLDER_JWT_SECRET_PREFIX)
     ) {
       ctx.issues.push({

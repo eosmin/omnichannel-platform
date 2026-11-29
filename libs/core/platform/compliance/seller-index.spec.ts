@@ -9,6 +9,7 @@ import {
 const OWN_KEY = 'a'.repeat(40)
 const OTHER_KEY = 'b'.repeat(40)
 const JWT = 'j'.repeat(40)
+const ORG = 'org-a'
 
 describe('seller index key', () => {
   it('uses the own key when there is one and names it by itself', () => {
@@ -38,32 +39,46 @@ describe('seller document hash', () => {
   const key = sellerIndexKeyOf({ jwtSecret: JWT, sellerIndexKey: OWN_KEY })
 
   it('is the same for the same document however it is written', () => {
-    const plain = sellerDocumentHash('13', '012345678', key)
-    expect(sellerDocumentHash('13', '01234567-8', key)).toBe(plain)
-    expect(sellerDocumentHash('13', ' 0123 4567-8 ', key)).toBe(plain)
-    expect(sellerDocumentHash('36', 'ab-12', key)).toBe(sellerDocumentHash('36', 'AB12', key))
+    const plain = sellerDocumentHash(ORG, '13', '012345678', key)
+    expect(sellerDocumentHash(ORG, '13', '01234567-8', key)).toBe(plain)
+    expect(sellerDocumentHash(ORG, '13', ' 0123 4567-8 ', key)).toBe(plain)
+    expect(sellerDocumentHash(ORG, '36', 'ab-12', key)).toBe(
+      sellerDocumentHash(ORG, '36', 'AB12', key)
+    )
+  })
+
+  it('tells one organization from another: the same person is two values', () => {
+    expect(sellerDocumentHash('org-b', '13', '012345678', key)).not.toBe(
+      sellerDocumentHash(ORG, '13', '012345678', key)
+    )
+  })
+
+  it('takes the type as the provider writes it, with or without the leading zero', () => {
+    expect(sellerDocumentHash(ORG, '2', '1', key)).toBe(sellerDocumentHash(ORG, '02', '1', key))
   })
 
   it('tells one document, one type and one key from another', () => {
-    const base = sellerDocumentHash('13', '012345678', key)
-    expect(sellerDocumentHash('13', '012345679', key)).not.toBe(base)
-    expect(sellerDocumentHash('36', '012345678', key)).not.toBe(base)
+    const base = sellerDocumentHash(ORG, '13', '012345678', key)
+    expect(sellerDocumentHash(ORG, '13', '012345679', key)).not.toBe(base)
+    expect(sellerDocumentHash(ORG, '36', '012345678', key)).not.toBe(base)
     const other = sellerIndexKeyOf({ jwtSecret: JWT, sellerIndexKey: OTHER_KEY })
-    expect(sellerDocumentHash('13', '012345678', other)).not.toBe(base)
+    expect(sellerDocumentHash(ORG, '13', '012345678', other)).not.toBe(base)
   })
 
   it('does not run the number into the type', () => {
-    expect(sellerDocumentHash('1', '30', key)).not.toBe(sellerDocumentHash('13', '0', key))
+    expect(sellerDocumentHash(ORG, '1', '30', key)).not.toBe(
+      sellerDocumentHash(ORG, '13', '0', key)
+    )
   })
 
   it('has the shape the database checks, and names its key', () => {
-    const stored = sellerDocumentHash('13', '012345678', key)
+    const stored = sellerDocumentHash(ORG, '13', '012345678', key)
     expect(stored).toMatch(/^s[0-9a-f]{8}:[0-9a-f]{64}$/)
     expect(sellerIndexKeyIdOf(stored)).toBe(key.id)
   })
 
   it('does not carry the number', () => {
-    expect(sellerDocumentHash('13', '012345678', key)).not.toContain('012345678')
+    expect(sellerDocumentHash(ORG, '13', '012345678', key)).not.toContain('012345678')
   })
 })
 

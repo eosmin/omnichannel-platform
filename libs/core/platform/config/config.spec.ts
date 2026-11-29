@@ -950,6 +950,25 @@ describe('SELLER_INDEX_KEY, the key of the blind index of the seller of an exclu
     )
   })
 
+  it('is refused when it is a previous key, or another key in another case', () => {
+    const previous = 'p'.repeat(64)
+    expect(() =>
+      parseEnv({
+        ...deployed,
+        NODE_ENV: 'production',
+        CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: previous,
+        SELLER_INDEX_KEY: previous
+      })
+    ).toThrow(/SELLER_INDEX_KEY/)
+    expect(() =>
+      parseEnv({
+        ...deployed,
+        NODE_ENV: 'production',
+        SELLER_INDEX_KEY: (withoutKey['CONSENT_HASH_KEY'] ?? '').toUpperCase()
+      })
+    ).toThrow(/SELLER_INDEX_KEY/)
+  })
+
   it('takes at least 32 characters', () => {
     expect(() => parseEnv({ ...validEnv, SELLER_INDEX_KEY: 'short' })).toThrow(/SELLER_INDEX_KEY/)
   })
