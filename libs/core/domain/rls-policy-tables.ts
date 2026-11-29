@@ -43,6 +43,7 @@ export const RlsPolicyTables: readonly string[] = [
   'finance_settings',
   'finance_transactions',
   'fiscal_annex_export_items',
+  'fiscal_annex_export_purchase_items',
   'fiscal_annex_exports',
   'fiscal_contingencies',
   'fiscal_contingency_batches',

@@ -1,7 +1,8 @@
 import {
   FiscalAnnexInvoiceStates,
   FiscalDocumentKind,
-  FiscalDocumentStatus
+  FiscalDocumentStatus,
+  excludedSubjectInvoiceStamp
 } from '@platform/core/domain'
 import type { FiscalAnnexExcludedSubjectPurchase, FiscalAnnexExporter } from '@platform/fiscal/sdk'
 
@@ -21,6 +22,7 @@ interface DocRow {
   voidEventCode: string | null
   issuedAt: Date | null
   createdAt: Date
+  updatedAt: Date
 }
 
 const record = (id: string) => ({
@@ -94,6 +96,7 @@ const doc = (extra: Partial<DocRow> = {}): DocRow => ({
   voidEventCode: null,
   issuedAt: new Date('2026-11-05T18:00:00Z'),
   createdAt: new Date('2026-11-05T17:00:00Z'),
+  updatedAt: new Date('2026-11-05T18:05:00Z'),
   ...extra
 })
 
@@ -156,5 +159,51 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
     expect(await digest([doc({ issuedAt: new Date('2026-11-06T18:00:00Z') })])).not.toBe(base)
     expect(await digest([])).not.toBe(base)
     expect(await digest([doc({ status: FiscalDocumentStatus.QUEUED })])).not.toBe(base)
+  })
+
+  it('keeps for the constancia, record by record, the state of the invoice and a stamp of the live document (ids and digests only)', async () => {
+    const accepted = (await run([doc()])).result.purchaseDigests
+    expect(accepted).toEqual([
+      {
+        purchaseId: 'p1',
+        sha256: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
+        included: true,
+        invoiceState: FiscalAnnexInvoiceStates.ACCEPTED,
+        invoiceDocumentId: 'd1',
+        invoiceStamp: excludedSubjectInvoiceStamp(doc())
+      }
+    ])
+    const none = (await run([])).result.purchaseDigests?.[0]
+    expect(none).toMatchObject({
+      invoiceState: FiscalAnnexInvoiceStates.NONE,
+      invoiceDocumentId: null,
+      invoiceStamp: '-'
+    })
+    const pending = (await run([doc({ voidClaimKey: 'claim' })])).result.purchaseDigests?.[0]
+    expect(pending).toMatchObject({
+      invoiceState: FiscalAnnexInvoiceStates.PENDING,
+      invoiceDocumentId: 'd1'
+    })
+    // nothing of the seller or of the signed document is in what the constancia keeps
+    expect(JSON.stringify(accepted)).not.toContain(SELLER)
+  })
+
+  it('moves the stamp with every change of the live invoice, so the export sees it under its lock', () => {
+    const base = excludedSubjectInvoiceStamp(doc())
+    expect(excludedSubjectInvoiceStamp(doc())).toBe(base)
+    for (const extra of [
+      { id: 'd2' },
+      { status: FiscalDocumentStatus.QUEUED },
+      { voidClaimKey: 'claim' },
+      { voidEventCode: 'event' },
+      { issuedAt: new Date('2026-11-06T00:00:00Z') },
+      { issuedAt: null }
+    ]) {
+      expect(excludedSubjectInvoiceStamp(doc(extra))).not.toBe(base)
+    }
+    // a write that changes none of what the file declares (a re-seal, a queue attempt) is not a change
+    expect(excludedSubjectInvoiceStamp(doc({ updatedAt: new Date('2026-12-01T00:00:00Z') }))).toBe(
+      base
+    )
   })
 })

@@ -22,48 +22,49 @@ model Organization {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  stores                       Store[]
-  memberships                  Membership[]
-  invitations                  Invitation[]
-  dataSubjectRequests          DataSubjectRequest[]
-  warehouses                   Warehouse[]
-  stockCounts                  StockCount[]
-  stockTransfers               StockTransfer[]
-  financeSettings              FinanceSettings?
-  ledgerAccounts               LedgerAccount[]
-  taxRates                     TaxRate[]
-  accountRoles                 AccountRoleMapping[]
-  paymentAccounts              PaymentMethodAccount[]
-  fiscalPeriods                FiscalPeriod[]
-  fiscalIssuer                 FiscalIssuer?
-  fiscalSequences              FiscalSequence[]
-  fiscalContingencies          FiscalContingency[]
-  fiscalContingencyBatches     FiscalContingencyBatch[]
-  fiscalDocuments              FiscalDocument[]
-  fiscalDeliveries             FiscalDelivery[]
-  fiscalAnnexExports           FiscalAnnexExport[]
-  fiscalAnnexExportItems       FiscalAnnexExportItem[]
-  financeBookLayouts           FinanceBookLayout[]
-  financeBookSnapshots         FinanceBookSnapshot[]
-  journalEntries               JournalEntry[]
-  journalLines                 JournalLine[]
-  periodBalances               AccountPeriodBalance[]
-  postingFailures              FinancePostingFailure[]
-  chainIncidents               FinanceChainIncident[]
-  bankProfiles                 BankImportProfile[]
-  bankImports                  BankStatementImport[]
-  bankLines                    BankStatementLine[]
-  reconciliationMatches        ReconciliationMatch[]
-  financeTransactions          FinanceTransaction[]
-  suppliers                    Supplier[]
-  purchaseOrders               PurchaseOrder[]
-  purchaseReceipts             PurchaseReceipt[]
-  purchaseReceiptDocuments     PurchaseReceiptDocument[]
-  excludedSubjectPurchases     ExcludedSubjectPurchase[]
-  excludedSubjectPurchaseLines ExcludedSubjectPurchaseLine[]
-  supplierPayments             SupplierPayment[]
-  supplierPaymentReturns       SupplierPaymentReturn[]
-  plugins                      Plugin[]
+  stores                         Store[]
+  memberships                    Membership[]
+  invitations                    Invitation[]
+  dataSubjectRequests            DataSubjectRequest[]
+  warehouses                     Warehouse[]
+  stockCounts                    StockCount[]
+  stockTransfers                 StockTransfer[]
+  financeSettings                FinanceSettings?
+  ledgerAccounts                 LedgerAccount[]
+  taxRates                       TaxRate[]
+  accountRoles                   AccountRoleMapping[]
+  paymentAccounts                PaymentMethodAccount[]
+  fiscalPeriods                  FiscalPeriod[]
+  fiscalIssuer                   FiscalIssuer?
+  fiscalSequences                FiscalSequence[]
+  fiscalContingencies            FiscalContingency[]
+  fiscalContingencyBatches       FiscalContingencyBatch[]
+  fiscalDocuments                FiscalDocument[]
+  fiscalDeliveries               FiscalDelivery[]
+  fiscalAnnexExports             FiscalAnnexExport[]
+  fiscalAnnexExportItems         FiscalAnnexExportItem[]
+  fiscalAnnexExportPurchaseItems FiscalAnnexExportPurchaseItem[]
+  financeBookLayouts             FinanceBookLayout[]
+  financeBookSnapshots           FinanceBookSnapshot[]
+  journalEntries                 JournalEntry[]
+  journalLines                   JournalLine[]
+  periodBalances                 AccountPeriodBalance[]
+  postingFailures                FinancePostingFailure[]
+  chainIncidents                 FinanceChainIncident[]
+  bankProfiles                   BankImportProfile[]
+  bankImports                    BankStatementImport[]
+  bankLines                      BankStatementLine[]
+  reconciliationMatches          ReconciliationMatch[]
+  financeTransactions            FinanceTransaction[]
+  suppliers                      Supplier[]
+  purchaseOrders                 PurchaseOrder[]
+  purchaseReceipts               PurchaseReceipt[]
+  purchaseReceiptDocuments       PurchaseReceiptDocument[]
+  excludedSubjectPurchases       ExcludedSubjectPurchase[]
+  excludedSubjectPurchaseLines   ExcludedSubjectPurchaseLine[]
+  supplierPayments               SupplierPayment[]
+  supplierPaymentReturns         SupplierPaymentReturn[]
+  plugins                        Plugin[]
 
   @@map("organizations")
 }
@@ -2989,9 +2990,10 @@ model ExcludedSubjectPurchase {
   createdBy              String   @map("created_by")
   createdAt              DateTime @default(now()) @map("created_at")
 
-  organization Organization                  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  organization Organization                    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   lines        ExcludedSubjectPurchaseLine[]
   documents    FiscalDocument[]
+  exportItems  FiscalAnnexExportPurchaseItem[]
 
   // The partial unique index on the code of generation and the index of the month are raw SQL of the migration
   @@unique([organizationId, id])
@@ -3032,8 +3034,9 @@ model FiscalAnnexExport {
   exportedBy     String   @map("exported_by")
   exportedAt     DateTime @default(now()) @map("exported_at")
 
-  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  items        FiscalAnnexExportItem[]
+  organization  Organization                    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  items         FiscalAnnexExportItem[]
+  purchaseItems FiscalAnnexExportPurchaseItem[]
 
   @@unique([organizationId, id])
   @@index([organizationId, annexId, year, month, exportedAt])
@@ -3056,6 +3059,27 @@ model FiscalAnnexExportItem {
   @@unique([organizationId, exportId, receiptId])
   @@index([organizationId, receiptId])
   @@map("fiscal_annex_export_items")
+}
+
+// One record of the month of an export of the annex 5 (D20b-3): the digest of what decided its place in the file (the record and the state of
+// its invoice 14), the invoice it was read with and whether it went into the file. Ids, states and digests only.
+model FiscalAnnexExportPurchaseItem {
+  id                String  @id @default(uuid())
+  organizationId    String  @map("organization_id")
+  exportId          String  @map("export_id")
+  purchaseId        String  @map("purchase_id")
+  sourceSha256      String  @map("source_sha256")
+  invoiceState      String  @map("invoice_state") // none | pending | accepted
+  invoiceDocumentId String? @map("invoice_document_id")
+  included          Boolean
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  export       FiscalAnnexExport       @relation(fields: [organizationId, exportId], references: [organizationId, id], onDelete: Restrict)
+  purchase     ExcludedSubjectPurchase @relation(fields: [organizationId, purchaseId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, exportId, purchaseId])
+  @@index([organizationId, purchaseId])
+  @@map("fiscal_annex_export_purchase_items")
 }
 
 // What one line of a receipt took in: the units, the cost of one before tax and the stock movement that raised the level.

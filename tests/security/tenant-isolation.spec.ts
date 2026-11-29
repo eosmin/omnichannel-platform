@@ -2433,6 +2433,46 @@ const resources: IsolationResource[] = [
     },
     ...purchaseRowChecks
   },
+  // What an exported annex 5 held (D20b-3): append-only rows of the organization that no route reads or changes; the only route that reaches
+  // what they protect is the record they name (read through it, like its concept). Another organization gets a 404 on it and the row stays.
+  // This case proves the record and that the row is untouched; the policy of the table itself is pinned by `rls-finance-isolation.spec.ts`.
+  {
+    name: 'fiscalAnnexExportPurchaseItem',
+    create: async (owner, { storeId }) => {
+      const made = await createExcludedPurchaseOf(owner, storeId)
+      const organizationId = await organizationOfStore(owner, storeId)
+      const exported = await owner.fiscalAnnexExport.create({
+        data: {
+          organizationId,
+          annexId: 'purchases-excluded-subject',
+          year: 2100,
+          month: 3,
+          rowCount: 1,
+          contentSha256: 'a'.repeat(64),
+          sourcesSha256: 'b'.repeat(64),
+          exportedBy: 'isolation-suite'
+        }
+      })
+      const row = await owner.fiscalAnnexExportPurchaseItem.create({
+        data: {
+          organizationId,
+          exportId: exported.id,
+          purchaseId: made.id,
+          sourceSha256: 'c'.repeat(64),
+          invoiceState: 'none',
+          included: true
+        }
+      })
+      purchaseOfExcludedLine.set(row.id, made.id)
+      return { id: row.id }
+    },
+    scope: 'organization',
+    readPath: id => ApiRoutes.excludedSubjectPurchases.byId(purchaseOfExcludedLine.get(id) ?? id),
+    untouched: async (owner, id) =>
+      (await owner.fiscalAnnexExportPurchaseItem.count({
+        where: { id, sourceSha256: 'c'.repeat(64), included: true }
+      })) === 1
+  },
   {
     name: 'purchaseReceiptLine',
     create: async (owner, { storeId }) => ({

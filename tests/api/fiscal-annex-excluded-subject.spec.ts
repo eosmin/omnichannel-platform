@@ -206,22 +206,43 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
       userId: actor.id
     })
     expect(entry?.organizationId).toBe(ctx.orgA.id)
-    expect(entry?.metadata).toEqual({
-      annex: ANNEX,
-      year,
-      month,
-      rows: expect.any(Number) as number,
-      contentSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
-      sourcesSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string
-    })
+    // What the row keeps: the annex, the month, the count, the digests, the constancia and, when the month was exported before in this suite, the
+    // notices (counts only). Anything else, a row or the seller among it, fails the second check
+    expect(entry?.metadata).toEqual(
+      expect.objectContaining({
+        annex: ANNEX,
+        year,
+        month,
+        rows: expect.any(Number) as number,
+        contentSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
+        sourcesSha256: expect.stringMatching(/^[0-9a-f]{64}$/u) as string,
+        exportId: expect.any(String) as string
+      })
+    )
+    const metadata = entry?.metadata as Record<string, unknown>
+    const allowed = new Set([
+      'annex',
+      'year',
+      'month',
+      'rows',
+      'contentSha256',
+      'sourcesSha256',
+      'exportId',
+      'notices'
+    ])
+    expect(Object.keys(metadata).filter(key => !allowed.has(key))).toEqual([])
+    for (const count of Object.values((metadata['notices'] ?? {}) as Record<string, unknown>)) {
+      expect(typeof count).toBe('number')
+    }
     const text = JSON.stringify(entry)
     for (const secret of [NAME_A, NUMBER_A, NAME_B, NUMBER_B]) expect(text).not.toContain(secret)
-    // The constancia of the receipts is not written for this annex (its items point at receipts): no export row is made
+    // The constancia of the export is written (D20b-3) and the audit row names it
+    const exportId = (entry?.metadata as { exportId: string }).exportId
     expect(
       await owner.fiscalAnnexExport.count({
-        where: { organizationId: ctx.orgA.id, annexId: ANNEX }
+        where: { id: exportId, organizationId: ctx.orgA.id, annexId: ANNEX }
       })
-    ).toBe(0)
+    ).toBe(1)
   })
 
   it('counts the purchases that have no seal and no code yet in the notices and leaves those cells empty', async () => {
@@ -229,7 +250,9 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     const { actor } = await reader('annex5-notices')
     const asked = await api(app, actor, ctx.storeA).get(annexUrl())
     expect(asked.status).toBe(OK)
-    expect(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).toBe(
+    // The month was exported before by other tests of this suite, so the constancia adds its own notices (re_export, added_since_export): this
+    // test is about the one that names the purchases with no document
+    expect(String(asked.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()]).split(',')).toContain(
       `${FiscalAnnexNotices.EXCLUDED_SUBJECT_WITHOUT_DOCUMENT}=1`
     )
     const withoutDocument = asked.text
@@ -437,5 +460,152 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
     const as = () => api(app, actor, ctx.storeA)
     expect((await as().get(annexUrl('?year=2026&month=13'))).status).toBe(BAD_REQUEST)
     expect((await as().get(annexUrl(`?year=${year + 1}&month=6`))).status).toBe(BAD_REQUEST)
+  })
+
+  describe('keeps a constancia of what each export held (D20b-3)', () => {
+    let nextSequence = 0
+    const invoiceOf = (purchaseId: string, extra: Record<string, unknown> = {}) =>
+      owner.fiscalDocument.create({
+        data: {
+          organizationId: ctx.orgA.id,
+          storeId: ctx.storeA.id,
+          orderId: null,
+          purchaseId,
+          kind: FiscalDocumentKind.PURCHASE,
+          sequenceNumber: 3_000_000 + (nextSequence += 1),
+          documentType: '14',
+          status: FiscalDocumentStatus.ACCEPTED,
+          providerId: SIMULATOR_PROVIDER_ID,
+          environment: 'sandbox',
+          providerData: { receptionSeal: SEAL, signedDocument: 'not-for-the-constancia' },
+          issuerSnapshot: {},
+          linesSnapshot: { lines: [] },
+          receiverEncrypted: Buffer.from('fixture'),
+          totalCents: 20_000,
+          taxCents: 0,
+          ...extra
+        }
+      })
+    const exportsOf = (back: number) =>
+      owner.fiscalAnnexExport.findMany({
+        where: {
+          organizationId: ctx.orgA.id,
+          annexId: ANNEX,
+          year: monthBack(back).year,
+          month: monthBack(back).month
+        },
+        orderBy: [{ exportedAt: 'asc' }, { id: 'asc' }],
+        include: { purchaseItems: true }
+      })
+    const notices = (response: { headers: Record<string, string | undefined> }): string =>
+      response.headers[FiscalAnnexHeaders.NOTICES.toLowerCase()] ?? ''
+
+    it('writes the header and one item per record, ids and digests only, and does not grow on an export of the same month', async () => {
+      const day = monthBack(7).day
+      const one = await record('A', { purchasedOn: day })
+      const two = await record('A', { purchasedOn: day })
+      const { actor } = await reader('annex5-constancia')
+      const first = await api(app, actor, ctx.storeA).get(monthUrl(7))
+      expect(first.status).toBe(OK)
+      expect(notices(first)).not.toContain(FiscalAnnexNotices.RE_EXPORT)
+      const [written] = await exportsOf(7)
+      expect(written).toMatchObject({ annexId: ANNEX, rowCount: 2, exportedBy: actor.id })
+      expect(written?.purchaseItems.map(item => item.purchaseId).sort()).toEqual([one, two].sort())
+      for (const item of written?.purchaseItems ?? []) {
+        expect(item).toMatchObject({
+          included: true,
+          invoiceState: 'none',
+          invoiceDocumentId: null
+        })
+        expect(item.sourceSha256).toMatch(/^[0-9a-f]{64}$/u)
+      }
+      // Nothing of the seller or of a figure is in what the constancia keeps
+      const kept = JSON.stringify(written)
+      for (const secret of [NAME_A, NUMBER_A, '20000']) expect(kept).not.toContain(secret)
+      const again = await api(app, actor, ctx.storeA).get(monthUrl(7))
+      expect(again.status).toBe(OK)
+      expect(notices(again)).toContain(`${FiscalAnnexNotices.RE_EXPORT}=1`)
+      expect(notices(again)).not.toContain(FiscalAnnexNotices.CHANGED_SINCE_EXPORT)
+      expect(await exportsOf(7)).toHaveLength(1)
+    })
+
+    it('says a record changed when its invoice 14 was accepted after the export, and keeps both constancias', async () => {
+      const day = monthBack(8).day
+      const purchase = await record('A', {
+        purchasedOn: day,
+        documentSeries: undefined,
+        generationCode: undefined
+      })
+      const { actor } = await reader('annex5-invoice-moved')
+      expect((await api(app, actor, ctx.storeA).get(monthUrl(8))).status).toBe(OK)
+      const invoice = await invoiceOf(purchase)
+      const again = await api(app, actor, ctx.storeA).get(monthUrl(8))
+      expect(again.status).toBe(OK)
+      expect(notices(again)).toContain(`${FiscalAnnexNotices.CHANGED_SINCE_EXPORT}=1`)
+      const [before, after] = await exportsOf(8)
+      expect(before?.purchaseItems[0]?.invoiceState).toBe('none')
+      expect(after?.purchaseItems[0]).toMatchObject({
+        invoiceState: 'accepted',
+        invoiceDocumentId: invoice.id
+      })
+      expect(before?.purchaseItems[0]?.sourceSha256).not.toBe(after?.purchaseItems[0]?.sourceSha256)
+      // An invoice held by an invalidation is pending, and the next export says it moved again
+      await owner.fiscalDocument.update({
+        where: { id: invoice.id },
+        data: { voidClaimKey: 'claim-1', voidClaimUntil: new Date(Date.now() + 60_000) }
+      })
+      const held = await api(app, actor, ctx.storeA).get(monthUrl(8))
+      expect(notices(held)).toContain(`${FiscalAnnexNotices.CHANGED_SINCE_EXPORT}=1`)
+      expect((await exportsOf(8))[2]?.purchaseItems[0]).toMatchObject({
+        invoiceState: 'pending',
+        invoiceDocumentId: invoice.id
+      })
+    })
+
+    it('says a record came in after the export, and the audit row names the constancia of each export', async () => {
+      const day = monthBack(9).day
+      await record('A', { purchasedOn: day })
+      const { actor } = await reader('annex5-record-added')
+      expect((await api(app, actor, ctx.storeA).get(monthUrl(9))).status).toBe(OK)
+      await record('A', { purchasedOn: day })
+      const again = await api(app, actor, ctx.storeA).get(monthUrl(9))
+      expect(notices(again)).toContain(`${FiscalAnnexNotices.ADDED_SINCE_EXPORT}=1`)
+      const written = await exportsOf(9)
+      expect(written.map(item => item.rowCount)).toEqual([1, 2])
+      // The audit row is written after the answer: wait for the one of each export of this person
+      const entries = await waitForAuditEntries(
+        owner,
+        { action: AuditAction.FISCAL_ANNEX_EXPORTED, userId: actor.id },
+        2
+      )
+      const named = entries
+        .map(entry => (entry.metadata as { exportId?: string } | null)?.exportId)
+        .filter(id => id !== undefined)
+      for (const item of written) expect(named).toContain(item.id)
+    })
+
+    it('is append-only for the owner of the table too, and another organization never reads it', async () => {
+      const day = monthBack(10).day
+      await record('A', { purchasedOn: day })
+      const { actor } = await reader('annex5-append-only')
+      expect((await api(app, actor, ctx.storeA).get(monthUrl(10))).status).toBe(OK)
+      const [written] = await exportsOf(10)
+      const item = written?.purchaseItems[0]
+      expect(item).toBeDefined()
+      await expect(
+        owner.fiscalAnnexExportPurchaseItem.update({
+          where: { id: item?.id ?? '' },
+          data: { included: false }
+        })
+      ).rejects.toThrow(/FISCAL_ANNEX_EXPORT_IMMUTABLE/u)
+      await expect(
+        owner.fiscalAnnexExportPurchaseItem.delete({ where: { id: item?.id ?? '' } })
+      ).rejects.toThrow(/FISCAL_ANNEX_EXPORT_IMMUTABLE/u)
+      expect(
+        await owner.fiscalAnnexExportPurchaseItem.count({
+          where: { organizationId: ctx.orgB.id, exportId: written?.id }
+        })
+      ).toBe(0)
+    })
   })
 })
