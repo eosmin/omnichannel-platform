@@ -54,6 +54,7 @@ import {
   PluginPricingModels,
   PluginStatus,
   PurchaseOrderStatus,
+  RemittanceLineOutcome,
   RemittanceStatus,
   RoutingActionTypes,
   PickupStatus,
@@ -1294,6 +1295,74 @@ const resources: IsolationResource[] = [
     untouched: async (owner, id) =>
       (await owner.codRemittanceLine.findUnique({ where: { id }, select: { excluded: true } }))
         ?.excluded === false
+  },
+  // What a confirmed remittance cleared for a line (4B.8b-2c): append-only, the organization's; no route reads it alone, the remittance it names is
+  // read through its route. Another organization gets a 404 on that remittance and the row stays; the policy of the table itself is pinned by
+  // `rls-finance-isolation.spec.ts`, and the database binds the row to the entry of the confirmation of its line.
+  {
+    name: 'codRemittanceLineSettlement',
+    create: async (owner, { storeId }) => {
+      const books = await booksOfStore(owner, storeId)
+      const guide = await createShipment(owner, { storeId })
+      const author = await owner.membership.findFirstOrThrow({
+        where: { storeId },
+        select: { userId: true }
+      })
+      const remittance = await owner.codRemittance.create({
+        data: {
+          storeId,
+          connectionId: guide.connectionId,
+          status: RemittanceStatus.CONFIRMED,
+          createdBy: author.userId,
+          confirmedAt: new Date(),
+          confirmedBy: author.userId
+        },
+        select: { id: true }
+      })
+      const line = await owner.codRemittanceLine.create({
+        data: {
+          storeId,
+          remittanceId: remittance.id,
+          position: 1,
+          shipmentId: guide.id,
+          guideNumber: `ISO-${remittance.id.slice(0, 8)}`,
+          reportedCents: 500,
+          outcome: RemittanceLineOutcome.MATCHED
+        },
+        select: { id: true }
+      })
+      const entry = await postTestEntry(
+        owner,
+        simpleEntry(books, 500, {
+          idempotencyKey: `remittance:${remittance.id}:confirm`,
+          type: JournalEntryType.COD_REMITTANCE,
+          sourceType: FinanceSourceType.REMITTANCE,
+          sourceId: remittance.id
+        })
+      )
+      const row = await owner.codRemittanceLineSettlement.create({
+        data: {
+          organizationId: books.organizationId,
+          storeId,
+          remittanceId: remittance.id,
+          lineId: line.id,
+          shipmentId: guide.id,
+          entryId: entry.id,
+          reportedCents: 500,
+          deductedCents: 0,
+          clearedCents: 500,
+          keptFee: false
+        }
+      })
+      remittanceOfLine.set(row.id, remittance.id)
+      return { id: row.id }
+    },
+    scope: 'organization',
+    readPath: id => ApiRoutes.remittances.byId(remittanceOfLine.get(id) ?? id),
+    untouched: async (owner, id) =>
+      (await owner.codRemittanceLineSettlement.count({
+        where: { id, reportedCents: 500, clearedCents: 500 }
+      })) === 1
   },
   // How a carrier's settlement file is read (Step 4.13, PR C): listed by the store of the request and renamed by its id. It has no
   // route that reads one profile: the list is what the screen draws.
