@@ -3036,7 +3036,7 @@ model ExcludedSubjectSellerIndexDecision {
   id             String   @id
   organizationId String   @map("organization_id")
   purchaseId     String   @map("purchase_id")
-  keyId          String   @map("key_id")
+  settledKeyId   String   @map("key_id") // the index key the decision was taken under (named like the mark's own, which the logs redact)
   reason         String
   decidedBy      String   @map("decided_by")
   decidedAt      DateTime @map("decided_at")

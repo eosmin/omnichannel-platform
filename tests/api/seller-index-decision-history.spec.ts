@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto'
 import type { INestApplication } from '@nestjs/common'
 import pg from 'pg'
 
-import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
+import {
+  connectionUrls,
+  DatabaseRoles,
+  type OwnerClient,
+  rlsEnforcementRequested
+} from '@platform/core/database-testing'
 
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
@@ -153,7 +158,10 @@ describe('The history of the decisions about the unreadable sellers', () => {
     expect(mark?.settledAt).toBeNull()
   })
 
-  it('shows an organization only its own history, as the application role', async () => {
+  // The policy only binds the application role when the database is enforced (TEST_RLS_ENFORCE=1: the jobs `rls-enforced-*`); without it the
+  // role sees every row by design, so the case would assert the opposite of what the database does
+  const itEnforced = rlsEnforcementRequested() ? it : it.skip
+  itEnforced('shows an organization only its own history, as the application role', async () => {
     const ofA = await flagged(ctx.orgA.id)
     const ofB = await flagged(ctx.orgB.id)
     expect(await settle(ctx.orgA.id, ofA, KEY_ONE, 'key_lost', ctx.adminA.id)).toBe(true)
