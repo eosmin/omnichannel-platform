@@ -3284,16 +3284,21 @@ model SupplierPaymentReturn {
 // A source whose automatic entry could not be posted (TDD_18 §6.1): visible, never silent, and a period will not close
 // over it. The posting service of Step 4B.6 writes it; Step 4B.2 only builds the table the close reads.
 model FinancePostingFailure {
-  id             String    @id @default(uuid())
-  organizationId String    @map("organization_id")
-  sourceType     String    @map("source_type") // FinanceSourceType
-  sourceId       String    @map("source_id")
-  eventKind      String    @map("event_kind") // which event of the source: sale, shipped, confirm...
-  reason         String // FinancePostingFailureReason: a code, never free text
-  attempts       Int       @default(1)
-  resolvedAt     DateTime? @map("resolved_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  id                String    @id @default(uuid())
+  organizationId    String    @map("organization_id")
+  sourceType        String    @map("source_type") // FinanceSourceType
+  sourceId          String    @map("source_id")
+  eventKind         String    @map("event_kind") // which event of the source: sale, shipped, confirm...
+  reason            String // FinancePostingFailureReason: a code, never free text
+  attempts          Int       @default(1)
+  resolvedAt        DateTime? @map("resolved_at")
+  // A person left it as it is (only a refunded payment, by a trigger of the migration): the row is also closed (resolved_at), and the
+  // services never open it again
+  dismissedAt       DateTime? @map("dismissed_at")
+  dismissedByUserId String?   @map("dismissed_by_user_id")
+  dismissedReason   String?   @map("dismissed_reason") @db.VarChar(500)
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
 

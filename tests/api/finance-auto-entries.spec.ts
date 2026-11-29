@@ -5,6 +5,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
+import { PrismaService } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   AccountRole,
@@ -23,9 +24,11 @@ import {
   TransferShortageAction,
   TransferStatus
 } from '@platform/core/domain'
+import { ErrorCodes } from '@platform/core/errors'
 import { FinancePostingService } from '@platform/core/finance-ledger'
 import { JobNames, QueueNames } from '@platform/core/queues'
 
+import { FinanceEntriesService } from '../../apps/api/src/modules/finance/finance-entries.service'
 import { createCarrierConnection, createOrder, createPeriod, createTransfer } from '../builders'
 import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
@@ -39,6 +42,8 @@ const OK = 200
 const CREATED = 201
 const FORBIDDEN = 403
 const NOT_FOUND = 404
+const CONFLICT = 409
+const BAD_REQUEST = 400
 
 const TODAY = new Date().toISOString().slice(0, 10)
 // Noon in El Salvador is 18:00 UTC: the day of the event is the same in both zones
@@ -1016,6 +1021,181 @@ describe('The automatic entries (Step 4B.6a)', () => {
         ctx.storeA
       )
       expect((await viewer.post(ApiRoutes.finance.postingRetry(failure.id))).status).toBe(FORBIDDEN)
+    })
+  })
+
+  describe('dismissing the failure of a refunded payment (debt #4)', () => {
+    const REASON = 'The customer was refunded in full; the accountant books it by hand'
+
+    async function refundedFailure() {
+      const id = await order({ method: 'TRANSFER', paymentStatus: 'REFUNDED' })
+      await issue(id)
+      await run(id, FinanceEventKind.SALE)
+      const row = await owner.financePostingFailure.findFirstOrThrow({
+        where: { organizationId: ctx.orgA.id, sourceId: id, eventKind: FinanceEventKind.SALE }
+      })
+      return { id, row }
+    }
+
+    it('closes it with who, when and why, and audits it', async () => {
+      const { row } = await refundedFailure()
+      const res = await asAdminA()
+        .post(ApiRoutes.finance.postingDismiss(row.id))
+        .send({ reason: REASON })
+      expect(res.status).toBe(OK)
+      const after = await owner.financePostingFailure.findUniqueOrThrow({ where: { id: row.id } })
+      expect(after.resolvedAt).not.toBeNull()
+      expect(after.dismissedAt).not.toBeNull()
+      expect(after.dismissedByUserId).toBe(ctx.adminA.id)
+      expect(after.dismissedReason).toBe(REASON)
+      const audited = await waitForAuditEntries(
+        owner,
+        {
+          action: AuditAction.FINANCE_POSTING_DISMISSED,
+          organizationId: ctx.orgA.id,
+          resourceId: row.id
+        },
+        1
+      )
+      expect(JSON.stringify(audited)).not.toContain(REASON)
+      // It no longer waits for anyone: the list and the close do not see it
+      const list = await asAdminA().get(ApiRoutes.finance.postings)
+      expect(JSON.stringify(list.body)).not.toContain(row.id)
+    })
+
+    it('is not opened again by the same job, by markUnposted or by the sweep', async () => {
+      const { id, row } = await refundedFailure()
+      await asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: REASON })
+      // The sale job runs again (a retry, a redelivery): the failure stays closed, unchanged
+      expect((await run(id, FinanceEventKind.SALE)).outcome).toBe(FinancePostingOutcome.FAILED)
+      await posting.markUnposted({
+        organizationId: ctx.orgA.id,
+        sourceType: FinanceSourceType.ORDER,
+        sourceId: id,
+        kind: FinanceEventKind.SALE
+      })
+      const after = await owner.financePostingFailure.findMany({
+        where: { organizationId: ctx.orgA.id, sourceId: id }
+      })
+      expect(after).toHaveLength(1)
+      expect(after[0]).toMatchObject({
+        id: row.id,
+        reason: FinancePostingFailureReason.PAYMENT_REFUNDED,
+        attempts: row.attempts
+      })
+      expect(after[0]?.resolvedAt).not.toBeNull()
+      expect(after[0]?.dismissedAt).not.toBeNull()
+    })
+
+    it('refuses a failure of another reason, one already dismissed and an empty reason', async () => {
+      const waiting = await order()
+      await run(waiting, FinanceEventKind.SALE)
+      const other = await owner.financePostingFailure.findFirstOrThrow({
+        where: { organizationId: ctx.orgA.id, sourceId: waiting }
+      })
+      expect(other.reason).not.toBe(FinancePostingFailureReason.PAYMENT_REFUNDED)
+      const refused = await asAdminA()
+        .post(ApiRoutes.finance.postingDismiss(other.id))
+        .send({ reason: REASON })
+      expect(refused.status).toBe(CONFLICT)
+      expect((refused.body as { error: { code: string } }).error.code).toBe(
+        ErrorCodes.FINANCE_POSTING_NOT_DISMISSIBLE
+      )
+
+      const { row } = await refundedFailure()
+      expect(
+        (await asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: '  ' }))
+          .status
+      ).toBe(BAD_REQUEST)
+      expect(
+        (await asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({})).status
+      ).toBe(BAD_REQUEST)
+      expect(
+        (await asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: REASON }))
+          .status
+      ).toBe(OK)
+      expect(
+        (await asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: REASON }))
+          .status
+      ).toBe(NOT_FOUND)
+    })
+
+    it('lets two people dismiss the same failure at once: one does it, the other finds it closed, one audit entry', async () => {
+      const { row } = await refundedFailure()
+      const [first, second] = await Promise.all([
+        asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: REASON }),
+        asAdminA().post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: REASON })
+      ])
+      // Never a 500: the conditional update says who won, the trigger is not reached
+      expect([first.status, second.status].sort()).toEqual([OK, NOT_FOUND])
+      const audited = await waitForAuditEntries(
+        owner,
+        {
+          action: AuditAction.FINANCE_POSTING_DISMISSED,
+          organizationId: ctx.orgA.id,
+          resourceId: row.id
+        },
+        1
+      )
+      expect(audited).toHaveLength(1)
+    })
+
+    it('answers "not found" to the one that read the failure open and lost the update, never a 500', async () => {
+      // The race on the wire is too narrow to count on: the loser is made to read the row as it was before the winner committed (a stale
+      // read), so that what refuses it is the conditional update (resolved_at and dismissed_at still null) and not the first read
+      const { row } = await refundedFailure()
+      const entries = app.get(FinanceEntriesService)
+      const stale = await owner.financePostingFailure.findFirstOrThrow({
+        where: { id: row.id },
+        select: { reason: true, sourceType: true, eventKind: true }
+      })
+      const actor = {
+        userId: ctx.adminA.id,
+        storeId: ctx.storeA.id,
+        ipAddress: '127.0.0.1',
+        userAgent: 'test'
+      }
+      await entries.dismissPosting(ctx.orgA.id, row.id, { reason: REASON }, actor)
+      const spy = jest
+        .spyOn(app.get(PrismaService).client.financePostingFailure, 'findFirst')
+        .mockResolvedValueOnce(stale as never)
+      try {
+        const refused = await entries
+          .dismissPosting(ctx.orgA.id, row.id, { reason: REASON }, actor)
+          .then(
+            () => null,
+            (error: unknown) => error as { statusCode: number }
+          )
+        expect(refused?.statusCode).toBe(NOT_FOUND)
+        expect(spy).toHaveBeenCalledTimes(1)
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    it('does not reach another organization, and needs the permission to post by hand', async () => {
+      const { row } = await refundedFailure()
+      const foreign = await asAdmin(ctx.adminB, ctx.storeB)
+        .post(ApiRoutes.finance.postingDismiss(row.id))
+        .send({ reason: REASON })
+      expect(foreign.status).toBe(NOT_FOUND)
+      const mapper = api(
+        app,
+        await actorWithPermissions(owner, app, {
+          prefix,
+          name: 'posting-mapper',
+          organizationId: ctx.orgA.id,
+          storeId: ctx.storeA.id,
+          permissions: [Permissions.FINANCE_MANAGE_ACCOUNTS, Permissions.FINANCE_VIEW]
+        }),
+        ctx.storeA
+      )
+      expect(
+        (await mapper.post(ApiRoutes.finance.postingDismiss(row.id)).send({ reason: REASON }))
+          .status
+      ).toBe(FORBIDDEN)
+      const still = await owner.financePostingFailure.findUniqueOrThrow({ where: { id: row.id } })
+      expect(still.dismissedAt).toBeNull()
     })
   })
 })
