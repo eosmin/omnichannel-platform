@@ -11,7 +11,7 @@ import {
   sellerDocumentHash
 } from '@platform/core/compliance'
 import { CredentialCipher } from '@platform/core/crypto'
-import { PrismaService, type PrismaTransaction } from '@platform/core/database'
+import { isUniqueViolationOf, PrismaService, type PrismaTransaction } from '@platform/core/database'
 import {
   type CreateDsrSellerRequestBody,
   DAY_MS,
@@ -30,6 +30,7 @@ import {
 } from '@platform/core/errors'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 
+import { lockScope } from '../finance/finance.support'
 import type { Actor } from '../tenancy'
 
 import type { DsrDecisionBody } from './compliance.schemas'
@@ -168,19 +169,6 @@ export class DsrSellerService {
     body: CreateDsrSellerRequestBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
-    const pending = await this.prisma.transaction(tx =>
-      tx.excludedSubjectPurchase.count({
-        where: sellerIndexPendingWhere(organizationId, this.indexKey.id)
-      })
-    )
-    if (pending > 0) {
-      throw new PlatformException(
-        ErrorCodes.SELLER_INDEX_INCOMPLETE,
-        'the index of the sellers is not complete',
-        HttpStatusCodes.CONFLICT,
-        { pending }
-      )
-    }
     const hash = sellerDocumentHash(
       organizationId,
       body.documentType,
@@ -189,51 +177,80 @@ export class DsrSellerService {
     )
     const sealedProof = new Uint8Array(this.cipher.seal({ proof: body.identityProof }))
     const now = new Date()
-    const outcome = await this.prisma.transaction(async tx => {
-      const purchases = await tx.excludedSubjectPurchase.findMany({
-        where: { organizationId, sellerDocumentHash: hash },
-        select: { id: true },
-        orderBy: { id: 'asc' }
-      })
-      if (purchases.length === 0) return null
-      const open = await tx.dataSubjectRequest.findFirst({
-        where: { organizationId, type: TYPE, sellerDocumentHash: hash, status: { in: [...OPEN] } },
-        select: { id: true }
-      })
-      if (open !== null) {
-        throw resourceConflict('a request for this seller is already open', {
-          conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
+    const outcome = await this.prisma
+      .transaction(async tx => {
+        // One request at a time for an organization: the check that the index is complete, the search, the check that none is open and the insert
+        // are ONE unit, so what the search finds is what the index held when it was checked
+        await lockScope(tx, `${organizationId}:dsr_seller_request`)
+        const pending = await tx.excludedSubjectPurchase.count({
+          where: sellerIndexPendingWhere(organizationId, this.indexKey.id)
         })
-      }
-      const gaps = await tx.excludedSubjectSellerIndexMark.count({
-        where: { organizationId, settledAt: { not: null } }
+        if (pending > 0) {
+          throw new PlatformException(
+            ErrorCodes.SELLER_INDEX_INCOMPLETE,
+            'the index of the sellers is not complete',
+            HttpStatusCodes.CONFLICT,
+            { pending }
+          )
+        }
+        const purchases = await tx.excludedSubjectPurchase.findMany({
+          where: { organizationId, sellerDocumentHash: hash },
+          select: { id: true },
+          orderBy: { id: 'asc' }
+        })
+        if (purchases.length === 0) return null
+        const open = await tx.dataSubjectRequest.findFirst({
+          where: {
+            organizationId,
+            type: TYPE,
+            sellerDocumentHash: hash,
+            status: { in: [...OPEN] }
+          },
+          select: { id: true }
+        })
+        if (open !== null) {
+          throw resourceConflict('a request for this seller is already open', {
+            conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
+          })
+        }
+        const gaps = await tx.excludedSubjectSellerIndexMark.count({
+          where: { organizationId, settledAt: { not: null }, settledKeyId: this.indexKey.id }
+        })
+        const created = await tx.dataSubjectRequest.create({
+          data: {
+            organizationId,
+            storeId: null,
+            type: TYPE,
+            status: DsrStatus.MANUAL_REVIEW,
+            subjectType: TYPE,
+            requestedBy: actor.userId,
+            requestedAt: now,
+            verifiedAt: now,
+            deadlineAt: new Date(
+              now.getTime() + ComplianceConfig.DSR_RESPONSE_DEADLINE_DAYS * DAY_MS
+            ),
+            sellerDocumentHash: hash,
+            sellerPurchaseIds: purchases.map(purchase => purchase.id),
+            sellerIdentityProofSealed: sealedProof,
+            sellerIndexGaps: gaps
+          },
+          select: { id: true }
+        })
+        return {
+          view: viewOf(await readRow(tx, organizationId, created.id)),
+          gaps,
+          purchases: purchases.length
+        }
       })
-      const created = await tx.dataSubjectRequest.create({
-        data: {
-          organizationId,
-          storeId: null,
-          type: TYPE,
-          status: DsrStatus.MANUAL_REVIEW,
-          subjectType: TYPE,
-          requestedBy: actor.userId,
-          requestedAt: now,
-          verifiedAt: now,
-          deadlineAt: new Date(
-            now.getTime() + ComplianceConfig.DSR_RESPONSE_DEADLINE_DAYS * DAY_MS
-          ),
-          sellerDocumentHash: hash,
-          sellerPurchaseIds: purchases.map(purchase => purchase.id),
-          sellerIdentityProofSealed: sealedProof,
-          sellerIndexGaps: gaps
-        },
-        select: { id: true }
+      .catch((error: unknown) => {
+        // The lock above makes this rare (two keys at once); when it happens it is the same answer as the open request
+        if (isUniqueViolationOf(error, 'uq_dsr_seller_open')) {
+          throw resourceConflict('a request for this seller is already open', {
+            conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
+          })
+        }
+        throw error
       })
-      return {
-        view: viewOf(await readRow(tx, organizationId, created.id)),
-        gaps,
-        purchases: purchases.length
-      }
-    })
     if (outcome === null) {
       this.audit.log({
         action: AuditAction.DSR_SELLER_LOOKUP_EMPTY,
@@ -355,7 +372,8 @@ export class DsrSellerService {
     return view
   }
 
-  // Ends the request without doing it. The hash of the seller is dropped: nothing left in the request finds the person again.
+  // Ends the request without doing it. The hash of the seller and the ids of the purchases are dropped: nothing left in the request finds the
+  // person again.
   async reject(
     organizationId: string,
     id: string,
@@ -364,12 +382,14 @@ export class DsrSellerService {
   ): Promise<DsrSellerRequestView> {
     const view = await this.prisma.transaction(async tx => {
       const row = await this.lock(tx, organizationId, id)
-      if (row.status !== String(DsrStatus.MANUAL_REVIEW)) throw notReviewable(row.status)
+      // Also an approved one: nothing has been done for it yet, and a request nobody can finish must not keep the seller's slot
+      if (!OPEN.includes(row.status)) throw notReviewable(row.status)
       const now = new Date()
       const done = await tx.dataSubjectRequest.updateMany({
-        where: { id, organizationId, type: TYPE, status: DsrStatus.MANUAL_REVIEW },
+        where: { id, organizationId, type: TYPE, status: { in: [...OPEN] } },
         data: {
           status: DsrStatus.REJECTED,
+          sellerPurchaseIds: [],
           rejectionReason: 'reviewer_decision',
           notes: body.reason,
           reviewedBy: actor.userId,
@@ -399,6 +419,14 @@ export class DsrSellerService {
     const view = await this.prisma.transaction(async tx => {
       const row = await this.lock(tx, organizationId, id)
       if (row.status !== String(DsrStatus.IN_PROGRESS)) throw notReviewable(row.status)
+      // The person who opened the request does not end it either: two people take part from the opening to the close
+      if (row.requestedBy !== null && row.requestedBy === actor.userId) {
+        throw new PlatformException(
+          ErrorCodes.PERMISSION_DENIED,
+          'the closer is the person who made the request',
+          HttpStatusCodes.FORBIDDEN
+        )
+      }
       const purchaseIds = row.sellerPurchaseIds
       const purchases = await tx.excludedSubjectPurchase.findMany({
         where: { organizationId, id: { in: purchaseIds } },

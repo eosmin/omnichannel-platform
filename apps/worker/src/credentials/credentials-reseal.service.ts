@@ -404,6 +404,36 @@ export class CredentialsResealService {
               data: { resultPasswordSealed: next }
             })
           ).count === 1
+      },
+      {
+        // The proof of identity of the request for a seller's data (a set of credentials: `{ proof }`); it is erased when the request ends
+        id: SealedTargetIds.DSR_SELLER_PROOF,
+        resourceType: SealedResourceTypes.DATA_SUBJECT_REQUEST,
+        format: SealedFormats.JSON,
+        read: async (organizationId, cursor, take) =>
+          (
+            await client().dataSubjectRequest.findMany({
+              where: { organizationId, sellerIdentityProofSealed: { not: null }, ...after(cursor) },
+              select: { id: true, sellerIdentityProofSealed: true },
+              orderBy: { id: 'asc' },
+              take
+            })
+          ).flatMap(r =>
+            r.sellerIdentityProofSealed === null
+              ? []
+              : [{ id: r.id, sealed: r.sellerIdentityProofSealed }]
+          ),
+        swap: async (organizationId, row, next) =>
+          (
+            await client().dataSubjectRequest.updateMany({
+              where: {
+                id: row.id,
+                organizationId,
+                sellerIdentityProofSealed: asBytes(row.sealed)
+              },
+              data: { sellerIdentityProofSealed: next }
+            })
+          ).count === 1
       }
     ]
   }

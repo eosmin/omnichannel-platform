@@ -444,9 +444,18 @@ describe('The data requests of the seller of a purchase from an excluded subject
       const row = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })
       expect(row.sellerDocumentHash).toBeNull()
       expect(row.sellerIdentityProofSealed).toBeNull()
+      expect(row.sellerPurchaseIds).toEqual([])
       expect(row.completedAt).not.toBeNull()
       expect(codeOf((await reject(id)).body)).toBe(ErrorCodes.DSR_ALREADY_COMPLETED)
       expect(emailsOf(app).jobs).toHaveLength(0)
+    })
+
+    it('rejects an approved request too, so a request nobody can finish does not keep the seller slot', async () => {
+      const { id, number } = await inReview()
+      expect((await approve(id, secondAdmin)).status).toBe(OK)
+      expect((await reject(id, secondAdmin)).status).toBe(OK)
+      // The seller can be asked for again
+      expect((await open(ctx.adminA, bodyOf(number))).status).toBe(CREATED)
     })
 
     it('closes only an approved request, as retained, with the legal basis marked as an inference and the end of the ten years', async () => {
@@ -458,7 +467,9 @@ describe('The data requests of the seller of a purchase from an excluded subject
       // Not before the approval
       expect(codeOf((await close(id)).body)).toBe(ErrorCodes.DSR_NOT_REVIEWABLE)
       expect((await approve(id, secondAdmin)).status).toBe(OK)
-      const closed = await close(id)
+      // The person who opened the request does not end it
+      expect((await close(id, ctx.adminA)).status).toBe(FORBIDDEN)
+      const closed = await close(id, secondAdmin)
       expect(closed.status).toBe(OK)
       const view = closed.body as RequestBody
       expect(view.status).toBe(DsrStatus.COMPLETED)
