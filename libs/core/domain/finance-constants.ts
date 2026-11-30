@@ -390,8 +390,9 @@ export const FiscalDocumentStatusTransitions: Record<
     FiscalDocumentStatus.QUEUED
   ],
   [FiscalDocumentStatus.ACCEPTED]: [FiscalDocumentStatus.VOIDED],
-  [FiscalDocumentStatus.REJECTED]: [FiscalDocumentStatus.QUEUED],
-  [FiscalDocumentStatus.VOIDED]: []
+  [FiscalDocumentStatus.REJECTED]: [FiscalDocumentStatus.QUEUED, FiscalDocumentStatus.ABANDONED],
+  [FiscalDocumentStatus.VOIDED]: [],
+  [FiscalDocumentStatus.ABANDONED]: []
 }
 
 // The only currency of the MVP (TDD_18 §2.8): a CHECK of the database pins it, the service refuses anything else

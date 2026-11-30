@@ -8457,7 +8457,8 @@
         "submitted": "Enviado",
         "accepted": "Aceptado",
         "rejected": "Rechazado",
-        "voided": "Anulado"
+        "voided": "Anulado",
+        "abandoned": "Abandonado"
       },
       "kind": {
         "sale": "Documento de venta",

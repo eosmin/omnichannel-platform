@@ -11,7 +11,8 @@ const TONES: Record<FiscalDocumentStatus, string> = {
   [FiscalDocumentStatus.SUBMITTED]: 'bg-primary/10 text-primary',
   [FiscalDocumentStatus.ACCEPTED]: 'bg-primary/10 text-primary',
   [FiscalDocumentStatus.REJECTED]: 'bg-destructive/10 text-destructive',
-  [FiscalDocumentStatus.VOIDED]: 'bg-muted text-muted-foreground line-through'
+  [FiscalDocumentStatus.VOIDED]: 'bg-muted text-muted-foreground line-through',
+  [FiscalDocumentStatus.ABANDONED]: 'bg-muted text-muted-foreground'
 }
 
 // The status of a fiscal document in words (never by color alone)

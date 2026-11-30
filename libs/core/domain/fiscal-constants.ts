@@ -6,7 +6,8 @@ import { FiscalDocumentStatus } from './finance-constants'
 // After ACCEPTED the document is the legal evidence: no field of it changes but the status to VOIDED
 export const FiscalDocumentImmutableStatuses: readonly FiscalDocumentStatus[] = [
   FiscalDocumentStatus.ACCEPTED,
-  FiscalDocumentStatus.VOIDED
+  FiscalDocumentStatus.VOIDED,
+  FiscalDocumentStatus.ABANDONED
 ]
 
 // What a document is for: the document of a sale, the credit note of a return, which cancels part (or all) of the sale document it names,
@@ -691,6 +692,13 @@ export const FiscalRejectionReasons = {
 
 // Why a person's action on a document is refused with a conflict (`details.reason`), for the interface to tell them apart
 export const FiscalConflictReasons = {
+  // Giving up a refused invoice of an excluded subject (D16-B): the document is not a refused purchase invoice the authority answered for
+  // (core refused it before sending it, or it never was refused), the window to correct it is still open, the authority did not say it has
+  // no accepted copy (no answer, or it does not know), or it says it HAS it (a retry asks again and takes it as accepted)
+  ABANDON_NOT_REFUSED_BY_AUTHORITY: 'abandon_not_refused_by_authority',
+  ABANDON_WINDOW_OPEN: 'abandon_window_open',
+  ABANDON_NOT_DEFINITIVE: 'abandon_not_definitive',
+  ABANDON_AUTHORITY_HAS_IT: 'abandon_authority_has_it',
   // The record of a purchase from an excluded subject already has the electronic document typed by hand (the invoice was issued elsewhere):
   // a second one would be declared twice
   PURCHASE_ALREADY_DOCUMENTED: 'purchase_already_documented',

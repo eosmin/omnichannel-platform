@@ -3014,6 +3014,166 @@ export class FiscalDocumentsService {
     return { id, submission, released }
   }
 
+  // Gives up an invoice of an excluded subject that the authority refused for good (D16-B). Core knows no law: a refusal is definitive when the
+  // window to correct it ended (`rejectionDeadline`) AND the provider, asked now, answers REJECTED or NOT_FOUND. It does not erase anything: the
+  // row becomes ABANDONED (not alive, not accepted), the record is free to be voided or invoiced again, and the evidence of who decided and what
+  // the authority answered is written by the same statement of the database function. Three units, the call to the provider between the first
+  // two (never inside a transaction): check, ask, write. The last one checks again (the document may have been retried meanwhile).
+  async abandonRefusedPurchase(
+    organizationId: string,
+    id: string,
+    actor: FiscalActor,
+    guard: FiscalReachGuard
+  ): Promise<{ id: string }> {
+    const conflict = (reason: string, message: string): PlatformException =>
+      new PlatformException(
+        ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+        message,
+        HttpStatusCodes.CONFLICT,
+        { reason }
+      )
+    const checked = await this.inTx(organizationId, async tx => {
+      await guard()
+      const doc = await this.lock(tx, organizationId, id)
+      const status = doc.status as FiscalDocumentStatus
+      if (doc.kind !== (FiscalDocumentKind.PURCHASE as string) || doc.purchaseId === null) {
+        throw this.invalid(status)
+      }
+      if (status !== FiscalDocumentStatus.REJECTED) throw this.invalid(status)
+      await this.lockPurchaseRecord(tx, organizationId, doc.purchaseId)
+      await this.assertBatchFinished(tx, organizationId, doc)
+      // A refusal that the authority did not make (core refused it before sending: no `rejectedAt`) has no window and is fixed and retried
+      const deadline = rejectionDeadline(doc.rejectedAt, new Date())
+      if (deadline === null || doc.attempts === 0) {
+        throw conflict(
+          FiscalConflictReasons.ABANDON_NOT_REFUSED_BY_AUTHORITY,
+          'the invoice was not refused by the authority'
+        )
+      }
+      if (deadline.state !== FiscalRejectionDeadlineState.EXPIRED) {
+        throw conflict(
+          FiscalConflictReasons.ABANDON_WINDOW_OPEN,
+          'the time to correct the invoice has not ended'
+        )
+      }
+      if (doc.contingencyId !== null || doc.builtPayloadEncrypted === null) {
+        throw conflict(
+          FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
+          'the invoice cannot be asked about'
+        )
+      }
+      const issuer = await tx.fiscalIssuer.findUnique({ where: { organizationId } })
+      const provider = this.providers.find(doc.providerId)
+      if (
+        issuer === null ||
+        provider === undefined ||
+        issuer.providerId !== doc.providerId ||
+        !sameIssuer(record(doc.issuerSnapshot), issuer)
+      ) {
+        throw conflict(
+          FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
+          'the issuer of the invoice is not the one it was made with'
+        )
+      }
+      return {
+        doc,
+        provider,
+        credentialsEncrypted: issuer.credentialsEncrypted,
+        rejectedAt: doc.rejectedAt as Date
+      }
+    })
+    const { doc, provider } = checked
+    const credentials =
+      checked.credentialsEncrypted === null
+        ? {}
+        : this.openCredentials(
+            checked.credentialsEncrypted,
+            SealedValueKind.ISSUER_CREDENTIALS,
+            { organizationId },
+            fiscalIssuerCredentialsAad(organizationId)
+          )
+    const payload =
+      doc.builtPayloadEncrypted === null
+        ? null
+        : this.openCredentials(doc.builtPayloadEncrypted, SealedValueKind.BUILT_PAYLOAD, {
+            documentId: doc.id
+          })
+    if (credentials === null || payload === null) {
+      throw conflict(
+        FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
+        'the invoice cannot be asked about'
+      )
+    }
+    const built: BuiltDocument = {
+      documentType: doc.documentType,
+      payload,
+      missingReceiverFields: []
+    }
+    const context: ProviderContext = {
+      issuer: this.issuerOfSnapshot(doc.issuerSnapshot),
+      credentials,
+      idempotencyKey: `${organizationId}:${doc.id}:${doc.submission}`,
+      attempt: doc.attempts + 1
+    }
+    const consulted = await this.attempt('consult', doc.id, () => provider.consult(built, context))
+    if (consulted?.state === FiscalConsultState.ACCEPTED) {
+      throw conflict(
+        FiscalConflictReasons.ABANDON_AUTHORITY_HAS_IT,
+        'the authority holds the invoice as accepted'
+      )
+    }
+    if (
+      consulted === null ||
+      (consulted.state !== FiscalConsultState.REJECTED &&
+        consulted.state !== FiscalConsultState.NOT_FOUND)
+    ) {
+      throw conflict(
+        FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
+        'the authority did not say that it holds no accepted copy'
+      )
+    }
+    // Only the state is kept (a digest of it): the answer of the authority may carry the seller's data
+    const digest = createHash('sha256')
+      .update(`${consulted.state}:${doc.id}:${doc.submission}`)
+      .digest('hex')
+    const changed = await this.prisma.tenantTransaction(
+      { storeIds: [], organizationIds: [organizationId], userId: actor.userId },
+      () =>
+        this.prisma.transaction(async tx => {
+          await this.lockPurchaseRecord(tx, organizationId, doc.purchaseId as string)
+          const answer = await tx.$queryRaw<{ changed: boolean }[]>`
+            SELECT fiscal_abandon_purchase_document(${organizationId}, ${doc.id}, ${consulted.state}, ${FiscalRejectionRetry.WINDOW_MS / 1000}::bigint, ${digest}) AS changed`
+          return answer[0]?.changed === true
+        })
+    )
+    if (!changed) {
+      throw conflict(
+        FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
+        'the invoice changed while it was asked about'
+      )
+    }
+    this.audit.log({
+      action: AuditAction.FISCAL_DOCUMENT_ABANDONED,
+      actor: { userId: actor.userId },
+      organizationId,
+      storeId: actor.storeId,
+      resourceType: FiscalResourceTypes.DOCUMENT,
+      resourceId: id,
+      ipAddress: actor.ipAddress,
+      userAgent: actor.userAgent
+    })
+    return { id }
+  }
+
+  private async lockPurchaseRecord(
+    tx: PrismaTransaction,
+    organizationId: string,
+    purchaseId: string
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtextextended(${FiscalAnnexLocks.excludedSubjectPurchase(organizationId, purchaseId)}, 0))) AS lock`
+  }
+
   // A refused document that may be at the issuer it was made with (an attempt was sent and not answered) while the issuer was changed
   // since (its provider, its environment or its identity): `retry` refuses it, because the same number could end up at two authorities. A
   // person who has checked with the authority of the first issuer (with the accountant) that the document is NOT there says so, with the

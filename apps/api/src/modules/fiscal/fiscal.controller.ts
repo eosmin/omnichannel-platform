@@ -351,6 +351,31 @@ export class FiscalController {
     return { data: { queued: true } }
   }
 
+  // Gives up an invoice of an excluded subject that the authority refused for good (D16-B): the window to correct it ended and the provider,
+  // asked now, says it holds no accepted copy. Nothing is erased; the record can be voided or invoiced again.
+  @RequirePermissions(Permissions.FISCAL_MANAGE)
+  @NoStore()
+  @NoTenantTransaction(
+    'writes a document of the organization that may belong to another store than the one of the header: the service checks the reach of the person inside its own units and writes the abandonment as a function of the database in the context of the organization and the person'
+  )
+  @Post(ApiRoutes.fiscal.documents.abandon(':id'))
+  @HttpCode(HttpStatusCodes.OK)
+  async abandon(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', id()) documentId: string,
+    @Req() req: AuthenticatedRequest
+  ): Promise<{ data: { abandoned: true } }> {
+    await this.documents.abandonRefusedPurchase(
+      organization.id,
+      documentId,
+      actorOf(user, store, req),
+      this.manageGuard(organization.id, user.id, [documentId])
+    )
+    return { data: { abandoned: true } }
+  }
+
   // The invoice of an excluded subject (type 14) of a record of the purchases (D20c), issued in the store of X-Store-Id: the record is the
   // organization's, the document belongs to that store and is read and acted on by who reaches it. Both permissions: the first to issue a
   // fiscal document, the second to open a record that holds a natural person's identity. A record that has a live invoice in another store

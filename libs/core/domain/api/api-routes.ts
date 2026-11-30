@@ -330,6 +330,8 @@ export const ApiRoutes = {
       // PATCH the receiver of a document that is queued or rejected: a person fixes the data the authority refused
       receiver: (id: string) => `/fiscal/documents/${id}/receiver`,
       retry: (id: string) => `/fiscal/documents/${id}/retry`,
+      // POST gives up a refused invoice of an excluded subject once the authority says it holds no accepted copy (D16-B)
+      abandon: (id: string) => `/fiscal/documents/${id}/abandon`,
       void: (id: string) => `/fiscal/documents/${id}/void`,
       // POST makes the sale document again after the one before was voided (and the credit notes that were voided with it)
       replace: (id: string) => `/fiscal/documents/${id}/replace`,
