@@ -5,7 +5,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
 import { DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
 import {
   ExcludedSubjectConflicts,
@@ -143,7 +143,15 @@ describe('Purchases from an excluded subject (D20b)', () => {
       const bytes = Buffer.from(row.sellerEncrypted)
       expect(bytes.includes(SELLER.name)).toBe(false)
       expect(bytes.includes(SELLER.documentNumber)).toBe(false)
-      expect(app.get(CredentialCipher).open(row.sellerEncrypted)).toEqual({
+      // The seller is bound to its purchase and organization: it opens with the data of its row, and not without them or with another's
+      const sealedCipher = app.get(CredentialCipher)
+      expect(() => sealedCipher.open(row.sellerEncrypted)).toThrow()
+      expect(() =>
+        sealedCipher.open(row.sellerEncrypted, excludedSubjectSellerAad(ctx.orgA.id, 'another-id'))
+      ).toThrow()
+      expect(
+        sealedCipher.open(row.sellerEncrypted, excludedSubjectSellerAad(ctx.orgA.id, created.id))
+      ).toEqual({
         documentNumber: SELLER.documentNumber,
         name: SELLER.name
       })
