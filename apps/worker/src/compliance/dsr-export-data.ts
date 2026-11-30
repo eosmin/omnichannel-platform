@@ -1,5 +1,5 @@
 import { ComplianceConfig, DsrExportFileReasons, DsrFailureCodes } from '@platform/core/compliance'
-import { customerFiscalDataAad } from '@platform/core/crypto'
+import { customerFiscalDataAad, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import type { PrismaTransaction } from '@platform/core/database'
 import { AuthorType, MediaStatus, MessageType } from '@platform/core/domain'
 import { MediaPurpose, STORES_ROOT } from '@platform/core/storage'
@@ -333,6 +333,8 @@ export async function collectDsrExport(
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: limit() + 1,
       select: {
+        id: true,
+        organizationId: true,
         kind: true,
         documentType: true,
         status: true,
@@ -414,7 +416,10 @@ export async function collectDsrExport(
   const fiscalDocumentRows = fiscalDocuments.flatMap(doc => {
     // The query is by the customers of the orders, so every row has an order; the invoice of an excluded subject (no order) is a seller's, not a customer's
     if (doc.order === null) return []
-    const receiver = openRecord(doc.receiverEncrypted)
+    const receiver = openRecord(
+      doc.receiverEncrypted,
+      fiscalDocumentReceiverAad(doc.organizationId, doc.id)
+    )
     return [
       {
         customerId: doc.order.customerId,

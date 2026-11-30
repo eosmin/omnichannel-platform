@@ -5,6 +5,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { DatabaseNull } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -145,10 +146,19 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       })
       expect(fresh.sequenceNumber).toBeGreaterThan(old.sequenceNumber)
       expect(fresh.linesSnapshot).toEqual(old.linesSnapshot)
-      // The sealed seller is carried over: the same bytes, and in no column of the clear nor in the answer
+      // The sealed seller is carried over: the same content, sealed again against the NEW row (the bytes of the original do not open there),
+      // and in no column of the clear nor in the answer
+      const cipher = app.get(CredentialCipher)
+      const oldAad = fiscalDocumentReceiverAad(old.organizationId, old.id)
+      const freshAad = fiscalDocumentReceiverAad(fresh.organizationId, fresh.id)
       expect(Buffer.from(fresh.receiverEncrypted).equals(Buffer.from(old.receiverEncrypted))).toBe(
-        true
+        false
       )
+      expect(cipher.open(fresh.receiverEncrypted, freshAad)).toEqual(
+        cipher.open(old.receiverEncrypted, oldAad)
+      )
+      expect(() => cipher.open(fresh.receiverEncrypted, oldAad)).toThrow()
+      expect(() => cipher.open(old.receiverEncrypted, freshAad)).toThrow()
       expect(JSON.stringify(answer.body)).not.toContain(SELLER.documentNumber)
       expect(JSON.stringify(answer.body)).not.toContain(SELLER_ADDRESS.complement)
       expect(old.status).toBe(FiscalDocumentStatus.ACCEPTED)

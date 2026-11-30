@@ -40,6 +40,7 @@ const representation: FiscalRepresentation = {
 
 const row = {
   id: 'doc-1',
+  organizationId: 'org-1',
   storeId: 'store-1',
   status: FiscalDocumentStatus.ACCEPTED,
   sequenceNumber: 7,

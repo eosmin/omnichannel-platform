@@ -5,7 +5,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions, RoleNames } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
@@ -196,7 +196,10 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
       expect(bytes.includes(SELLER.name)).toBe(false)
       expect(bytes.includes(SELLER.documentNumber)).toBe(false)
       expect(bytes.includes(SELLER_ADDRESS.complement)).toBe(false)
-      expect(app.get(CredentialCipher).open(row.receiverEncrypted)).toMatchObject({
+      // Bound to its document and its organization: it opens with them, and only with them
+      const aad = fiscalDocumentReceiverAad(ctx.orgA.id, row.id)
+      expect(() => app.get(CredentialCipher).open(row.receiverEncrypted)).toThrow()
+      expect(app.get(CredentialCipher).open(row.receiverEncrypted, aad)).toMatchObject({
         name: SELLER.name,
         taxId: SELLER.documentNumber,
         documentType: SELLER.documentType,

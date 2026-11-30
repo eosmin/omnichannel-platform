@@ -86,13 +86,13 @@ const BOUND_COLUMNS = [
   'CustomerFiscalData.dataEncrypted',
   'FiscalIssuer.credentialsEncrypted',
   'ExcludedSubjectPurchase.sellerEncrypted',
-  'FiscalContingency.responsibleEncrypted'
+  'FiscalContingency.responsibleEncrypted',
+  'FiscalDocument.receiverEncrypted',
+  'FiscalDocument.builtPayloadEncrypted',
+  'FiscalDocument.voidEventEncrypted'
 ]
 const PENDING_BINDING: Record<string, string> = {
-  'DataSubjectRequest.notifyToEncrypted': 'S18-PR2b',
-  'FiscalDocument.receiverEncrypted': 'S18-PR3',
-  'FiscalDocument.builtPayloadEncrypted': 'S18-PR3',
-  'FiscalDocument.voidEventEncrypted': 'S18-PR3'
+  'DataSubjectRequest.notifyToEncrypted': 'S18-PR2b'
 }
 
 describe('the binding of the sealed columns to their rows (Step 7.3-S18)', () => {

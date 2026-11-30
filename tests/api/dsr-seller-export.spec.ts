@@ -321,9 +321,12 @@ describe('The export of the data of a seller of purchases from an excluded subje
     const docs = text('documents.json') as {
       id: string
       purchaseId: string
+      receiver: Record<string, unknown>
       files: { included: boolean }[]
     }[]
     expect(docs.map(d => d.id).sort()).toEqual([invoiced.documentId, queued.documentId].sort())
+    // The receiver of each invoice is BOUND to its document (the api wrote it with the switch on): the export opens it with its own data
+    for (const d of docs) expect(d.receiver['name']).toBe(NAME)
     expect(
       docs.find(d => d.id === invoiced.documentId)?.files.filter(f => f.included)
     ).toHaveLength(2)

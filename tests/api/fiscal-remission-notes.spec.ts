@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 
 import { ApiRoutes } from '@platform/core/api'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { isUniqueViolationOf, PrismaService } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -367,9 +368,14 @@ describe('The remission note of a dispatch (D3b-2)', () => {
         journalEntryId: null
       })
       expect(again.sequenceNumber).toBeGreaterThan(first?.sequenceNumber ?? 0)
-      expect(
-        Buffer.from(again.receiverEncrypted).equals(Buffer.from(first?.receiverEncrypted ?? []))
-      ).toBe(true)
+      // The same receiver sealed again against the new row (the bytes differ, the content does not)
+      const cipher = app.get(CredentialCipher)
+      const oldAad = fiscalDocumentReceiverAad(ctx.orgA.id, first?.id ?? '')
+      const freshAad = fiscalDocumentReceiverAad(ctx.orgA.id, again.id)
+      expect(cipher.open(again.receiverEncrypted, freshAad)).toEqual(
+        cipher.open(first?.receiverEncrypted ?? new Uint8Array(), oldAad)
+      )
+      expect(() => cipher.open(again.receiverEncrypted, oldAad)).toThrow()
       // Queued for the authority like any other document
       expect(
         jobs().some(entry => entry.opts?.jobId === submitFiscalDocumentJobId(again.id, 1))

@@ -2,7 +2,14 @@ import { randomBytes } from 'node:crypto'
 
 import type { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher, customerFiscalDataAad, isBoundSealed } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  customerFiscalDataAad,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentReceiverAad,
+  fiscalDocumentVoidEventAad,
+  isBoundSealed
+} from '@platform/core/crypto'
 import { FiscalReseal } from '@platform/core/domain'
 
 import { FiscalResealService, type FiscalResealUnit } from './fiscal-reseal.service'
@@ -359,6 +366,185 @@ describe('FiscalResealService (what the database run cannot show)', () => {
       ).run('org-1', unit)
       expect(report.resealed).toBe(1)
       expect(isBoundSealed(written(v1))).toBe(true)
+    })
+  })
+  // The receiver and the payload of a document are two columns with two purposes, and the signed event of a void a third: every swap goes
+  // through the function of the migration, which this spec reads from the arguments of the call
+  describe('the binding of the values of a fiscal document (Step 7.3-S18, PR 3-B)', () => {
+    const receiverAad = fiscalDocumentReceiverAad('org-1', 'doc-1')
+    const payloadAad = fiscalDocumentPayloadAad('org-1', 'doc-1')
+    const eventAad = fiscalDocumentVoidEventAad('org-1', 'doc-1')
+    const bound = (key: Buffer, previous?: Buffer) =>
+      new CredentialCipher(key, previous, { bindStored: true })
+
+    function prismaWithDocument(row: {
+      receiver: Uint8Array
+      payload?: Uint8Array | null
+      voidEvent?: Uint8Array | null
+    }) {
+      const queryRaw = jest.fn().mockResolvedValue([{ changed: true }])
+      const findMany = jest.fn().mockImplementation((args: { where?: Record<string, unknown> }) => {
+        const where = args.where ?? {}
+        if ('receiverMaskedAt' in where) return Promise.resolve([])
+        if ('voidEventEncrypted' in where) {
+          return Promise.resolve(
+            row.voidEvent == null ? [] : [{ id: 'doc-1', voidEventEncrypted: row.voidEvent }]
+          )
+        }
+        return Promise.resolve([
+          {
+            id: 'doc-1',
+            receiverEncrypted: row.receiver,
+            builtPayloadEncrypted: row.payload ?? null
+          }
+        ])
+      })
+      const empty = { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() }
+      return {
+        client: {
+          customerFiscalData: empty,
+          fiscalDocument: { findMany },
+          fiscalIssuer: empty,
+          fiscalContingency: empty,
+          excludedSubjectPurchase: empty,
+          $queryRaw: queryRaw
+        },
+        queryRaw
+      }
+    }
+
+    // The values of the call of the function of the migration: (strings, org, id, old, new, old payload, new payload)
+    const call = (prisma: { queryRaw: jest.Mock }, index: number) =>
+      prisma.queryRaw.mock.calls[index] as [TemplateStringsArray, ...Uint8Array[]]
+
+    it('seals the receiver AND the payload of a document that has none bound, each with its own data (the sweep)', async () => {
+      const plain = new CredentialCipher(newKey)
+      const prisma = prismaWithDocument({
+        receiver: new Uint8Array(plain.seal({ name: 'A' })),
+        payload: new Uint8Array(plain.seal({ dte: 1 }))
+      })
+      const cipher = bound(newKey)
+
+      const report = await new FiscalResealService(
+        prisma as never,
+        cipher,
+        audit as never,
+        logger
+      ).run('org-1', unit)
+
+      expect(report).toMatchObject({ enabled: true, resealed: 1 })
+      const [, , , , nextReceiver, , nextPayload] = call(prisma, 0)
+      expect(isBoundSealed(nextReceiver as Uint8Array)).toBe(true)
+      expect(isBoundSealed(nextPayload as Uint8Array)).toBe(true)
+      expect(cipher.open(nextReceiver as Uint8Array, receiverAad)).toEqual({ name: 'A' })
+      expect(cipher.open(nextPayload as Uint8Array, payloadAad)).toEqual({ dte: 1 })
+      // One purpose per column: the receiver does not open as a payload, nor the payload as a receiver, nor in another document
+      expect(() => cipher.open(nextReceiver as Uint8Array, payloadAad)).toThrow()
+      expect(() => cipher.open(nextPayload as Uint8Array, receiverAad)).toThrow()
+      expect(() =>
+        cipher.open(nextReceiver as Uint8Array, fiscalDocumentReceiverAad('org-1', 'doc-2'))
+      ).toThrow()
+      expect(() =>
+        cipher.open(nextReceiver as Uint8Array, fiscalDocumentReceiverAad('org-2', 'doc-1'))
+      ).toThrow()
+    })
+
+    it('does not call a document current while only one of its two values is bound', async () => {
+      const cipher = bound(newKey)
+      const prisma = prismaWithDocument({
+        receiver: new Uint8Array(cipher.seal({ name: 'A' }, receiverAad)),
+        payload: new Uint8Array(new CredentialCipher(newKey).seal({ dte: 1 }))
+      })
+
+      const report = await new FiscalResealService(
+        prisma as never,
+        cipher,
+        audit as never,
+        logger
+      ).run('org-1', unit)
+
+      expect(report).toMatchObject({ resealed: 1, current: 0 })
+      const [, , , , nextReceiver, , nextPayload] = call(prisma, 0)
+      expect(cipher.open(nextReceiver as Uint8Array, receiverAad)).toEqual({ name: 'A' })
+      expect(cipher.open(nextPayload as Uint8Array, payloadAad)).toEqual({ dte: 1 })
+    })
+
+    it('opens nothing of a document whose two values are bound already (the sweep without a previous key)', async () => {
+      const cipher = bound(newKey)
+      const prisma = prismaWithDocument({
+        receiver: new Uint8Array(cipher.seal({ name: 'A' }, receiverAad)),
+        payload: new Uint8Array(cipher.seal({ dte: 1 }, payloadAad))
+      })
+      const open = jest.spyOn(cipher, 'openRotating')
+
+      const report = await new FiscalResealService(
+        prisma as never,
+        cipher,
+        audit as never,
+        logger
+      ).run('org-1', unit)
+
+      expect(open).not.toHaveBeenCalled()
+      expect(report).toMatchObject({ resealed: 0, current: 1 })
+      expect(prisma.queryRaw).not.toHaveBeenCalled()
+    })
+
+    it('a value of another document does not pass for this one: it is counted as a failure and nothing is written', async () => {
+      const cipher = bound(newKey)
+      const prisma = prismaWithDocument({
+        receiver: new Uint8Array(
+          cipher.seal({ name: 'A' }, fiscalDocumentReceiverAad('org-1', 'doc-2'))
+        ),
+        payload: null
+      })
+
+      const report = await new FiscalResealService(
+        prisma as never,
+        new CredentialCipher(newKey, oldKey, { bindStored: true }),
+        audit as never,
+        logger
+      ).run('org-1', unit)
+
+      expect(report.resealed).toBe(0)
+      expect(Object.values(report.failed).reduce((a, b) => a + b, 0)).toBe(1)
+      expect(prisma.queryRaw).not.toHaveBeenCalled()
+    })
+
+    it('binds the signed event of a void to its document, and with the switch off keeps format 1', async () => {
+      const plain = new CredentialCipher(newKey)
+      const on = prismaWithDocument({
+        receiver: new Uint8Array(bound(newKey).seal({ name: 'A' }, receiverAad)),
+        payload: null,
+        voidEvent: new Uint8Array(plain.seal({ event: { a: 1 }, signature: 's' }))
+      })
+      const cipher = bound(newKey)
+      await new FiscalResealService(on as never, cipher, audit as never, logger).run('org-1', unit)
+      const [, , , , nextEvent] = call(on, 0)
+      expect(isBoundSealed(nextEvent as Uint8Array)).toBe(true)
+      expect(cipher.open(nextEvent as Uint8Array, eventAad)).toEqual({
+        event: { a: 1 },
+        signature: 's'
+      })
+      expect(() =>
+        cipher.open(nextEvent as Uint8Array, fiscalDocumentReceiverAad('org-1', 'doc-1'))
+      ).toThrow()
+
+      const off = prismaWithDocument({
+        receiver: new Uint8Array(new CredentialCipher(oldKey).seal({ name: 'A' })),
+        payload: null,
+        voidEvent: new Uint8Array(new CredentialCipher(oldKey).seal({ event: {}, signature: 's' }))
+      })
+      await new FiscalResealService(
+        off as never,
+        new CredentialCipher(newKey, oldKey),
+        audit as never,
+        logger
+      ).run('org-1', unit)
+      for (let i = 0; i < off.queryRaw.mock.calls.length; i += 1) {
+        const [, , , , next] = call(off, i)
+        expect(isBoundSealed(next as Uint8Array)).toBe(false)
+      }
+      expect(off.queryRaw).toHaveBeenCalledTimes(2)
     })
   })
 })

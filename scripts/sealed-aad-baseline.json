@@ -1,14 +1,1 @@
-{
-  "libs/fiscal/runtime/src/fiscal-contingency.service.ts": {
-    "code": 1,
-    "comment": 0
-  },
-  "libs/fiscal/runtime/src/fiscal-documents.service.ts": {
-    "code": 6,
-    "comment": 0
-  },
-  "libs/fiscal/runtime/src/fiscal-reseal.service.ts": {
-    "code": 1,
-    "comment": 0
-  }
-}
+{}

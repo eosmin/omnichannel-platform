@@ -3,7 +3,11 @@ import { createHash } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  excludedSubjectSellerAad,
+  fiscalDocumentPayloadAad
+} from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   FiscalAnnexDigestMarks,
@@ -44,7 +48,7 @@ import { splitReceiptLines } from './fiscal-annex-purchase-lines'
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
 import { fiscalDocumentUuid } from './fiscal-rules'
 import { record, toJson } from './json'
-import { openSealed } from './sealed-open'
+import { openSealed, rethrowUnlessUnreadable } from './sealed-open'
 
 export type { FiscalAnnexFile } from '@platform/fiscal/sdk'
 
@@ -499,7 +503,7 @@ export class FiscalAnnexService {
       }
       for (const row of page) {
         // A document accepted always has its sealed copy: one that cannot be opened refuses the file (a declaration with a hole is wrong)
-        const payload = this.opened(row.id, row.builtPayloadEncrypted)
+        const payload = this.opened(organizationId, row.id, row.builtPayloadEncrypted)
         documents.push({
           documentType: row.documentType,
           externalNumber: row.externalNumber,
@@ -683,16 +687,27 @@ export class FiscalAnnexService {
     return eachAnnexPage(paging => this.unit(organizationId, () => fetch(paging)), onPage)
   }
 
-  private opened(documentId: string, sealed: Uint8Array | null): Record<string, unknown> {
+  private opened(
+    organizationId: string,
+    documentId: string,
+    sealed: Uint8Array | null
+  ): Record<string, unknown> {
     // A copy that cannot be opened is handed over as an empty one: the provider refuses the month if the document belongs to it (a
     // declaration with a hole is wrong) and ignores it if it belongs to a neighbouring month the window read
     if (sealed === null) return {}
     let payload: Record<string, unknown>
     try {
-      payload = openSealed(this.cipher, this.logger, sealed, SealedValueKind.BUILT_PAYLOAD, {
-        documentId
-      })
-    } catch {
+      payload = openSealed(
+        this.cipher,
+        this.logger,
+        sealed,
+        SealedValueKind.BUILT_PAYLOAD,
+        { documentId },
+        false,
+        fiscalDocumentPayloadAad(organizationId, documentId)
+      )
+    } catch (error) {
+      rethrowUnlessUnreadable(error)
       return {}
     }
     return payload['unreadable'] === true ? {} : record(toJson(payload))

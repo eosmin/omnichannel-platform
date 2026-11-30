@@ -1,5 +1,5 @@
 import { ComplianceConfig, DsrExportFileReasons, DsrFailureCodes } from '@platform/core/compliance'
-import { excludedSubjectSellerAad } from '@platform/core/crypto'
+import { excludedSubjectSellerAad, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import type { PrismaTransaction } from '@platform/core/database'
 import { FiscalDocumentStatus, FiscalEvidenceKind, MediaStatus } from '@platform/core/domain'
 import { STORES_ROOT } from '@platform/core/storage'
@@ -255,7 +255,10 @@ export async function collectSellerExport(
     issuedAt: document.issuedAt,
     voidedAt: document.voidedAt,
     createdAt: document.createdAt,
-    receiver: fiscalRecordOf(deps.open(document.receiverEncrypted)),
+    // Bound to its document and its organization: it opens with them (Step 7.3-S18)
+    receiver: fiscalRecordOf(
+      deps.open(document.receiverEncrypted, fiscalDocumentReceiverAad(organizationId, document.id))
+    ),
     lines: linesOf(document.linesSnapshot),
     totals: totalsOf(document.linesSnapshot),
     files: fileRows.get(document.id) ?? []

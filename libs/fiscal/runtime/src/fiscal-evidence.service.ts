@@ -5,7 +5,11 @@ import { Injectable } from '@nestjs/common'
 import type { Queue } from 'bullmq'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentVoidEventAad
+} from '@platform/core/crypto'
 import {
   DatabaseNull,
   inSavepoint,
@@ -30,7 +34,7 @@ import { StorageService } from '@platform/core/storage-module'
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
 import { RepresentationTooLargeError, renderRepresentationPdf } from './fiscal-representation-pdf'
 import { record, toJson } from './json'
-import { openSealed } from './sealed-open'
+import { openSealed, rethrowUnlessUnreadable } from './sealed-open'
 
 // What a kind of evidence is made from and in which states of the document it exists: the document as it was built and what the
 // authority answered to its acceptance exist once the document is accepted (and stay when it is voided), the answer to the invalidation
@@ -51,6 +55,8 @@ const KIND_STATES: Record<FiscalEvidenceKind, readonly FiscalDocumentStatus[]> =
 // The columns of a document a file of evidence is made from
 interface EvidenceRow {
   readonly id: string
+  // The organization is part of what the sealed columns are bound to (Step 7.3-S18)
+  readonly organizationId: string
   readonly documentType: string
   readonly providerId: string
   readonly externalNumber: string | null
@@ -259,6 +265,7 @@ export class FiscalEvidenceService {
         where: { id: documentId, organizationId },
         select: {
           id: true,
+          organizationId: true,
           sequenceNumber: true,
           documentType: true,
           providerId: true,
@@ -403,9 +410,12 @@ export class FiscalEvidenceService {
         this.logger,
         doc.voidEventEncrypted,
         SealedValueKind.VOID_EVENT,
-        { documentId: doc.id }
+        { documentId: doc.id },
+        false,
+        fiscalDocumentVoidEventAad(doc.organizationId, doc.id)
       )
-    } catch {
+    } catch (error) {
+      rethrowUnlessUnreadable(error)
       return null
     }
     const content = opened['event']
@@ -428,9 +438,12 @@ export class FiscalEvidenceService {
         this.logger,
         doc.builtPayloadEncrypted,
         SealedValueKind.BUILT_PAYLOAD,
-        { documentId: doc.id }
+        { documentId: doc.id },
+        false,
+        fiscalDocumentPayloadAad(doc.organizationId, doc.id)
       )
-    } catch {
+    } catch (error) {
+      rethrowUnlessUnreadable(error)
       return null
     }
     return payload['unreadable'] === true ? null : payload

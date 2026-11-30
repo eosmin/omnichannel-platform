@@ -9,6 +9,9 @@ import {
   CredentialCipher,
   customerFiscalDataAad,
   excludedSubjectSellerAad,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentReceiverAad,
+  fiscalDocumentVoidEventAad,
   fiscalIssuerCredentialsAad
 } from '@platform/core/crypto'
 import {
@@ -120,7 +123,7 @@ import {
   SHIPMENT_STATES_THAT_BACK_GOODS
 } from './fiscal-rules'
 import { cappedResponse, type Json, plainText, record, toJson } from './json'
-import { openSealed, type SealedRef } from './sealed-open'
+import { openSealed, rethrowUnlessUnreadable, type SealedRef } from './sealed-open'
 import { withTimeout } from './with-timeout'
 
 // The fields of an issuer that a provider is told about (the row of the issuer and the snapshot a document keeps of it)
@@ -221,6 +224,8 @@ export interface FiscalDocumentPage {
 
 // The sealed receiver of a document with the masks that describe it: a document that copies the receiver of another copies the masks with it
 const RECEIVER_AND_MASKS = {
+  // The organization is part of what the receiver is bound to (Step 7.3-S18): whoever copies or opens it needs it
+  organizationId: true,
   receiverEncrypted: true,
   receiverNameMasked: true,
   receiverTaxIdMasked: true,
@@ -228,12 +233,13 @@ const RECEIVER_AND_MASKS = {
 } as const
 interface SaleReceiver {
   id: string
+  organizationId: string
   receiverEncrypted: Uint8Array
   receiverNameMasked: string | null
   receiverTaxIdMasked: string | null
   receiverMaskedAt: Date | null
 }
-function copiedMasksOf(row: Omit<SaleReceiver, 'id'>): {
+function copiedMasksOf(row: Omit<SaleReceiver, 'id' | 'organizationId'>): {
   receiverNameMasked: string | null
   receiverTaxIdMasked: string | null
   receiverMaskedAt: Date | null
@@ -431,7 +437,7 @@ export class FiscalDocumentsService {
       })
     ])
     return {
-      data: page.map(row => this.view(row)),
+      data: page.map(row => this.view(organizationId, row)),
       nextCursor: hasMore && last !== undefined ? String(last.sequenceNumber) : null,
       hasMore,
       attention: { rejected, stuck }
@@ -444,7 +450,7 @@ export class FiscalDocumentsService {
       select: SELECT
     })
     if (row === null) throw resourceNotFound('fiscal document')
-    return this.view(row)
+    return this.view(organizationId, row)
   }
 
   // The same read with the sealed snapshot: organization-scoped like every read here (another organization's id is a not found)
@@ -455,7 +461,7 @@ export class FiscalDocumentsService {
     })
     if (row === null) throw resourceNotFound('fiscal document')
     return {
-      ...this.view(row),
+      ...this.view(organizationId, row),
       detail: documentDetailOf(row, row.linesSnapshot, row.issuerSnapshot)
     }
   }
@@ -495,8 +501,10 @@ export class FiscalDocumentsService {
         where: { organizationId, idempotencyKey: FinancePostingKey.ORDER_SALE(orderId) },
         select: { id: true }
       })
+      const newId = randomUUID()
       const created = await tx.fiscalDocument.create({
         data: {
+          id: newId,
           organizationId,
           storeId: sale.storeId,
           orderId,
@@ -509,7 +517,11 @@ export class FiscalDocumentsService {
           environment: issuer.environment,
           issuerSnapshot: toJson(this.issuerInput(issuer)),
           linesSnapshot: sale.linesSnapshot,
-          receiverEncrypted: new Uint8Array(this.cipher.seal(receiverRecord(sale.receiver))),
+          receiverEncrypted: this.sealReceiver(
+            receiverRecord(sale.receiver),
+            organizationId,
+            newId
+          ),
           ...maskColumnsOf(sale.receiver),
           currency: sale.currency,
           totalCents: sale.totalCents,
@@ -662,8 +674,10 @@ export class FiscalDocumentsService {
           // The words of core's own (goods or service): the provider maps them to the catalog of its authority
           itemKind: line.kind
         }))
+        const newId = randomUUID()
         const created = await tx.fiscalDocument.create({
           data: {
+            id: newId,
             organizationId,
             storeId,
             orderId: null,
@@ -689,7 +703,7 @@ export class FiscalDocumentsService {
               paymentStatus: PaymentStatus.COMPLETED,
               withheldIncomeTaxCents: purchase.incomeTaxWithheldCents
             }),
-            receiverEncrypted: new Uint8Array(this.cipher.seal(receiverRecord(receiver))),
+            receiverEncrypted: this.sealReceiver(receiverRecord(receiver), organizationId, newId),
             ...maskColumnsOf(receiver),
             currency: FinanceCurrency,
             totalCents: purchase.amountCents,
@@ -953,14 +967,79 @@ export class FiscalDocumentsService {
     return { id: made.id, creditNoteIds: [] }
   }
 
-  // The sealed seller of a document copied to the substitute that replaces it. ONE place for every such copy of this kind, with the id the new
-  // row will have already chosen: the day the seal is bound to its row, the copy opens with the parent's binding and seals with the new row's
-  // (Step 7.3, AAD of the documents); today the bytes are copied as they are
+  // The sealed receiver of a document copied to another row (a substitute, a remission note made again). ONE place for every such copy: the
+  // receiver is bound to the row that holds it (Step 7.3-S18), so the bytes of the parent do not open in the child. The copy opens with the
+  // parent's binding and seals with the new row's, whose id is chosen before the insert. A person's act stops when the parent cannot be read
+  // (nothing is lost, and the person retries once it is readable).
   private copyReceiverFrom(
     parent: { id: string; organizationId: string; receiverEncrypted: Uint8Array },
-    _newRowId: string
+    newRowId: string
   ): Uint8Array<ArrayBuffer> {
-    return new Uint8Array(parent.receiverEncrypted)
+    const opened = this.tryOpenReceiverRecord(
+      parent.receiverEncrypted,
+      parent.organizationId,
+      parent.id
+    )
+    if (opened === null) {
+      throw new PlatformException(
+        ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+        'the stored receiver cannot be read: it cannot be copied',
+        HttpStatusCodes.CONFLICT,
+        { reason: FiscalConflictReasons.RECEIVER_UNREADABLE }
+      )
+    }
+    return this.sealReceiver(opened, parent.organizationId, newRowId)
+  }
+
+  // The receiver of a credit note: the one of the document it cancels, sealed against the note's own row, WITH the masks of those same bytes. A
+  // parent that cannot be read does not stop the note (the system makes it, and its claim retries): the note takes an empty receiver with the
+  // masks of an empty one (so a mask never shows what the sealed value does not hold), is refused for its missing data until the parent is
+  // readable and the claim takes the parent's receiver again, and the loss of the copy is said once, with ids only.
+  private copyReceiverOfNote(
+    parent: SaleReceiver,
+    noteId: string
+  ): {
+    readable: boolean
+    receiverEncrypted: Uint8Array<ArrayBuffer>
+    masks: ReturnType<typeof copiedMasksOf>
+  } {
+    const opened = this.tryOpenReceiverRecord(
+      parent.receiverEncrypted,
+      parent.organizationId,
+      parent.id,
+      true
+    )
+    if (opened !== null) {
+      return {
+        readable: true,
+        receiverEncrypted: this.sealReceiver(opened, parent.organizationId, noteId),
+        masks: copiedMasksOf(parent)
+      }
+    }
+    this.logger.warn(
+      { parentDocumentId: parent.id, documentId: noteId },
+      'the receiver of a credit note was left empty: the one of its document cannot be read'
+    )
+    return {
+      readable: false,
+      receiverEncrypted: this.sealReceiver(
+        receiverRecord(receiverOf({})),
+        parent.organizationId,
+        noteId
+      ),
+      masks: maskColumnsOf(receiverOf({}))
+    }
+  }
+
+  // A receiver sealed against the row (and the organization) that holds it: ONE place for every write of the column
+  private sealReceiver(
+    receiver: Record<string, unknown>,
+    organizationId: string,
+    documentId: string
+  ): Uint8Array<ArrayBuffer> {
+    return new Uint8Array(
+      this.cipher.sealBindable(receiver, fiscalDocumentReceiverAad(organizationId, documentId))
+    )
   }
 
   // ---------------------------------------------------------------- a dispatch makes a remission note
@@ -1008,7 +1087,8 @@ export class FiscalDocumentsService {
           return null
         }
         return this.insertRemissionNote(tx, organizationId, shipment, issuer, sale, {
-          encrypted: new Uint8Array(this.cipher.seal(receiverRecord(sale.receiver))),
+          sealFor: newRowId =>
+            this.sealReceiver(receiverRecord(sale.receiver), organizationId, newRowId),
           masks: maskColumnsOf(sale.receiver)
         })
       })
@@ -1030,14 +1110,17 @@ export class FiscalDocumentsService {
       taxCents: number
       linesSnapshot: Json
     },
+    // The receiver is given as a function of the id of the row, which is chosen here, before the insert: the seal is bound to it
     receiver: {
-      encrypted: Uint8Array<ArrayBuffer>
+      sealFor: (newRowId: string) => Uint8Array<ArrayBuffer>
       masks: ReturnType<typeof copiedMasksOf>
     }
   ): Promise<string> {
     const sequenceNumber = await this.takeSequence(tx, organizationId)
+    const newId = randomUUID()
     const created = await tx.fiscalDocument.create({
       data: {
+        id: newId,
         organizationId,
         storeId: sale.storeId,
         orderId: shipment.orderId,
@@ -1051,7 +1134,7 @@ export class FiscalDocumentsService {
         environment: issuer.environment,
         issuerSnapshot: toJson(this.issuerInput(issuer)),
         linesSnapshot: sale.linesSnapshot,
-        receiverEncrypted: receiver.encrypted,
+        receiverEncrypted: receiver.sealFor(newId),
         ...receiver.masks,
         currency: sale.currency,
         totalCents: sale.totalCents,
@@ -1197,7 +1280,8 @@ export class FiscalDocumentsService {
           customerFiscalDataAad(storeId, row.id)
         )
       )
-    } catch {
+    } catch (error) {
+      rethrowUnlessUnreadable(error)
       // `openSealed` logged the name of the error, the cause and the ids
       throw new PlatformException(
         ErrorCodes.FISCAL_CUSTOMER_DATA_INVALID,
@@ -1339,8 +1423,11 @@ export class FiscalDocumentsService {
       },
       select: { id: true }
     })
+    const newId = randomUUID()
+    const noteReceiver = this.copyReceiverOfNote(parent, newId)
     const created = await tx.fiscalDocument.create({
       data: {
+        id: newId,
         organizationId,
         storeId: note.storeId,
         orderId,
@@ -1357,8 +1444,8 @@ export class FiscalDocumentsService {
         issuerSnapshot: toJson(this.issuerInput(issuer)),
         linesSnapshot: note.linesSnapshot,
         // The receiver of a credit note is the one of the sale document it cancels
-        receiverEncrypted: new Uint8Array(parent.receiverEncrypted),
-        ...copiedMasksOf(parent),
+        receiverEncrypted: noteReceiver.receiverEncrypted,
+        ...noteReceiver.masks,
         currency: note.currency,
         totalCents: note.totalCents,
         taxCents: note.taxCents
@@ -1543,7 +1630,7 @@ export class FiscalDocumentsService {
       // A credit note whose sale document has not been accepted yet: nothing was claimed, the queue asks again with its backoff
       throw new FiscalDocumentBusyError('the sale document of this credit note is not accepted yet')
     }
-    const { doc, issuer, provider, original } = claimed
+    const { doc, issuer, provider, original, receiverUnreadable } = claimed
     if (original === 'voided') {
       await this.reject(
         doc.id,
@@ -1553,6 +1640,18 @@ export class FiscalDocumentsService {
         {
           beforeSending: true
         }
+      )
+      return
+    }
+    // A note never goes out with a receiver that is not the one of its document: with the parent unreadable (a rotated key, a damaged row) the
+    // note is refused, with the reason a person can read, and a retry reads the parent again
+    if (receiverUnreadable) {
+      await this.reject(
+        doc.id,
+        organizationId,
+        doc.claimToken,
+        FiscalRejectionReasons.RECEIVER_UNREADABLE,
+        { beforeSending: true }
       )
       return
     }
@@ -1611,7 +1710,7 @@ export class FiscalDocumentsService {
       await this.sendKept(organizationId, doc, provider, context)
       return
     }
-    const receiver = this.openReceiver(doc.receiverEncrypted, doc.id)
+    const receiver = this.openReceiver(doc.receiverEncrypted, organizationId, doc.id)
     const parts = record(doc.linesSnapshot)
     const sale = saleOf(doc, parts)
     // The provider never sees a sale whose parts do not add up to what the order took
@@ -1865,9 +1964,12 @@ export class FiscalDocumentsService {
   ): Promise<void> {
     let payload: Record<string, unknown> | null = null
     if (doc.builtPayloadEncrypted !== null)
-      payload = this.openCredentials(doc.builtPayloadEncrypted, SealedValueKind.BUILT_PAYLOAD, {
-        documentId: doc.id
-      })
+      payload = this.openCredentials(
+        doc.builtPayloadEncrypted,
+        SealedValueKind.BUILT_PAYLOAD,
+        { documentId: doc.id },
+        fiscalDocumentPayloadAad(organizationId, doc.id)
+      )
     if (payload === null) {
       await this.reject(
         doc.id,
@@ -2264,6 +2366,8 @@ export class FiscalDocumentsService {
         | 'voided' = null
       let receiverEncrypted: Uint8Array<ArrayBuffer> | undefined
       let copiedMasks: ReturnType<typeof copiedMasksOf> | undefined
+      // The document it cancels holds a receiver that cannot be read: the note is not sent, whatever its own receiver holds
+      let receiverUnreadable = false
       if (doc.kind === (FiscalDocumentKind.CREDIT_NOTE as string)) {
         const parent =
           doc.parentDocumentId === null
@@ -2285,8 +2389,13 @@ export class FiscalDocumentsService {
             providerData: parent.providerData
           }
           // The receiver of the note is the one of the document it cancels, as that document has it now
-          receiverEncrypted = new Uint8Array(parent.receiverEncrypted)
-          copiedMasks = copiedMasksOf(parent)
+          const copy = this.copyReceiverOfNote(parent, doc.id)
+          if (copy.readable) {
+            receiverEncrypted = copy.receiverEncrypted
+            copiedMasks = copy.masks
+          } else {
+            receiverUnreadable = true
+          }
         }
       }
       // The owner token is written by the same statement that moves the document, and only over the state this attempt read: a claim that
@@ -2312,7 +2421,8 @@ export class FiscalDocumentsService {
         doc: { ...updated, attempts: doc.attempts, claimToken },
         issuer,
         provider,
-        original
+        original,
+        receiverUnreadable
       }
     })
   }
@@ -2464,7 +2574,7 @@ export class FiscalDocumentsService {
         ? undefined
         : this.safeResponse(result.providerData, FiscalLimits.PROVIDER_DATA_MAX_CHARS)
     const response = result.response === undefined ? undefined : this.safeResponse(result.response)
-    const sealedPayload = this.sealPayload(built.payload)
+    const sealedPayload = this.sealPayload(organizationId, documentId, built.payload)
     const accepted = await this.inTx(organizationId, async tx => {
       await tx.$queryRaw`SELECT id FROM fiscal_documents WHERE id = ${documentId} AND organization_id = ${organizationId} FOR UPDATE`
       const doc = await tx.fiscalDocument.findFirstOrThrow({
@@ -2580,12 +2690,18 @@ export class FiscalDocumentsService {
   // logged, and a fault in sealing it never decides the void (the authority has voided the document already): the event is then not kept, and
   // the delivery says so instead of making a file up.
   private sealVoidEvent(
+    organizationId: string,
     documentId: string,
     event: VoidResult['event']
   ): Uint8Array<ArrayBuffer> | null {
     if (event === undefined) return null
     try {
-      return new Uint8Array(this.cipher.seal({ event: event.content, signature: event.signature }))
+      return new Uint8Array(
+        this.cipher.sealBindable(
+          { event: event.content, signature: event.signature },
+          fiscalDocumentVoidEventAad(organizationId, documentId)
+        )
+      )
     } catch (error) {
       this.logger.error(
         { documentId, err: errorName(error) },
@@ -2596,8 +2712,17 @@ export class FiscalDocumentsService {
   }
 
   // The document as the provider built it holds the receiver's data (name, tax id, address): it is sealed like the receiver
-  private sealPayload(payload: Readonly<Record<string, unknown>>): Uint8Array<ArrayBuffer> {
-    return new Uint8Array(this.cipher.seal(this.safeJson(payload) as Record<string, unknown>))
+  private sealPayload(
+    organizationId: string,
+    documentId: string,
+    payload: Readonly<Record<string, unknown>>
+  ): Uint8Array<ArrayBuffer> {
+    return new Uint8Array(
+      this.cipher.sealBindable(
+        this.safeJson(payload) as Record<string, unknown>,
+        fiscalDocumentPayloadAad(organizationId, documentId)
+      )
+    )
   }
 
   // `byAuthority`: the authority (not core) refused this submission, so the next one is a new submission with a new key and a fresh
@@ -2617,7 +2742,9 @@ export class FiscalDocumentsService {
     } = {}
   ): Promise<void> {
     const sealedPayload =
-      options.built === undefined ? undefined : this.sealPayload(options.built.payload)
+      options.built === undefined
+        ? undefined
+        : this.sealPayload(organizationId, documentId, options.built.payload)
     const response =
       options.response === undefined ? undefined : this.safeResponse(options.response)
     await this.inTx(organizationId, async tx => {
@@ -2840,7 +2967,7 @@ export class FiscalDocumentsService {
       }
       // A receiver that cannot be opened is not merged over: the change would be laid on an empty one and drop what was stored. The
       // person then writes the whole receiver (every field sent, null to leave one empty), or the api refuses with a reason.
-      const opened = this.tryOpenReceiver(doc.receiverEncrypted, doc.id)
+      const opened = this.tryOpenReceiver(doc.receiverEncrypted, organizationId, doc.id)
       if (opened === null && !WHOLE_RECEIVER_FIELDS.every(field => field in patch)) {
         throw new PlatformException(
           ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
@@ -2871,7 +2998,7 @@ export class FiscalDocumentsService {
       await tx.fiscalDocument.update({
         where: { id },
         data: {
-          receiverEncrypted: new Uint8Array(this.cipher.seal(receiverRecord(next))),
+          receiverEncrypted: this.sealReceiver(receiverRecord(next), organizationId, id),
           ...maskColumnsOf(next)
         }
       })
@@ -3148,7 +3275,7 @@ export class FiscalDocumentsService {
                   }
                 })
           if (other === null) throw resourceNotFound('replacement fiscal document')
-          const stored = this.storedOf(other)
+          const stored = this.storedOf(organizationId, other)
           if (stored === null) {
             throw new PlatformException(
               ErrorCodes.FISCAL_PROVIDER_UNAVAILABLE,
@@ -3206,7 +3333,7 @@ export class FiscalDocumentsService {
           )
         }
         // The document as it was built is what the invalidation is about: a provider is never asked to invalidate an empty one
-        const stored = this.storedOf(doc)
+        const stored = this.storedOf(organizationId, doc)
         if (stored === null) {
           throw new PlatformException(
             ErrorCodes.FISCAL_PROVIDER_UNAVAILABLE,
@@ -3306,7 +3433,7 @@ export class FiscalDocumentsService {
     }
     // The event this very call signed and the authority accepted, sealed: written by the statement that voids the document and by nothing else, so
     // an attempt the authority refused, or one answered by a consultation (no event of ours), never leaves one behind
-    const sealedEvent = this.sealVoidEvent(id, outcome.event)
+    const sealedEvent = this.sealVoidEvent(organizationId, id, outcome.event)
     // Whether the event was kept goes in the trail of the void, so "the event was lost" (the provider gave one and it could not be sealed) is
     // told from "there never was one of ours" (the authority already held the invalidation)
     const eventState: VoidEventState =
@@ -3541,19 +3668,25 @@ export class FiscalDocumentsService {
   }
 
   // A document as a provider is shown it: what was built, readable; null when the sealed copy cannot be opened
-  private storedOf(doc: {
-    id: string
-    documentType: string
-    externalNumber: string | null
-    providerData: unknown
-    builtPayloadEncrypted: Uint8Array | null
-  }): StoredFiscalDocument | null {
+  private storedOf(
+    organizationId: string,
+    doc: {
+      id: string
+      documentType: string
+      externalNumber: string | null
+      providerData: unknown
+      builtPayloadEncrypted: Uint8Array | null
+    }
+  ): StoredFiscalDocument | null {
     const payload =
       doc.builtPayloadEncrypted === null
         ? null
-        : this.openCredentials(doc.builtPayloadEncrypted, SealedValueKind.BUILT_PAYLOAD, {
-            documentId: doc.id
-          })
+        : this.openCredentials(
+            doc.builtPayloadEncrypted,
+            SealedValueKind.BUILT_PAYLOAD,
+            { documentId: doc.id },
+            fiscalDocumentPayloadAad(organizationId, doc.id)
+          )
     if (payload === null || payload['unreadable'] === true) return null
     return {
       documentType: doc.documentType,
@@ -3694,8 +3827,10 @@ export class FiscalDocumentsService {
         },
         select: { id: true }
       })
+      const newId = randomUUID()
       const created = await tx.fiscalDocument.create({
         data: {
+          id: newId,
           organizationId,
           storeId: sale.storeId,
           orderId: scope.orderId,
@@ -3709,7 +3844,7 @@ export class FiscalDocumentsService {
           environment: issuer.environment,
           issuerSnapshot: toJson(this.issuerInput(issuer)),
           linesSnapshot: sale.linesSnapshot,
-          receiverEncrypted: new Uint8Array(old.receiverEncrypted),
+          receiverEncrypted: this.copyReceiverFrom(old, newId),
           ...copiedMasksOf(old),
           currency: sale.currency,
           totalCents: sale.totalCents,
@@ -4020,7 +4155,7 @@ export class FiscalDocumentsService {
         )
       }
       return this.insertRemissionNote(tx, organizationId, shipment, issuer, sale, {
-        encrypted: new Uint8Array(old.receiverEncrypted),
+        sealFor: newRowId => this.copyReceiverFrom(old, newRowId),
         masks: copiedMasksOf(old)
       })
     })
@@ -4130,7 +4265,16 @@ export class FiscalDocumentsService {
       for (const note of notes) {
         // A note whose invalidation is being sent now needs no notice
         if (note.voidClaimUntil !== null && note.voidClaimUntil.getTime() > now.getTime()) continue
-        if (this.announceNote(tx, organizationId, note, shipmentId, this.storedOf(note), now)) {
+        if (
+          this.announceNote(
+            tx,
+            organizationId,
+            note,
+            shipmentId,
+            this.storedOf(organizationId, note),
+            now
+          )
+        ) {
           told += 1
         }
       }
@@ -4355,28 +4499,45 @@ export class FiscalDocumentsService {
 
   // A row whose receiver cannot be opened reads as an empty receiver: one bad row never breaks the list, and the document that holds
   // it is refused for its missing data until a person writes the receiver again
-  private openReceiver(sealed: Uint8Array, documentId: string, quiet = false): FiscalReceiver {
-    return this.tryOpenReceiver(sealed, documentId, quiet) ?? receiverOf({})
+  private openReceiver(
+    sealed: Uint8Array,
+    organizationId: string,
+    documentId: string,
+    quiet = false
+  ): FiscalReceiver {
+    return this.tryOpenReceiver(sealed, organizationId, documentId, quiet) ?? receiverOf({})
   }
 
-  // The receiver, or null when it cannot be opened (a rotated key, a damaged row)
+  // The receiver, or null when it cannot be opened (a rotated key, a damaged row, a value of another row)
   private tryOpenReceiver(
     sealed: Uint8Array,
+    organizationId: string,
     documentId: string,
     quiet = false
   ): FiscalReceiver | null {
+    const opened = this.tryOpenReceiverRecord(sealed, organizationId, documentId, quiet)
+    return opened === null ? null : receiverOf(opened)
+  }
+
+  // The stored record of the receiver as it opens (the copy of a receiver keeps it whole), or null
+  private tryOpenReceiverRecord(
+    sealed: Uint8Array,
+    organizationId: string,
+    documentId: string,
+    quiet = false
+  ): Record<string, unknown> | null {
     try {
-      return receiverOf(
-        openSealed(
-          this.cipher,
-          this.logger,
-          sealed,
-          SealedValueKind.RECEIVER,
-          { documentId },
-          quiet
-        )
+      return openSealed(
+        this.cipher,
+        this.logger,
+        sealed,
+        SealedValueKind.RECEIVER,
+        { documentId },
+        quiet,
+        fiscalDocumentReceiverAad(organizationId, documentId)
       )
-    } catch {
+    } catch (error) {
+      rethrowUnlessUnreadable(error)
       return null
     }
   }
@@ -4389,7 +4550,8 @@ export class FiscalDocumentsService {
   ): Record<string, unknown> | null {
     try {
       return openSealed(this.cipher, this.logger, sealed, what, ref, false, aad)
-    } catch {
+    } catch (error) {
+      rethrowUnlessUnreadable(error)
       return null
     }
   }
@@ -4501,45 +4663,48 @@ export class FiscalDocumentsService {
     }
   }
 
-  private view(row: {
-    id: string
-    storeId: string
-    orderId: string | null
-    purchaseId: string | null
-    kind: string
-    shipmentId: string | null
-    returnId: string | null
-    parentDocumentId: string | null
-    replacesDocumentId: string | null
-    journalEntryId: string | null
-    sequenceNumber: number
-    documentType: string
-    status: string
-    providerId: string
-    environment: string
-    externalNumber: string | null
-    currency: string
-    totalCents: number
-    taxCents: number
-    rejectionReason: string | null
-    rejectedAt: Date | null
-    voidRejectedAt: Date | null
-    attempts: number
-    contingencyId: string | null
-    voidReason: string | null
-    voidedAt: Date | null
-    issuedAt: Date | null
-    createdAt: Date
-    receiverEncrypted: Uint8Array
-    receiverNameMasked: string | null
-    receiverTaxIdMasked: string | null
-    receiverMaskedAt: Date | null
-    replacedBy: { id: string }[]
-  }): FiscalDocumentView {
+  private view(
+    organizationId: string,
+    row: {
+      id: string
+      storeId: string
+      orderId: string | null
+      purchaseId: string | null
+      kind: string
+      shipmentId: string | null
+      returnId: string | null
+      parentDocumentId: string | null
+      replacesDocumentId: string | null
+      journalEntryId: string | null
+      sequenceNumber: number
+      documentType: string
+      status: string
+      providerId: string
+      environment: string
+      externalNumber: string | null
+      currency: string
+      totalCents: number
+      taxCents: number
+      rejectionReason: string | null
+      rejectedAt: Date | null
+      voidRejectedAt: Date | null
+      attempts: number
+      contingencyId: string | null
+      voidReason: string | null
+      voidedAt: Date | null
+      issuedAt: Date | null
+      createdAt: Date
+      receiverEncrypted: Uint8Array
+      receiverNameMasked: string | null
+      receiverTaxIdMasked: string | null
+      receiverMaskedAt: Date | null
+      replacedBy: { id: string }[]
+    }
+  ): FiscalDocumentView {
     // A row with its masks calculated opens no sealed value (a page of documents opens none); a row without them is opened as before
     const receiverView =
       row.receiverMaskedAt === null
-        ? maskedReceiverView(this.openReceiver(row.receiverEncrypted, row.id, true))
+        ? maskedReceiverView(this.openReceiver(row.receiverEncrypted, organizationId, row.id, true))
         : {
             name: row.receiverNameMasked,
             taxIdMasked: row.receiverTaxIdMasked,
