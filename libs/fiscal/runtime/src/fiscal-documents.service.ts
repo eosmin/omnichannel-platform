@@ -122,7 +122,7 @@ import {
   sameIssuer,
   SHIPMENT_STATES_THAT_BACK_GOODS
 } from './fiscal-rules'
-import { cappedResponse, type Json, plainText, record, toJson } from './json'
+import { canonicalJson, cappedResponse, type Json, plainText, record, toJson } from './json'
 import { openSealed, rethrowUnlessUnreadable, type SealedRef } from './sealed-open'
 import { withTimeout } from './with-timeout'
 
@@ -3312,7 +3312,7 @@ export class FiscalDocumentsService {
     }
     // Only the state is kept (a digest of it): the answer of the authority may carry the seller's data
     const digest = createHash('sha256')
-      .update(JSON.stringify({ state: consulted.state, answer: consulted }))
+      .update(canonicalJson({ state: consulted.state, answer: consulted }))
       .digest('hex')
     const outcome = await this.prisma.tenantTransaction(
       { storeIds: [], organizationIds: [organizationId], userId: actor.userId },

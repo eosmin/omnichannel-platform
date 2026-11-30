@@ -234,6 +234,53 @@ describe('Giving up a refused invoice of an excluded subject (the route)', () =>
     expect(consult).not.toHaveBeenCalled()
   })
 
+  it('answers 409 without asking the authority for an invoice that is kept in a contingency', async () => {
+    const { id } = await refused()
+    await owner.$executeRaw`
+      INSERT INTO fiscal_contingencies (id, organization_id, provider_id, environment, status, origin, reason, event_code, started_at, ended_at, reported_at, window_ends_at, updated_at)
+      VALUES ('abandon-route-c', ${ctx.orgA.id}, 'simulator', 'sandbox', 'reported', 'user', 'r', ${`abandon-route-${randomUUID()}`}, now(), now(), now(), now(), now())`
+    await owner.$executeRaw`UPDATE fiscal_documents SET contingency_id = 'abandon-route-c' WHERE id = ${id}`
+    const consult = consultAnswers({ state: FiscalConsultState.NOT_FOUND })
+    const refusal = await abandon(ctx.adminA, ctx.storeA, id)
+    expect(refusal.status).toBe(CONFLICT)
+    expect(errorOf(refusal).metadata?.reason).toBe(FiscalConflictReasons.ABANDON_NOT_DEFINITIVE)
+    expect(consult).not.toHaveBeenCalled()
+    expect(await statusOf(id)).toBe(FiscalDocumentStatus.REJECTED)
+  })
+
+  it('answers 409 and changes nothing when the invoice was sent again while the authority was asked', async () => {
+    const { id } = await refused()
+    jest.spyOn(provider(), 'consult').mockImplementation(async () => {
+      await owner.fiscalDocument.update({
+        where: { id },
+        data: {
+          status: FiscalDocumentStatus.QUEUED,
+          rejectedAt: null,
+          submission: { increment: 1 }
+        }
+      })
+      return { state: FiscalConsultState.NOT_FOUND }
+    })
+    const refusal = await abandon(ctx.adminA, ctx.storeA, id)
+    expect(refusal.status).toBe(CONFLICT)
+    expect(errorOf(refusal).metadata?.reason).toBe(FiscalConflictReasons.ABANDON_NOT_DEFINITIVE)
+    expect(await statusOf(id)).toBe(FiscalDocumentStatus.QUEUED)
+    expect(await owner.fiscalDocumentAbandonment.count({ where: { documentId: id } })).toBe(0)
+  })
+
+  it('answers that the time is still open when the clock of the database says so after the authority answered', async () => {
+    const { id } = await refused()
+    jest.spyOn(provider(), 'consult').mockImplementation(async () => {
+      await owner.fiscalDocument.update({ where: { id }, data: { rejectedAt: new Date() } })
+      return { state: FiscalConsultState.NOT_FOUND }
+    })
+    const refusal = await abandon(ctx.adminA, ctx.storeA, id)
+    expect(refusal.status).toBe(CONFLICT)
+    expect(errorOf(refusal).metadata?.reason).toBe(FiscalConflictReasons.ABANDON_WINDOW_OPEN)
+    expect(await statusOf(id)).toBe(FiscalDocumentStatus.REJECTED)
+    expect(await owner.fiscalDocumentAbandonment.count({ where: { documentId: id } })).toBe(0)
+  })
+
   it('is for the people who manage the fiscal documents, and another organization does not see the invoice', async () => {
     const { id } = await refused()
     const consult = consultAnswers({ state: FiscalConsultState.NOT_FOUND })

@@ -207,6 +207,166 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
     })
   })
 
+  describe('what the function asks of the invoice and of the answer', () => {
+    it('does not give up an invoice that is kept in a contingency, and leaves it refused with no evidence', async () => {
+      const { id } = await refused()
+      await owner.$executeRaw`
+        INSERT INTO fiscal_contingencies (id, organization_id, provider_id, environment, status, origin, reason, event_code, started_at, ended_at, reported_at, window_ends_at, updated_at)
+        VALUES ('abandon-held-c', ${ctx.orgA.id}, 'simulator', 'sandbox', 'reported', 'user', 'r', ${`abandon-held-${randomUUID()}`}, now(), now(), now(), now(), now())`
+      await owner.$executeRaw`UPDATE fiscal_documents SET contingency_id = 'abandon-held-c' WHERE id = ${id}`
+      const client = await asApp()
+      try {
+        expect(await abandon(client, id)).toBe(false)
+        await client.query('COMMIT')
+      } finally {
+        await client.end()
+      }
+      expect(await statusOf(id)).toBe('rejected')
+      expect(await owner.fiscalDocumentAbandonment.count({ where: { documentId: id } })).toBe(0)
+    })
+
+    it('counts the wait it is told: a longer window than the age of the refusal gives nothing up, the age itself does', async () => {
+      const { id } = await refused()
+      const client = await asApp()
+      try {
+        // The refusal is three days old: a window of five days is not over, and of three days less a second is
+        expect(await abandon(client, id, 'rejected', 5 * DAY_SECONDS)).toBe(false)
+        expect(await abandon(client, id, 'rejected', 3 * DAY_SECONDS + 60)).toBe(false)
+        expect(await abandon(client, id, 'rejected', 3 * DAY_SECONDS - 60)).toBe(true)
+        await client.query('COMMIT')
+      } finally {
+        await client.end()
+      }
+      expect(await statusOf(id)).toBe('abandoned')
+    })
+
+    it('writes the whole row of the evidence, with the digest it is given, and refuses a digest that is not one', async () => {
+      const { id, purchaseId } = await refused()
+      const digest = 'a'.repeat(64)
+      const bad = await asApp()
+      try {
+        const malformed = await failure(() =>
+          bad.query(CALL, [ctx.orgA.id, id, 'rejected', DAY_SECONDS, 'not-a-digest'])
+        )
+        expect(malformed.code).toBe(CHECK_VIOLATION)
+      } finally {
+        await bad.query('ROLLBACK')
+        await bad.end()
+      }
+      expect(await statusOf(id)).toBe('rejected')
+      const client = await asApp('person-a')
+      try {
+        const done = await client.query<{ changed: boolean }>(CALL, [
+          ctx.orgA.id,
+          id,
+          'rejected',
+          DAY_SECONDS,
+          digest
+        ])
+        expect(done.rows[0]?.changed).toBe(true)
+        await client.query('COMMIT')
+      } finally {
+        await client.end()
+      }
+      const document = await owner.fiscalDocument.findUniqueOrThrow({
+        where: { id },
+        select: { rejectedAt: true }
+      })
+      const row = await owner.fiscalDocumentAbandonment.findFirstOrThrow({
+        where: { documentId: id }
+      })
+      expect(row).toMatchObject({
+        organizationId: ctx.orgA.id,
+        documentId: id,
+        purchaseId,
+        consultState: 'rejected',
+        evidenceDigest: digest,
+        decidedBy: 'person-a'
+      })
+      expect(row.rejectedAt).toEqual(document.rejectedAt)
+      expect(row.decidedAt.getTime()).toBeGreaterThan(0)
+    })
+  })
+
+  describe('the record after a give-up of a substitute', () => {
+    const substitute = (
+      purchaseId: string,
+      replaces: string,
+      extra: Record<string, unknown> = {}
+    ) =>
+      owner.fiscalDocument.create({
+        data: { ...invoiceData(purchaseId, extra), replacesDocumentId: replaces },
+        select: { id: true }
+      })
+
+    it('takes a new substitute once the refused one is given up (the index of the substitutes does not count it)', async () => {
+      const purchaseId = await record()
+      const original = await owner.fiscalDocument.create({
+        data: invoiceData(purchaseId, {
+          status: FiscalDocumentStatus.ACCEPTED,
+          rejectedAt: null,
+          attempts: 0
+        }),
+        select: { id: true }
+      })
+      const first = await substitute(purchaseId, original.id)
+      const blocked = await failure(() =>
+        substitute(purchaseId, original.id, {
+          status: FiscalDocumentStatus.QUEUED,
+          rejectedAt: null
+        })
+      )
+      expect(blocked.message).toMatch(
+        /uq_fiscal_documents_live_purchase_replacement|Unique constraint/u
+      )
+      const client = await asApp()
+      try {
+        expect(await abandon(client, first.id)).toBe(true)
+        await client.query('COMMIT')
+      } finally {
+        await client.end()
+      }
+      const second = await substitute(purchaseId, original.id, {
+        status: FiscalDocumentStatus.QUEUED,
+        rejectedAt: null
+      })
+      expect(second.id).not.toBe(first.id)
+    })
+
+    it('takes an invoice that replaces nothing once the substitute is given up (the clause of the scope trigger does not count it)', async () => {
+      const purchaseId = await record()
+      const original = await owner.fiscalDocument.create({
+        data: invoiceData(purchaseId, {
+          status: FiscalDocumentStatus.VOIDED,
+          rejectedAt: null,
+          attempts: 0,
+          voidedAt: new Date(),
+          voidReason: 'fixture'
+        }),
+        select: { id: true }
+      })
+      const sub = await substitute(purchaseId, original.id)
+      const refusedNew = await failure(() =>
+        owner.fiscalDocument.create({
+          data: invoiceData(purchaseId, { status: FiscalDocumentStatus.QUEUED, rejectedAt: null })
+        })
+      )
+      expect(refusedNew.message).toMatch(/replaces nothing|Unique constraint/u)
+      const client = await asApp()
+      try {
+        expect(await abandon(client, sub.id)).toBe(true)
+        await client.query('COMMIT')
+      } finally {
+        await client.end()
+      }
+      const fresh = await owner.fiscalDocument.create({
+        data: invoiceData(purchaseId, { status: FiscalDocumentStatus.QUEUED, rejectedAt: null }),
+        select: { id: true }
+      })
+      expect(fresh.id).toBeTruthy()
+    })
+  })
+
   describe('the door of the guard', () => {
     it('is the only way: a direct UPDATE, even with the setting turned on by hand, is refused', async () => {
       const { id } = await refused()
@@ -311,6 +471,27 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
         select: { updatedAt: true }
       })
       expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime())
+    })
+
+    it('does not let the owner with the door open by hand move a queued, an accepted or a claimed invoice', async () => {
+      const queued = await refused({ status: FiscalDocumentStatus.QUEUED, rejectedAt: null })
+      const accepted = await refused({ status: FiscalDocumentStatus.ACCEPTED, rejectedAt: null })
+      const claimed = await refused({ claimToken: 'claim-token-fixture' })
+      for (const id of [queued.id, accepted.id, claimed.id]) {
+        const holder = new pg.Client({ connectionString: connectionUrls().owner })
+        await holder.connect()
+        try {
+          await holder.query('BEGIN')
+          await holder.query("SELECT set_config('app.fiscal_abandon', 'on', true)")
+          const refusal = await failure(() =>
+            holder.query("UPDATE fiscal_documents SET status = 'abandoned' WHERE id = $1", [id])
+          )
+          expect(refusal.code).toBe(INTEGRITY_VIOLATION)
+        } finally {
+          await holder.query('ROLLBACK')
+          await holder.end()
+        }
+      }
     })
 
     it('is for a refused invoice only: a queued one is refused, and a row of another kind cannot hold the status', async () => {
@@ -453,6 +634,14 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
           expect(rows[0]?.ok).toBe(false)
         }
       }
+    })
+  })
+
+  describe('the evidence table', () => {
+    it('refuses a TRUNCATE, even to the owner', async () => {
+      await expect(
+        owner.$executeRawUnsafe('TRUNCATE fiscal_document_abandonments')
+      ).rejects.toThrow(/FISCAL_ABANDONMENT_IMMUTABLE/u)
     })
   })
 

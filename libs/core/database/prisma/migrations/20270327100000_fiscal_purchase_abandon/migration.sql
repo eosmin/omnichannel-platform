@@ -220,6 +220,13 @@ CREATE FUNCTION fiscal_abandon_purchase_document(
 REVOKE EXECUTE ON FUNCTION fiscal_abandon_purchase_document(text, text, text, bigint, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fiscal_abandon_purchase_document(text, text, text, bigint, text) TO platform_app;
 
+-- A document is replaced once (20261223100000): a substitute that a person gave up replaces nothing, so it must not keep the original from being
+-- replaced by another one (the original is accepted and still has to be corrected)
+DROP INDEX IF EXISTS "uq_fiscal_documents_replaces";
+CREATE UNIQUE INDEX "uq_fiscal_documents_replaces" ON "fiscal_documents"("replaces_document_id")
+  WHERE replaces_document_id IS NOT NULL AND status <> 'abandoned';
+-- (made before the two below: Postgres checks the unique indexes of a table in the order they were made, and the first to refuse names itself)
+
 -- `abandoned` is not alive: both indexes leave it out (the record is invoiced again, or voided)
 DROP INDEX IF EXISTS "uq_fiscal_documents_live_purchase_replacement";
 DROP INDEX IF EXISTS "uq_fiscal_documents_live_purchase";

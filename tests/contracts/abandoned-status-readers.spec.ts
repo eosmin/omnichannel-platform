@@ -7,15 +7,18 @@ import { join, relative, resolve } from 'node:path'
 // the remission notes (they are never abandoned: the database says so) and is listed here with how many there are, or it names `ABANDONED` too.
 // A new reader that is in neither place fails, so the next one is not found in production.
 
-const ROOT = resolve(__dirname, '../../../..')
+const ROOT = resolve(__dirname, '../..')
+// Every form of "this document is not voided": `not: VOIDED`, `notIn: [... VOIDED ...]` (on several lines too), `!== VOIDED`, `!= 'voided'` and
+// `<> 'voided'` / `<> ${VOIDED}` in SQL. Read over the whole text of the file, so a reader broken over lines is found.
 const NOT_VOIDED =
-  /not: (?:FiscalDocumentStatus\.VOIDED|'voided')|<> *(?:\$\{FiscalDocumentStatus\.VOIDED\}|'voided')|notIn: \[[^\]]*VOIDED[^\]]*\]/gu
+  /not: (?:FiscalDocumentStatus\.VOIDED|'voided')|(?:!==|!=) *\(?(?:FiscalDocumentStatus\.VOIDED|'voided')|<> *(?:\$\{FiscalDocumentStatus\.VOIDED\}|'voided')|notIn: \[[^\]]*VOIDED[^\]]*\]/gu
 
 // file (from the root) -> the readers of documents that are never abandoned (a sale, a credit note, a remission note), by count
 const NEVER_ABANDONED: Readonly<Record<string, number>> = {
   'apps/worker/src/finance/books-reconciler.service.ts': 1,
   'libs/fiscal/runtime/src/fiscal-sweep.service.ts': 2,
-  'libs/fiscal/runtime/src/fiscal-documents.service.ts': 8
+  // 8 filters of a sale document or a credit note, and 3 checks of a sale or of a credit note that was voided (`!== VOIDED`)
+  'libs/fiscal/runtime/src/fiscal-documents.service.ts': 11
 }
 
 const SKIPPED = new Set(['node_modules', 'generated', 'dist', '.next', '.nx'])
@@ -34,16 +37,13 @@ describe('the readers of "not voided" know the abandoned status', () => {
   beforeAll(() => {
     for (const top of ['apps', 'libs', 'scripts']) {
       for (const file of sources(join(ROOT, top))) {
-        const lines = readFileSync(file, 'utf8').split('\n')
-        lines.forEach((text, index) => {
-          if (text.includes('FiscalDocumentStatus') || text.includes("'voided'")) {
-            NOT_VOIDED.lastIndex = 0
-            if (NOT_VOIDED.test(text)) {
-              const key = relative(ROOT, file)
-              found.set(key, [...(found.get(key) ?? []), { line: index + 1, text }])
-            }
-          }
-        })
+        const text = readFileSync(file, 'utf8')
+        if (!text.includes('VOIDED') && !text.includes("'voided'")) continue
+        for (const hit of text.matchAll(NOT_VOIDED)) {
+          const line = text.slice(0, hit.index).split('\n').length
+          const key = relative(ROOT, file)
+          found.set(key, [...(found.get(key) ?? []), { line, text: hit[0] }])
+        }
       }
     }
   })

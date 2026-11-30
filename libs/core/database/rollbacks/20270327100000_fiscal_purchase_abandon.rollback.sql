@@ -117,6 +117,8 @@ DROP FUNCTION IF EXISTS fiscal_abandon_purchase_document(text, text, text, bigin
 DROP FUNCTION IF EXISTS fiscal_abandon_door_open();
 DROP TABLE IF EXISTS "fiscal_document_abandonments";
 DROP FUNCTION IF EXISTS forbid_fiscal_document_abandonment_change();
+DROP INDEX IF EXISTS "uq_fiscal_documents_replaces";
+CREATE UNIQUE INDEX "uq_fiscal_documents_replaces" ON "fiscal_documents"("replaces_document_id") WHERE replaces_document_id IS NOT NULL;
 DROP INDEX IF EXISTS "uq_fiscal_documents_live_purchase_replacement";
 DROP INDEX IF EXISTS "uq_fiscal_documents_live_purchase";
 CREATE UNIQUE INDEX "uq_fiscal_documents_live_purchase" ON "fiscal_documents"("organization_id", "purchase_id")

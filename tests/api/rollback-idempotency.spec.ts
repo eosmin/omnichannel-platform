@@ -903,6 +903,13 @@ describe('Rollbacks that are safe to run twice', () => {
           `SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'uq_fiscal_documents_live_purchase'`
         )
       ).rows[0]?.def.includes('abandoned') === true
+    const indexDefOf = async (name: string): Promise<string> =>
+      (
+        await client.query<{ def: string }>(
+          'SELECT indexdef AS def FROM pg_indexes WHERE indexname = $1',
+          [name]
+        )
+      ).rows[0]?.def ?? ''
     const routineSource = async (name: string): Promise<string> =>
       (
         await client.query<{ prosrc: string }>(
@@ -945,6 +952,26 @@ describe('Rollbacks that are safe to run twice', () => {
         'abandoned'
       )
       expect(await routineSource('check_fiscal_document_scope')).not.toContain('abandoned')
+      // The two indexes and the trigger of the void have the bodies they had: a refused invoice is alive again for them
+      expect(await indexDefOf('uq_fiscal_documents_live_purchase_replacement')).not.toContain(
+        'abandoned'
+      )
+      expect(await indexDefOf('uq_fiscal_documents_live_purchase_replacement')).toContain(
+        'replaces_document_id IS NOT NULL'
+      )
+      expect(await indexDefOf('uq_fiscal_documents_live_purchase')).toContain("'voided'")
+      expect(await indexDefOf('uq_fiscal_documents_replaces')).not.toContain('abandoned')
+      expect(await indexDefOf('uq_fiscal_documents_replaces')).toContain(
+        'replaces_document_id IS NOT NULL'
+      )
+      expect(await routineSource('guard_excluded_subject_void_live_invoice')).toContain(
+        "status <> 'voided'"
+      )
+      expect(
+        await exists(
+          `SELECT 1 FROM pg_trigger WHERE tgname = 'trg_fiscal_documents_not_born_abandoned'`
+        )
+      ).toBe(false)
       await client.query(sql)
     } finally {
       await client.query('ROLLBACK')
