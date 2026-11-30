@@ -378,7 +378,7 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
         owner.$executeRaw`UPDATE fiscal_document_abandonments SET decided_by = 'x' WHERE document_id = ${id}`
       ).rejects.toThrow(/FISCAL_ABANDONMENT_IMMUTABLE/u)
       await expect(
-        owner.$executeRaw`DELETE FROM fiscal_document_abandonments WHERE document_id = ${id}`
+        owner.$executeRaw`DELETE FROM fiscal_document_abandonments WHERE organization_id = ${ctx.orgA.id}`
       ).rejects.toThrow(/FISCAL_ABANDONMENT_IMMUTABLE/u)
       for (const role of ['platform_app', 'platform_worker']) {
         for (const privilege of ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) {

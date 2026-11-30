@@ -121,7 +121,9 @@ export const WRITING_FUNCTION_NAMES: readonly string[] = [
   'fiscal_settle_unreadable_seller',
   'fiscal_claim_seller_index_alert',
   // the masked receiver of a fiscal document (Step 7.3-S11b-2), through the same door of the guard
-  'fiscal_mask_document'
+  'fiscal_mask_document',
+  // the give-up of a refused invoice of an excluded subject (D16-B): its status and its evidence row, through its own door of the guard
+  'fiscal_abandon_purchase_document'
 ]
 const WRITING_FUNCTIONS = new RegExp(`\\b(${WRITING_FUNCTION_NAMES.join('|')})\\s*\\(`, 'i')
 const writesSql = (text: string): boolean => WRITING_SQL.test(text) || WRITING_FUNCTIONS.test(text)

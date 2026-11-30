@@ -3043,8 +3043,9 @@ export class FiscalDocumentsService {
       await this.lockPurchaseRecord(tx, organizationId, doc.purchaseId)
       await this.assertBatchFinished(tx, organizationId, doc)
       // A refusal that the authority did not make (core refused it before sending: no `rejectedAt`) has no window and is fixed and retried
+      // (the refusal of the authority resets the attempts to 0, so the moment of the refusal is the only mark of it)
       const deadline = rejectionDeadline(doc.rejectedAt, new Date())
-      if (deadline === null || doc.attempts === 0) {
+      if (deadline === null) {
         throw conflict(
           FiscalConflictReasons.ABANDON_NOT_REFUSED_BY_AUTHORITY,
           'the invoice was not refused by the authority'
