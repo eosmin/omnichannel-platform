@@ -1,4 +1,4 @@
-import { countSealsWithoutData, isScanned } from './sealed-aad'
+import { countOpensWithoutData, countSealsWithoutData, isScanned } from './sealed-aad'
 
 const countOf = (source: string): number => countSealsWithoutData(source).code
 
@@ -53,5 +53,88 @@ describe('the ratchet of the seals without associated data', () => {
     expect(isScanned('tests/api/x.spec.ts')).toBe(false)
     expect(isScanned('apps/web-e2e/support/database.ts')).toBe(false)
     expect(isScanned('libs/core/database/generated/client/x.ts')).toBe(false)
+  })
+})
+
+const opensOf = (source: string): number => countOpensWithoutData(source).code
+
+describe('the ratchet of the opens without associated data', () => {
+  it('counts a reader that passes no data, and not one that passes it', () => {
+    expect(opensOf('cipher.openRotating(row.sellerEncrypted)')).toBe(1)
+    expect(opensOf('this.cipher.openRotating(row.sellerEncrypted).credentials')).toBe(1)
+    expect(opensOf('cipher.openTextRotating(sealed)')).toBe(1)
+    expect(opensOf('cipher.openText(sealed)')).toBe(1)
+    expect(opensOf('cipher.openRotating(row.sellerEncrypted, sellerAad(org, row.id))')).toBe(0)
+    expect(opensOf('cipher.openTextRotating(sealed, aad)')).toBe(0)
+    expect(opensOf('cipher.openText(sealed, aad)')).toBe(0)
+  })
+
+  it('counts the open of the dependencies of an export and of a cipher, and not another open', () => {
+    expect(opensOf('deps.open(purchase.sellerEncrypted)')).toBe(1)
+    expect(opensOf('this.deps.open(document.receiverEncrypted)')).toBe(1)
+    expect(opensOf('this.cipher.open(sealed)')).toBe(1)
+    expect(opensOf('deps.open(sealed, aad)')).toBe(0)
+    expect(opensOf("window.open('https://x.test')")).toBe(0)
+    expect(opensOf('fs.open(path)')).toBe(0)
+  })
+
+  it('counts the fiscal helpers by the place of their data', () => {
+    expect(opensOf('this.openCredentials(doc.builtPayloadEncrypted, kind, ref)')).toBe(1)
+    expect(opensOf('this.openCredentials(issuer.credentialsEncrypted, kind, ref, aad)')).toBe(0)
+    expect(opensOf('openSealed(cipher, logger, sealed, kind, ref)')).toBe(1)
+    expect(opensOf('openSealed(cipher, logger, sealed, kind, ref, false)')).toBe(1)
+    expect(opensOf('openSealed(cipher, logger, sealed, kind, ref, false, aad)')).toBe(0)
+  })
+
+  it('counts a reader that passes the literal undefined as the data, and one through an element access', () => {
+    expect(opensOf('cipher.openRotating(x, undefined)')).toBe(1)
+    expect(opensOf("cipher['openRotating'](x)")).toBe(1)
+    expect(opensOf('cipher?.openRotating(x)')).toBe(1)
+    expect(opensOf('openSealed(c, l, s, k, r, false, undefined)')).toBe(1)
+  })
+
+  it('counts a wrapper that drops the data, which is how an export hides its reader', () => {
+    expect(
+      opensOf('const deps = { open: sealed => this.cipher.openRotating(sealed).credentials }')
+    ).toBe(1)
+    expect(
+      opensOf('const deps = { open: (s, aad) => this.cipher.openRotating(s, aad).credentials }')
+    ).toBe(0)
+  })
+
+  it('does not count what a comment, a string or a similar name says, nor a spread that may carry the data', () => {
+    expect(opensOf('// cipher.openRotating(x)\n/* deps.open(y) */')).toBe(0)
+    expect(opensOf("const a = 'cipher.openRotating(x)'")).toBe(0)
+    expect(opensOf('this.reopenRotating(x)\nopened(x)\nthis.openCredentialsLater(x)')).toBe(0)
+    expect(opensOf('cipher.openRotating(...args)')).toBe(0)
+  })
+
+  it('counts every one of several calls, over several lines', () => {
+    expect(opensOf('a.openRotating(\n  x\n)\nb.openRotating(y, aad)\nc.openText(z)')).toBe(2)
+  })
+
+  it('sees through a non-null, a parenthesis and a cast on the receiver, and counts null and void 0 as no data', () => {
+    expect(opensOf('this.cipher!.open(x)')).toBe(1)
+    expect(opensOf('(this.cipher as Cipher).open(x)')).toBe(1)
+    expect(opensOf('cipher.openText(sealed, null)')).toBe(1)
+    expect(opensOf('cipher.openText(sealed, void 0)')).toBe(1)
+    expect(opensOf('cipher.openText(sealed, undefined as string | undefined)')).toBe(1)
+    expect(countOf('cipher.seal(x, null)')).toBe(1)
+  })
+
+  it('counts a function taken out of the cipher and called bare', () => {
+    expect(opensOf('const { openRotating } = cipher\nopenRotating(row.sellerEncrypted)')).toBe(1)
+    expect(opensOf('openRotating(row.sellerEncrypted, aad)')).toBe(0)
+  })
+
+  it('counts the raw decrypt of the cipher without its data, and a receiver named crypto or encryptor', () => {
+    expect(opensOf('decrypt(sealed, key)')).toBe(1)
+    expect(opensOf('decrypt(sealed, key, aad)')).toBe(0)
+    expect(opensOf('decrypt(sealed, key, undefined)')).toBe(1)
+    expect(opensOf('decryptRotating(sealed, key, previous)')).toBe(1)
+    expect(opensOf('decryptRotating(sealed, key, previous, aad)')).toBe(0)
+    expect(opensOf('this.crypto.open(row.receiverEncrypted)')).toBe(1)
+    expect(opensOf('encryptor.open(row.receiverEncrypted)')).toBe(1)
+    expect(opensOf('this.fileCipher.open(row.receiverEncrypted, aad)')).toBe(0)
   })
 })

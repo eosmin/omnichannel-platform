@@ -1,0 +1,46 @@
+{
+  "apps/api/src/modules/purchases/excluded-subject-purchases.service.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "apps/worker/src/compliance/dsr-seller-export-data.ts": {
+    "code": 2,
+    "comment": 0
+  },
+  "apps/worker/src/compliance/dsr-seller-export.runner.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "apps/worker/src/credentials/seller-index.sweeper.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/core/platform/compliance/dsr-intake.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-annex.service.ts": {
+    "code": 2,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-batch.service.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-contingency.service.ts": {
+    "code": 2,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-documents.service.ts": {
+    "code": 4,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-evidence.service.ts": {
+    "code": 2,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-reseal.service.ts": {
+    "code": 3,
+    "comment": 0
+  }
+}
