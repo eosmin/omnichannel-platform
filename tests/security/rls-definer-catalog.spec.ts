@@ -83,6 +83,8 @@ const DEFINER_FUNCTIONS: Readonly<Record<string, readonly string[] | typeof TRIG
   // The marks of the sellers the nightly index cannot read (DSR-seller PR 2a): the worker flags and claims the alert of the day, the api settles
   fiscal_flag_unreadable_seller: [WORKER],
   fiscal_settle_unreadable_seller: [APP],
+  // Gives up a refused invoice of an excluded subject (D16-B): the api only, through the door of the guard, with the evidence row in the same statement
+  fiscal_abandon_purchase_document: [APP],
   fiscal_claim_seller_index_alert: [WORKER],
   fiscal_reseal_contingency: [WORKER],
   // the masked receiver of a fiscal document (Step 7.3-S11b-2): writes the three masked columns, through the door of the guard, the worker only

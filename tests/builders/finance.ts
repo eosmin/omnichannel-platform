@@ -308,6 +308,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
       OR EXISTS (SELECT 1 FROM excluded_subject_purchases WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM excluded_subject_seller_index_marks WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM excluded_subject_seller_index_decisions WHERE organization_id = ANY(${organizationIds}))
+      OR EXISTS (SELECT 1 FROM fiscal_document_abandonments WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM fiscal_documents WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM fiscal_issuers WHERE organization_id = ANY(${organizationIds}))
       OR EXISTS (SELECT 1 FROM fiscal_sequences WHERE organization_id = ANY(${organizationIds}))
@@ -326,6 +327,7 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
     const guarded = [
       'finance_book_snapshots',
       'finance_book_layouts',
+      'fiscal_document_abandonments',
       'fiscal_documents',
       'fiscal_contingency_batches',
       'fiscal_contingencies',
@@ -371,6 +373,8 @@ export async function purgeFinance(owner: OwnerClient, organizationIds: string[]
     await tx.financeBookLayout.deleteMany({ where })
     // The delivery of a document's files names the document: it goes first
     await tx.fiscalDelivery.deleteMany({ where })
+    // The evidence of the abandonment of a document names it: it goes first
+    await tx.fiscalDocumentAbandonment.deleteMany({ where })
     await tx.fiscalDocument.deleteMany({ where })
     // A lot is named by its documents and names its contingency: it goes between them
     await tx.fiscalContingencyBatch.deleteMany({ where })

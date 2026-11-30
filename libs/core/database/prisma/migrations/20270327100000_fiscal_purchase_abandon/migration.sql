@@ -54,11 +54,13 @@ SELECT rls_apply_policy('fiscal_document_abandonments', 'organization');
 CREATE FUNCTION fiscal_abandon_door_open() RETURNS boolean
   LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp
   AS $$
-    SELECT pg_catalog.current_setting('app.fiscal_abandon', true) = 'on'
-       AND current_user = (
-         SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc p
-         WHERE p.oid = pg_catalog.to_regprocedure('public.fiscal_abandon_purchase_document(text, text, text, bigint, text)')
-       )
+    SELECT coalesce(
+      pg_catalog.current_setting('app.fiscal_abandon', true) = 'on'
+        AND current_user = (
+          SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc p
+          WHERE p.oid = pg_catalog.to_regprocedure('public.fiscal_abandon_purchase_document(text, text, text, bigint, text)')
+        ),
+      false)
   $$;
 
 -- The guard of 20270223100000 with two changes: (1) a REJECTED purchase document becomes ABANDONED only through the door, changing nothing but
@@ -76,7 +78,7 @@ BEGIN
   -- Giving a refused invoice up: only the door lets a document reach `abandoned`, only from `rejected`, only a purchase document that holds no
   -- claim, and the whole row is compared so that nothing else moves with it (a column added later is never forgotten)
   IF NEW.status = 'abandoned' AND OLD.status IS DISTINCT FROM 'abandoned' THEN
-    IF NOT fiscal_abandon_door_open()
+    IF fiscal_abandon_door_open() IS NOT TRUE
        OR OLD.status <> 'rejected'
        OR OLD.kind <> 'purchase'
        OR OLD.claim_token IS NOT NULL
