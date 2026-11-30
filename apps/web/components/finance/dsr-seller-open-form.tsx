@@ -7,13 +7,15 @@ import { ApiError } from '@platform/api-client'
 import { createDsrSellerRequestSchema, DsrSellerLimits } from '@platform/core/domain'
 import { HttpStatusCodes } from '@platform/core/errors'
 
+import { PurchaseCodedFields, purchaseCatalogOf } from '../../lib/finance/purchase-catalogs'
 import { useCreateDsrSellerRequest } from '../../lib/finance/use-dsr-seller'
+import { usePurchaseProvider } from '../../lib/finance/use-purchase-provider'
 import { useSubmitGuard } from '../../lib/submit-guard'
 import { toast } from '../../lib/toast'
 import { useErrorText } from '../../lib/use-error-text'
 import { Button } from '../ui/button'
 
-import { TextField } from './fields'
+import { SelectField, TextField } from './fields'
 
 const FIELDS = {
   TYPE: 'seller-document-type',
@@ -31,6 +33,12 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
   const errorText = useErrorText()
   const guard = useSubmitGuard()
   const creating = useCreateDsrSellerRequest(storeId)
+  // The kinds of document the purchases keep, by the list of the store's fiscal provider: the index finds a seller by that code, so it is chosen,
+  // not typed (a code of another list finds nobody). Without the list (no permission to read it, no issuer) it is typed, as before.
+  const kinds = purchaseCatalogOf(
+    usePurchaseProvider(storeId),
+    PurchaseCodedFields.SELLER_DOCUMENT_TYPE
+  )
   const [documentType, setDocumentType] = useState('')
   const [documentNumber, setDocumentNumber] = useState('')
   const [identityProof, setIdentityProof] = useState('')
@@ -62,8 +70,10 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
 
   const submit = (event: FormEvent): void => {
     event.preventDefault()
+    // With a list, only a code of the list is sent: a code typed before the list arrived is not one the index can find
+    const listed = kinds === null || kinds.some(option => option.code === documentType)
     const parsed = createDsrSellerRequestSchema.safeParse({
-      documentType,
+      documentType: listed ? documentType : '',
       documentNumber,
       identityProof
     })
@@ -117,18 +127,37 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
         {t('title')}
       </h2>
       <p className="text-muted-foreground text-sm">{t('description')}</p>
-      <TextField
-        label={t('documentType.label')}
-        hint={t('documentType.hint')}
-        value={documentType}
-        fieldName={FIELDS.TYPE}
-        maxLength={DsrSellerLimits.DOCUMENT_TYPE_MAX_LENGTH}
-        inputMode="numeric"
-        personal
-        disabled={creating.isPending}
-        problem={problems[FIELDS.TYPE] ? t('documentType.invalid') : null}
-        onChange={setDocumentType}
-      />
+      {kinds === null ? (
+        <TextField
+          label={t('documentType.label')}
+          hint={t('documentType.hint')}
+          value={documentType}
+          fieldName={FIELDS.TYPE}
+          maxLength={DsrSellerLimits.DOCUMENT_TYPE_MAX_LENGTH}
+          inputMode="numeric"
+          personal
+          disabled={creating.isPending}
+          problem={problems[FIELDS.TYPE] ? t('documentType.invalid') : null}
+          onChange={setDocumentType}
+        />
+      ) : (
+        <SelectField
+          label={t('documentType.label')}
+          hint={t('documentType.listHint')}
+          value={kinds.some(option => option.code === documentType) ? documentType : ''}
+          fieldName={FIELDS.TYPE}
+          disabled={creating.isPending}
+          problem={problems[FIELDS.TYPE] ? t('documentType.required') : null}
+          onChange={setDocumentType}
+        >
+          <option value="">{t('documentType.choose')}</option>
+          {kinds.map(option => (
+            <option key={option.code} value={option.code}>
+              {option.label}
+            </option>
+          ))}
+        </SelectField>
+      )}
       <TextField
         label={t('documentNumber.label')}
         value={documentNumber}

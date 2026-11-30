@@ -9091,7 +9091,10 @@
         "documentType": {
           "label": "Tipo de documento",
           "hint": "Código de dos dígitos que el proveedor fiscal usa para el documento.",
-          "invalid": "Escribe el código de uno o dos dígitos."
+          "invalid": "Escribe el código de uno o dos dígitos.",
+          "choose": "Elige el tipo de documento",
+          "required": "Elige el tipo de documento de la lista.",
+          "listHint": "Elige el tipo de la lista de tu proveedor fiscal, la misma con que se registró la compra."
         },
         "documentNumber": {
           "label": "Número de documento",
