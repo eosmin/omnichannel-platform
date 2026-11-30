@@ -272,6 +272,7 @@ describe('the surplus holds: what an application role can do', () => {
     for (const statement of [
       `UPDATE ${TABLE} SET surplus_cents = 1 WHERE id = '${hold.id}'`,
       `UPDATE ${TABLE} SET store_id = '${ctx.storeB.id}' WHERE id = '${hold.id}'`,
+      `UPDATE ${TABLE} SET ${decide}, id = '${randomUUID()}' WHERE id = '${hold.id}'`,
       `UPDATE ${TABLE} SET ${decide}, surplus_cents = 1 WHERE id = '${hold.id}'`,
       `UPDATE ${TABLE} SET ${decide}, cap_cents = 1 WHERE id = '${hold.id}'`,
       `UPDATE ${TABLE} SET ${decide}, store_id = '${ctx.storeB.id}' WHERE id = '${hold.id}'`,
@@ -310,6 +311,27 @@ describe('the surplus holds: what an application role can do', () => {
       ).rejects.toThrow(/chk_cod_surplus_holds_decision/u)
       await application.query('ROLLBACK')
     }
+    // The reason of the void on an APPROVAL, with the remittance voided (so the rule of the state lets it through): the table itself still refuses it
+    const author = await owner.membership.findFirstOrThrow({
+      where: { storeId: ctx.storeA.id },
+      select: { userId: true }
+    })
+    const voided = await aHold()
+    await owner.codRemittance.update({
+      where: { id: voided.remittanceId },
+      data: { status: RemittanceStatus.VOIDED, voidedAt: new Date(), voidedBy: author.userId }
+    })
+    await application.query('BEGIN')
+    await expect(
+      application.query('SELECT decide_cod_surplus_hold($1, $2, $3, $4, $5)', [
+        voided.id,
+        ctx.storeA.id,
+        'approved',
+        'someone',
+        'remittance_voided'
+      ])
+    ).rejects.toThrow(/chk_cod_surplus_holds_decision/u)
+    await application.query('ROLLBACK')
     await application.query('BEGIN')
     await expect(
       application.query('SELECT decide_cod_surplus_hold($1, $2, $3, $4, $5)', [

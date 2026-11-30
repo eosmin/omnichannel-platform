@@ -589,13 +589,19 @@ describe('Settings → Carriers: commission and rates', () => {
         resourceId: body.id
       })
       expect(changed?.metadata).toEqual({ surplusCapCents: { from: 0, to: 300 } })
+      // The same value, then a different one: when the entry of the LATER edit is on the trail the earlier one has had every chance to write its own, so
+      // exactly two entries (0 to 300, 300 to 400) means the repeat wrote nothing. No fixed wait.
       expect((await edit(body.id, { surplusCapCents: 300 })).status).toBe(OK)
-      await new Promise(resolve => setTimeout(resolve, 300))
-      expect(
-        await owner.auditLog.count({
-          where: { action: AuditAction.CARRIER_FEES_CHANGED, resourceId: body.id }
-        })
-      ).toBe(1)
+      expect((await edit(body.id, { surplusCapCents: 400 })).status).toBe(OK)
+      const trail = await waitForAuditEntries(
+        owner,
+        { action: AuditAction.CARRIER_FEES_CHANGED, resourceId: body.id },
+        2
+      )
+      expect(trail.map(row => row.metadata)).toEqual([
+        { surplusCapCents: { from: 0, to: 300 } },
+        { surplusCapCents: { from: 300, to: 400 } }
+      ])
     })
 
     it('puts the cap of a new connection on the trail, and a new one with no cap writes nothing', async () => {
