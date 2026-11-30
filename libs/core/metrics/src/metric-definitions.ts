@@ -112,6 +112,11 @@ export const MetricDefinitions: Record<MetricName, MetricDefinition> = {
     help: 'Balances by account and period that do not match the sum of their lines in the last daily check: any non-zero value is an incident',
     labels: ['organization_id']
   },
+  [MetricNames.FINANCE_BOOKS_FINDINGS]: {
+    kind: 'gauge',
+    help: 'What the last daily read-only check of the books counted, by kind: carriers (not cents) whose receivable differs from their open guides, statement lines with no match, fiscal documents queued or rejected, credit notes with no return',
+    labels: ['organization_id', 'kind']
+  },
   [MetricNames.FINANCE_CHAIN_BREAKS]: {
     kind: 'gauge',
     help: 'One while the last weekly check of the hash chain found the journal altered, zero when it passes: any non-zero value is an incident',
