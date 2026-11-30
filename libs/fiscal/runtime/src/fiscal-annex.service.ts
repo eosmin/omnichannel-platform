@@ -334,7 +334,7 @@ export class FiscalAnnexService {
           organizationId,
           kind: FiscalDocumentKind.PURCHASE,
           purchaseId: { in: [...purchaseIds] },
-          status: { not: FiscalDocumentStatus.VOIDED }
+          status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
         },
         select: {
           id: true,

@@ -190,7 +190,7 @@ export class FiscalAnnexConstancyService {
           organizationId,
           kind: FiscalDocumentKind.PURCHASE,
           purchaseId: { in: chunk.map(digest => digest.purchaseId) },
-          status: { not: FiscalDocumentStatus.VOIDED }
+          status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
         },
         select: {
           id: true,

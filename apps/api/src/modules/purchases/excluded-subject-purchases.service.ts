@@ -344,7 +344,7 @@ export class ExcludedSubjectPurchasesService {
           organizationId,
           kind: FiscalDocumentKind.PURCHASE,
           purchaseId: id,
-          status: { not: FiscalDocumentStatus.VOIDED }
+          status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
         },
         select: { id: true }
       })

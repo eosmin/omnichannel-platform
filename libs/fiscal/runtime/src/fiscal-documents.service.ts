@@ -598,7 +598,7 @@ export class FiscalDocumentsService {
             organizationId,
             purchaseId,
             kind: FiscalDocumentKind.PURCHASE,
-            status: { not: FiscalDocumentStatus.VOIDED }
+            status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
           },
           select: { id: true, storeId: true, submission: true, status: true, attempts: true }
         })
@@ -880,7 +880,7 @@ export class FiscalDocumentsService {
           organizationId,
           purchaseId,
           kind: FiscalDocumentKind.PURCHASE,
-          status: { not: FiscalDocumentStatus.VOIDED }
+          status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
         }
       })
       if (alive !== 1) {

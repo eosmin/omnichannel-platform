@@ -3637,6 +3637,8 @@ model FiscalDocument {
   evidence     Media[]                  @relation("FiscalEvidence")
   deliveries   FiscalDelivery[]
 
+  abandonment FiscalDocumentAbandonment? // the evidence of the abandonment of a refused invoice (D16-B); one at most
+
   // At most one live sale document per order, one live credit note per return and one per order that came back with no return row: the
   // partial unique indexes of the migration say it (Prisma cannot), a voided document leaves room for the one that replaces it, and a
   // document that replaces another (made first, before the original is voided) is left out of the live-sale index: it is unique through
@@ -3654,6 +3656,25 @@ model FiscalDocument {
   @@index([contingencyId])
   @@index([batchId])
   @@map("fiscal_documents")
+}
+
+// The evidence of the abandonment of a refused invoice of an excluded subject (D16-B): who decided, when, and what the authority answered when it was
+// asked. Append-only, written only by `fiscal_abandon_purchase_document`; the applications hold no write on it.
+model FiscalDocumentAbandonment {
+  id             String   @id
+  organizationId String   @map("organization_id")
+  documentId     String   @unique(map: "uq_fiscal_document_abandonments_document") @map("document_id")
+  purchaseId     String   @map("purchase_id")
+  consultState   String   @map("consult_state") // what the authority answered: rejected | not_found
+  rejectedAt     DateTime @map("rejected_at")
+  evidenceDigest String?  @map("evidence_digest") // a digest of the answer, never the answer
+  decidedBy      String   @map("decided_by")
+  decidedAt      DateTime @map("decided_at")
+
+  document FiscalDocument @relation(fields: [documentId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, purchaseId], map: "fiscal_document_abandonments_purchase_idx")
+  @@map("fiscal_document_abandonments")
 }
 
 // A contingency of an issuer (Step 4B.7c-7, TDD_18 §8.3): the time the authority could not be reached and the issuer went on making
