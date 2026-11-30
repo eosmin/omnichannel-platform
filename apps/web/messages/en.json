@@ -9153,6 +9153,22 @@
         "done": "Request opened.",
         "tooMany": "Too many searches in a row. Wait a few minutes and try again."
       },
+      "download": {
+        "title": "Download the file of the request",
+        "description": "Request of {day}. The file is encrypted: the link and the password come together here and only here.",
+        "effects": {
+          "audit": "Every download is kept in the audit log with who asked for it; never the link or the password.",
+          "password": "The password is shown once. Give it to the seller by a channel other than the one that carries the link."
+        },
+        "cancel": "Cancel",
+        "submit": "Prepare the download",
+        "linkHint": "The link expires in {minutes, plural, one {# minute} other {# minutes}}. If it expires, ask for it again.",
+        "link": "Download the encrypted file",
+        "password": "Password",
+        "passwordHint": "Once this window closes it cannot be seen again.",
+        "fileExpires": "The file expires on {day}.",
+        "done": "Done, I wrote it down"
+      },
       "list": {
         "loading": "Loading requests…",
         "title": "Requests",
@@ -9180,7 +9196,8 @@
         "actions": {
           "approve": "Approve",
           "close": "Close",
-          "reject": "Reject"
+          "reject": "Reject",
+          "download": "Download"
         },
         "moreFailed": "More could not be loaded.",
         "retry": "Retry",

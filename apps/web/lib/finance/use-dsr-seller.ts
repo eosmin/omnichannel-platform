@@ -15,6 +15,8 @@ import {
   approveDsrSellerRequest,
   closeDsrSellerRequest,
   createDsrSellerRequest,
+  downloadDsrSellerExport,
+  type DsrSellerExportDownloadView,
   type DsrSellerIndexMarkView,
   type DsrSellerIndexStatusView,
   type DsrSellerRequestPageView,
@@ -125,5 +127,18 @@ export function useSettleDsrSellerIndexMark(
     retry: false,
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSellerIndex(storeId) })
+  })
+}
+
+// The link to the file AND its password come in one answer. The mutation keeps the answer in `data` for as long as it lives, so it does not
+// live: `gcTime: 0` drops it when it ends, it never retries (each ask is audited and signs a new link), and the caller moves what it shows
+// to its own state and calls `reset`. Nothing here reads or writes the cache of the queries.
+export function useDsrSellerExportDownload(
+  storeId: string
+): UseMutationResult<DsrSellerExportDownloadView, Error, string> {
+  return useMutation({
+    mutationFn: (requestId: string) => downloadDsrSellerExport(apiClient, storeId, requestId),
+    gcTime: 0,
+    retry: false
   })
 }
