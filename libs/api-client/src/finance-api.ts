@@ -139,6 +139,7 @@ const postingPageSchema = z.object({
 export type FinancePostingPageView = z.output<typeof postingPageSchema>
 
 const retrySchema = z.object({ data: z.object({ queued: z.literal(true) }) })
+const dismissSchema = z.object({ data: z.object({ dismissed: z.literal(true) }) })
 
 // The pages are followed up to the bound the api itself keeps (2000 accounts, a period a month), never further, so a cursor
 // that never ends cannot loop. A list that is still not over at the bound is a failure, never a shorter list that looks complete.
@@ -517,6 +518,22 @@ export async function retryFinancePosting(
   await client.request(ApiRoutes.finance.postingRetry(encodeURIComponent(id)), {
     method: 'POST',
     schema: retrySchema,
+    storeId
+  })
+}
+
+// Leaves the failed posting of a refunded payment as it is, with the one-line reason of the person (the api answers 404 when it is
+// already closed and 409 for any other reason of failure)
+export async function dismissFinancePosting(
+  client: ApiClient,
+  storeId: string,
+  id: string,
+  input: { reason: string }
+): Promise<void> {
+  await client.request(ApiRoutes.finance.postingDismiss(encodeURIComponent(id)), {
+    method: 'POST',
+    body: input,
+    schema: dismissSchema,
     storeId
   })
 }

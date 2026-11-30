@@ -81,6 +81,17 @@ export function reopenReasonProblem(reason: string): ReopenReasonProblem | null 
 // Call only after `reopenReasonProblem` said null
 export const reopenInputOf = (reason: string): { reason: string } => ({ reason: reason.trim() })
 
+// The reason to leave a failed posting as it is: one line, the same checks as the reason of a reopen but its own limit
+export function dismissReasonProblem(reason: string): ReopenReasonProblem | null {
+  const text = reason.trim()
+  if (text === '') return ReopenReasonProblems.EMPTY
+  if (text.length > FinanceLimits.DISMISS_REASON_MAX_LENGTH) return ReopenReasonProblems.TOO_LONG
+  return hasMisleadingCharacters(plainName(text)) ? ReopenReasonProblems.INVALID : null
+}
+
+// Call only after `dismissReasonProblem` said null
+export const dismissInputOf = (reason: string): { reason: string } => ({ reason: reason.trim() })
+
 // What the person types to close a month: its own name, 'YYYY-MM', which the screen shows beside the effect
 export const closePhraseOf = (period: { year: number; month: number }): string =>
   periodKeyOf(period)

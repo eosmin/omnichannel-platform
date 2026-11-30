@@ -55,6 +55,7 @@ import {
   missingForBusiness,
   missingForExcludedSubject,
   missingForRemission,
+  sellerIdentityOf,
   validEmail,
   validPhone
 } from './sv-parties'
@@ -735,7 +736,8 @@ function purchaseItemsOf(input: FiscalBuildInput): PurchaseItem[] {
 
 // The seller: any person, identified by the document they have. The activity is given only when the authority's catalog knows it.
 function excludedSubjectReceiver(receiver: FiscalReceiver): Record<string, unknown> {
-  const identity = identityOf(receiver.taxId, receiver.documentType)
+  // The receiver of this type is the seller of a purchase, whose document type is the code of the annex 5 of the F-07: the DTE carries CAT-022
+  const identity = sellerIdentityOf(receiver)
   const address = addressOf(receiver.address)
   if (identity === null || address === null || lacks(receiver.name)) {
     throw new SvBuildError(SvBuildErrors.RECEIVER_UNREADABLE)

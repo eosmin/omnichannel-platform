@@ -125,6 +125,9 @@ export const StorageKeys = {
   // Everything that belongs to one user: a key outside it is another user's, whatever the store
   userPrefix: (userId: string) => `${USERS_ROOT}${userId}/`,
   dsrExport: (requestId: string) => `compliance/dsr/${requestId}/export.zip`,
+  // The export of a seller's request: one object PER TRY, so a try that failed late can only ever delete its own object, never the one a later try wrote
+  dsrSellerExport: (requestId: string, attempt: number) =>
+    `compliance/dsr/${requestId}/seller-export-${attempt}.zip`,
   // The cold copy of one month of the audit log (TDD_05 §9.3). Part 1 is `audit-logs.jsonl.gz`; a run that finds the
   // month already archived but with rows still in the database writes the next part and never overwrites one
   auditArchive: (year: number, month: number, part = 1) =>

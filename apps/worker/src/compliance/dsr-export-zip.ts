@@ -33,7 +33,12 @@ configure({ useWebWorkers: false })
 // of every other. The names of the entries are NOT encrypted by the format, which is why the files are numbered (`dsrFileEntryName`).
 export function streamDsrZip(
   content: DsrExportContent,
-  meta: { type: string; generatedAt: Date },
+  meta: {
+    type: string
+    generatedAt: Date
+    notIncluded?: readonly string[]
+    notice?: string
+  },
   source: DsrFileSource,
   password: string
 ): { stream: Readable; written: () => number } {
@@ -138,7 +143,8 @@ export function streamDsrZip(
             if (entry === undefined) throw new Error('an entry of the export was not read')
             return { name, sha256: entry.sha256, bytes: entry.bytes }
           }),
-          notIncluded: DSR_EXPORT_EXCLUDED
+          notIncluded: meta.notIncluded ?? DSR_EXPORT_EXCLUDED,
+          ...(meta.notice === undefined ? {} : { notice: meta.notice })
         },
         null,
         2

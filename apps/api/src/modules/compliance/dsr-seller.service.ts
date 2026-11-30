@@ -22,6 +22,7 @@ import {
   DAY_MS,
   DsrSellerIndexNames,
   DsrSellerLimits,
+  DSR_SELLER_REASONS_WITH_FILE,
   DsrSellerResourceTypes,
   DsrSellerRetention,
   DsrStatus,
@@ -481,6 +482,28 @@ export class DsrSellerService {
             HttpStatusCodes.FORBIDDEN
           )
         }
+        // Closing to HAND THE DATA OVER waits for the file the worker makes (the export precedes the closing): without it the request would end
+        // having delivered nothing. A reason that says nothing is handed over (withdrawn, duplicate, not applicable, identity not verified) is the
+        // explicit decision to close without one.
+        const hands = DSR_SELLER_REASONS_WITH_FILE.includes(body.reason)
+        if (hands) {
+          const exported = await tx.dataSubjectRequest.findFirstOrThrow({
+            where: { id, organizationId, type: TYPE },
+            select: { resultKey: true, resultExpiresAt: true }
+          })
+          // A file past its date is no file: the nightly purge has not run yet, and closing now would end the request having delivered nothing
+          if (
+            exported.resultKey === null ||
+            exported.resultExpiresAt === null ||
+            exported.resultExpiresAt <= new Date()
+          ) {
+            throw new PlatformException(
+              ErrorCodes.DSR_SELLER_EXPORT_REQUIRED,
+              'the data of the seller has not been exported yet',
+              HttpStatusCodes.CONFLICT
+            )
+          }
+        }
         const purchaseIds = row.sellerPurchaseIds
         const purchases = await tx.excludedSubjectPurchase.findMany({
           where: { organizationId, id: { in: purchaseIds } },
@@ -519,6 +542,9 @@ export class DsrSellerService {
             reviewedBy: actor.userId,
             reviewedAt: now,
             retainedRecordsSummary: summary,
+            // A closing that hands nothing over takes the file out of reach NOW (the download refuses a file past its date and the nightly purge
+            // deletes the object): a file made before the decision must not be given out for a request closed as "nothing is handed over"
+            ...(hands ? {} : { resultExpiresAt: now }),
             sellerDocumentHash: null,
             sellerIdentityProofSealed: null
           }

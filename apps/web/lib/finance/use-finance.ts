@@ -30,6 +30,7 @@ import {
   fetchFinanceAccountRoles,
   fetchFinanceBalances,
   fetchFinancePaymentAccounts,
+  dismissFinancePosting,
   fetchFinancePostingPage,
   fetchFinanceSettings,
   fetchFinanceSetup,
@@ -283,6 +284,25 @@ export const useOpenFinancePeriod = (
 
 export const useRetryFinancePosting = (storeId: string): Write<string, void> =>
   useFinanceWrite(id => retryFinancePosting(apiClient, storeId, id))
+
+// A failure that was closed by someone else answers 404: the list is read again then too, so the row that is gone leaves the screen
+export function useDismissFinancePosting(
+  storeId: string
+): UseMutationResult<void, Error, { id: string; reason: string }> {
+  const queryClient = useQueryClient()
+  const refresh = (): Promise<void> =>
+    queryClient.invalidateQueries({ queryKey: QueryKeys.finance.postings(storeId) })
+  return useMutation({
+    mutationFn: (input: { id: string; reason: string }) =>
+      dismissFinancePosting(apiClient, storeId, input.id, { reason: input.reason }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: QueryKeys.finance.root }),
+    onError: refresh,
+    // The reason is free text that can name a customer: the mutation keeps it in its variables, so it is dropped the moment it ends
+    // (never kept for the default five minutes) and asked once, never again by itself
+    gcTime: 0,
+    retry: false
+  })
+}
 
 // The journal and the transactions (Step 4B.9a-2). Read by `finance:view_journal`; a page is the newest first, and the next one is
 // asked with the cursor of the last. The filters are part of the key, so another filter is another list.

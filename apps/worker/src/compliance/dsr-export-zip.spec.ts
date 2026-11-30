@@ -110,6 +110,24 @@ describe('the streamed ZIP of a data export', () => {
     expect(manifest.notIncluded.join(' ')).not.toMatch(/the files themselves/)
   })
 
+  it('names what is left out in the words the caller gives, not the ones of the customers', async () => {
+    const zip = await drain(
+      streamDsrZip(
+        content(),
+        { type: 'excluded_subject_seller', generatedAt, notIncluded: ['the proof of identity'] },
+        sourceOf(objects),
+        PASSWORD
+      )
+    )
+    const entries = await unzip(zip)
+    const manifest = JSON.parse(Buffer.from(entries['manifest.json'] ?? []).toString('utf8')) as {
+      type: string
+      notIncluded: string[]
+    }
+    expect(manifest.type).toBe('excluded_subject_seller')
+    expect(manifest.notIncluded).toEqual(['the proof of identity'])
+  })
+
   it('is encrypted: no text of the person, no name of a file, no listed hash is in the bytes, and it does not open without the password', async () => {
     const zip = await drain(run(content(), sourceOf(objects)))
 

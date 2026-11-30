@@ -1,4 +1,8 @@
-import type { FiscalAuthorityProbeOutcome, FiscalVoidKind } from '@platform/core/domain'
+import type {
+  FiscalAuthorityProbeOutcome,
+  FiscalVoidKind,
+  LoginRefusalMemory
+} from '@platform/core/domain'
 import type {
   BuiltDocument,
   ConsultResult,
@@ -102,6 +106,8 @@ export interface SvProviderOptions {
   readonly receptionTimeoutMs?: number
   // The endpoints of the authority, for the specs against a server of their own: the real ones are the constants of this package
   readonly endpoints?: typeof SvEndpoints
+  // The refused logins the processes of the deployment share (see `LoginRefusalMemory`)
+  readonly refusals?: LoginRefusalMemory
 }
 
 // The `fetch` of the platform (Node's own), adapted to what this package asks of one
@@ -121,6 +127,7 @@ export class SvProvider implements FiscalDocumentProvider {
         now: options.now ?? Date.now,
         userAgent,
         timeoutMs: SvTimeouts.AUTH_MS,
+        ...(options.refusals === undefined ? {} : { refusals: options.refusals }),
         ...(options.endpoints === undefined ? {} : { endpoints: options.endpoints })
       }),
       signer: options.signer,
