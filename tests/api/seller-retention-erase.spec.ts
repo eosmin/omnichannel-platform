@@ -503,7 +503,8 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     const erasedHash = hashOf()
     const erasedId = await makeRow(erasedHash)
     expect(await erase(ctx.orgA.id, erasedHash)).toBe(1)
-    const now = "(now() AT TIME ZONE 'UTC')"
+    // Cut to the millisecond like the column: a microsecond that rounds up would be a moment in the future for the guard
+    const now = "date_trunc('milliseconds', now() AT TIME ZONE 'UTC')"
     const empty = "decode('', 'hex')"
     const refused = async (set: string, id: string): Promise<void> => {
       await raw.query('BEGIN')
