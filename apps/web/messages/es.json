@@ -6749,7 +6749,48 @@
       "event": "{kind} de {source}",
       "attempts": "{count, plural, one {# intento} other {# intentos}}",
       "retry": "Reintentar",
-      "queued": "Se volverá a registrar en un momento."
+      "queued": "Se volverá a registrar en un momento.",
+      "reasons": {
+        "role_not_mapped": "Falta la cuenta de un rol contable: asígnala en Ajustes y reintenta.",
+        "account_inactive": "Una cuenta que usa este asiento está inactiva: reactívala y reintenta.",
+        "account_not_postable": "Una cuenta que usa este asiento no admite asientos: elige otra y reintenta.",
+        "missing_amount": "Falta un importe para armar el asiento.",
+        "unbalanced": "El asiento no cuadra: el debe y el haber difieren.",
+        "period_unavailable": "El mes del asiento está cerrado o no existe: ábrelo y reintenta.",
+        "unexpected": "Falló por un motivo inesperado: reintenta y, si se repite, avisa a soporte.",
+        "payment_account_missing": "La forma de pago no tiene una cuenta que la reciba: asígnala en Ajustes y reintenta.",
+        "cost_missing": "Una línea del pedido no tiene costo: registra el costo y reintenta.",
+        "tax_missing": "El pedido no tiene impuestos registrados: se hizo antes de que se guardaran.",
+        "amounts_disagree": "Las cifras del pedido no suman su total.",
+        "carrier_missing": "Un pedido contra entrega no tiene transportista que deba el cobro.",
+        "source_not_ready": "El origen aún no está en el estado que pide el asiento: se reintentará solo.",
+        "payment_refunded": "Se reembolsó el pago de un pedido entregado: la venta no se registrará sola. Regístrala a mano o déjala así con un motivo.",
+        "ledger_refused": "El libro rechazó el asiento: revisa el periodo y las dimensiones.",
+        "not_queued": "El asiento no llegó a la cola: se reintentará en el barrido diario o puedes reintentar ya.",
+        "key_content_mismatch": "La misma clave ya tiene un asiento de otro importe: avisa a soporte."
+      },
+      "dismiss": {
+        "button": "Descartar",
+        "action": "Descartar el fallo de {event}",
+        "title": "Descartar el fallo de {event}",
+        "description": "El pago de este pedido se reembolsó, así que su venta no se registrará. Descartar deja el fallo como está; no registra nada.",
+        "formLabel": "Descartar un asiento fallido",
+        "effects": {
+          "unposted": "La venta y su reembolso quedan sin registrar: si corresponde, regístralos a mano en el diario.",
+          "closing": "El fallo deja de impedir el cierre del mes: el mes podrá cerrarse con esta venta fuera de los libros.",
+          "trail": "Quién lo descartó, cuándo y por qué queda con el fallo. El motivo no pasa a la bitácora de auditoría."
+        },
+        "reason": "Motivo",
+        "reasonHint": "Di por qué se deja así, en una sola línea. No puede quedar vacío.",
+        "cancel": "Conservar el fallo",
+        "submit": "Descartar fallo",
+        "done": "El fallo se descartó.",
+        "problems": {
+          "empty": "Escribe el motivo.",
+          "tooLong": "El motivo es demasiado largo: {max} caracteres como máximo.",
+          "invalid": "El motivo tiene un carácter que no se puede guardar. Escríbelo en una sola línea, en texto simple."
+        }
+      }
     },
     "settings": {
       "title": "Ajustes",
