@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 
 import { ApiRoutes } from '@platform/core/api'
+import { isBoundSealed } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalAuthorityProbeOutcome,
@@ -340,6 +341,9 @@ describe('The contingency of the fiscal documents (Step 4B.7c-7)', () => {
       expect(held.status).toBe(FiscalDocumentStatus.QUEUED)
       expect(held.contingencyId).toBe(contingencyId)
       expect(held.builtPayloadEncrypted).not.toBeNull()
+      // The suite runs with the switch of the binding ON: the payload kept for the report is bound to its document, and the report below, the
+      // evidence and the annex read it with its data
+      expect(isBoundSealed(held.builtPayloadEncrypted ?? new Uint8Array())).toBe(true)
       expect(held.attempts).toBe(0)
       expect(JSON.stringify(held.providerData)).toContain('signed')
       expect(builds.at(-1)?.contingency).toEqual({

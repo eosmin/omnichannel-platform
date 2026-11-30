@@ -2,10 +2,10 @@ import { randomBytes } from 'node:crypto'
 
 import type { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher, DecryptionFailure } from '@platform/core/crypto'
+import { CredentialCipher, DecryptionError, DecryptionFailure } from '@platform/core/crypto'
 import { SealedOpenLog, SealedValueKind } from '@platform/core/domain'
 
-import { openSealed, resetSealedOpenLog } from './sealed-open'
+import { openSealed, resetSealedOpenLog, rethrowUnlessUnreadable } from './sealed-open'
 
 // Step 7.3-S11a: what a sealed value that does not open writes in the log
 describe('openSealed', () => {
@@ -18,12 +18,18 @@ describe('openSealed', () => {
 
   it('gives back what it opened and logs nothing', () => {
     const { error, logger: log } = logger()
-    const sealed = cipher.seal({ a: 'b' })
-    expect(openSealed(cipher, log, sealed, SealedValueKind.RECEIVER, { documentId: 'd1' })).toEqual(
-      {
-        a: 'b'
-      }
-    )
+    const sealed = cipher.seal({ a: 'b' }, 'aad-1')
+    expect(
+      openSealed(
+        cipher,
+        log,
+        sealed,
+        SealedValueKind.RECEIVER,
+        { documentId: 'd1' },
+        false,
+        'aad-1'
+      )
+    ).toEqual({ a: 'b' })
     expect(error).not.toHaveBeenCalled()
   })
 
@@ -33,7 +39,15 @@ describe('openSealed', () => {
     const rotated = new CredentialCipher(randomBytes(32), previous)
     const sealed = new CredentialCipher(previous).seal({ a: 'b' })
     expect(
-      openSealed(rotated, log, sealed, SealedValueKind.RECEIVER, { documentId: 'd1' })
+      openSealed(
+        rotated,
+        log,
+        sealed,
+        SealedValueKind.RECEIVER,
+        { documentId: 'd1' },
+        false,
+        'aad-1'
+      )
     ).toEqual({
       a: 'b'
     })
@@ -45,7 +59,15 @@ describe('openSealed', () => {
     const other = new CredentialCipher(randomBytes(32))
     const sealed = other.seal({ taxId: 'TAX-SECRET-77' })
     expect(() =>
-      openSealed(cipher, log, sealed, SealedValueKind.RECEIVER, { documentId: 'd1' })
+      openSealed(
+        cipher,
+        log,
+        sealed,
+        SealedValueKind.RECEIVER,
+        { documentId: 'd1' },
+        false,
+        'aad-1'
+      )
     ).toThrow()
     expect(error).toHaveBeenCalledTimes(1)
     const calls = error.mock.calls as unknown as [Record<string, unknown>][]
@@ -63,7 +85,15 @@ describe('openSealed', () => {
   it('says row_damaged for a value that is not a sealed one, and key_missing without a key', () => {
     const { error, logger: log } = logger()
     expect(() =>
-      openSealed(cipher, log, Buffer.from([1, 2]), SealedValueKind.BUILT_PAYLOAD, {})
+      openSealed(
+        cipher,
+        log,
+        Buffer.from([1, 2]),
+        SealedValueKind.BUILT_PAYLOAD,
+        {},
+        false,
+        'aad-1'
+      )
     ).toThrow()
     expect(() =>
       openSealed(
@@ -84,7 +114,7 @@ describe('openSealed', () => {
   it('stays quiet for a read that only lists, and still throws', () => {
     const { error, logger: log } = logger()
     expect(() =>
-      openSealed(cipher, log, Buffer.from([1, 2]), SealedValueKind.RECEIVER, {}, true)
+      openSealed(cipher, log, Buffer.from([1, 2]), SealedValueKind.RECEIVER, {}, true, 'aad-1')
     ).toThrow()
     expect(error).not.toHaveBeenCalled()
   })
@@ -96,7 +126,7 @@ describe('openSealed', () => {
     try {
       now.mockReturnValue(1_000_000)
       const open = (documentId: string) => () =>
-        openSealed(cipher, log, sealed, SealedValueKind.RECEIVER, { documentId })
+        openSealed(cipher, log, sealed, SealedValueKind.RECEIVER, { documentId }, false, 'aad-1')
       // Every try still throws; only the line is limited
       expect(open('window-1')).toThrow()
       expect(open('window-1')).toThrow()
@@ -122,10 +152,43 @@ describe('openSealed', () => {
       SealedValueKind.CUSTOMER_DATA,
       SealedValueKind.ISSUER_CREDENTIALS,
       SealedValueKind.EXCLUDED_SELLER,
-      SealedValueKind.RESPONSIBLE
+      SealedValueKind.RESPONSIBLE,
+      SealedValueKind.RECEIVER,
+      SealedValueKind.BUILT_PAYLOAD,
+      SealedValueKind.VOID_EVENT
     ]) {
       expect(() => openSealed(bound, log, value, kind, {})).toThrow(/open it with its data/)
       expect(openSealed(bound, log, value, kind, {}, false, 'aad-1')).toEqual({ a: 'b' })
     }
+  })
+
+  // A reader that turns "cannot be opened" into "no value" must not turn the refusal of a reader with no data (a mistake of the code) into one
+  it('lets a mistake of the code through and takes only a value that cannot be opened for no value', () => {
+    const { logger: log } = logger()
+    const bound = new CredentialCipher(randomBytes(32), undefined, { bindStored: true })
+    const value = bound.seal({ a: 'b' }, 'aad-1')
+    const read = (aad?: string): unknown => {
+      try {
+        return openSealed(
+          bound,
+          log,
+          value,
+          SealedValueKind.RECEIVER,
+          { documentId: 'd1' },
+          true,
+          aad
+        )
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
+        return null
+      }
+    }
+    // The wrong data: a value that does not open, so no value
+    expect(read('another-row')).toBeNull()
+    // No data at all: the code is wrong, and it says so
+    expect(() => read()).toThrow(/open it with its data/)
+    expect(read('aad-1')).toEqual({ a: 'b' })
+    expect(() => rethrowUnlessUnreadable(new DecryptionError('x'))).not.toThrow()
+    expect(() => rethrowUnlessUnreadable(new TypeError('x'))).toThrow(TypeError)
   })
 })

@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 
 import { ApiRoutes } from '@platform/core/api'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { DatabaseNull } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -158,9 +159,14 @@ describe('The replacement made before the invalidation (Step 4B.7c-5b)', () => {
       expect(fresh.orderId).toBe(old.orderId)
       expect(fresh.kind).toBe(FiscalDocumentKind.SALE)
       expect(fresh.sequenceNumber).toBeGreaterThan(old.sequenceNumber)
-      expect(Buffer.from(fresh.receiverEncrypted).equals(Buffer.from(old.receiverEncrypted))).toBe(
-        true
+      // The same receiver, sealed again against the new row: the bytes differ, the content is the same, and each opens only with its own data
+      const cipher = app.get(CredentialCipher)
+      const freshAad = fiscalDocumentReceiverAad(fresh.organizationId, fresh.id)
+      const oldAad = fiscalDocumentReceiverAad(old.organizationId, old.id)
+      expect(cipher.open(fresh.receiverEncrypted, freshAad)).toEqual(
+        cipher.open(old.receiverEncrypted, oldAad)
       )
+      expect(() => cipher.open(fresh.receiverEncrypted, oldAad)).toThrow()
       // The sale entry of the order is the same one: the books do not post it twice
       expect(fresh.journalEntryId).toBe(old.journalEntryId)
       // The original is untouched until it is invalidated

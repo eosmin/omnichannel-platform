@@ -1,6 +1,6 @@
 import type { PinoLogger } from 'nestjs-pino'
 
-import { type CredentialCipher, failureOf } from '@platform/core/crypto'
+import { type CredentialCipher, DecryptionError, failureOf } from '@platform/core/crypto'
 import { SealedOpenLog, SealedValueKind } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
 
@@ -16,14 +16,23 @@ export interface SealedRef {
 
 // The kinds whose column is bound to its row (Step 7.3-S18): a reader of one of them that does not give the data is a mistake of the code, and
 // it fails at once, with the switch on or off, instead of failing at run time on the first value of format 2. A kind joins the list in the PR
-// that binds its column (3-B adds the three of the documents); `aad` stays optional for the kinds not on it.
+// that binds its column (3-B added the three of the documents); `aad` stays optional for the kinds not on it.
 // The same list is the one of the sweep of the binding (`FiscalResealService`), so a kind cannot be swept and not demand its data, or the reverse.
 export const BOUND_SEALED_KINDS: ReadonlySet<SealedValueKind> = new Set([
   SealedValueKind.CUSTOMER_DATA,
   SealedValueKind.ISSUER_CREDENTIALS,
   SealedValueKind.EXCLUDED_SELLER,
-  SealedValueKind.RESPONSIBLE
+  SealedValueKind.RESPONSIBLE,
+  SealedValueKind.RECEIVER,
+  SealedValueKind.BUILT_PAYLOAD,
+  SealedValueKind.VOID_EVENT
 ])
+
+// A reader that turns "cannot be opened" into "no value" must turn only THAT into it: a mistake of the code (a reader that gives no data for a
+// bound kind, which `openSealed` refuses at once) is never taken for a damaged row, or it would pass for one in silence
+export function rethrowUnlessUnreadable(error: unknown): void {
+  if (!(error instanceof DecryptionError)) throw error
+}
 
 // The values already logged in this window (by what, the row and the cause): the oldest goes when the map is full. A Map keeps the order
 // of insertion, so the first key is the oldest.

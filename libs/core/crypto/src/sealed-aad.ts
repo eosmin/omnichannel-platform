@@ -35,7 +35,13 @@ export const SealedPurposes = {
   // The seller of a purchase from an excluded subject (ExcludedSubjectPurchase.sellerEncrypted)
   EXCLUDED_SUBJECT_PURCHASE_SELLER: 'excluded_subject_purchase.seller',
   // The person who answers for the establishment, written when a contingency is closed (FiscalContingency.responsibleEncrypted)
-  FISCAL_CONTINGENCY_RESPONSIBLE: 'fiscal_contingency.responsible'
+  FISCAL_CONTINGENCY_RESPONSIBLE: 'fiscal_contingency.responsible',
+  // The three sealed values of a fiscal document (FiscalDocument): its receiver, the payload built for the provider and the signed event of a
+  // void. One purpose each: the columns are never moved into one another, and a document copies its receiver to another document only
+  // through the open-and-seal-again of `copyReceiverFrom` (the new row has its own id)
+  FISCAL_DOCUMENT_RECEIVER: 'fiscal_document.receiver',
+  FISCAL_DOCUMENT_PAYLOAD: 'fiscal_document.payload',
+  FISCAL_DOCUMENT_VOID_EVENT: 'fiscal_document.void_event'
 } as const
 export type SealedPurpose = (typeof SealedPurposes)[keyof typeof SealedPurposes]
 
@@ -85,3 +91,10 @@ export const fiscalContingencyResponsibleAad = (
   organizationId: string,
   contingencyId: string
 ): string => sealedAad(SealedPurposes.FISCAL_CONTINGENCY_RESPONSIBLE, organizationId, contingencyId)
+// The fiscal documents are scoped by their organization (the table carries it); the row is the id of the document, chosen before the insert
+export const fiscalDocumentReceiverAad = (organizationId: string, documentId: string): string =>
+  sealedAad(SealedPurposes.FISCAL_DOCUMENT_RECEIVER, organizationId, documentId)
+export const fiscalDocumentPayloadAad = (organizationId: string, documentId: string): string =>
+  sealedAad(SealedPurposes.FISCAL_DOCUMENT_PAYLOAD, organizationId, documentId)
+export const fiscalDocumentVoidEventAad = (organizationId: string, documentId: string): string =>
+  sealedAad(SealedPurposes.FISCAL_DOCUMENT_VOID_EVENT, organizationId, documentId)

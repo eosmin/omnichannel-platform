@@ -680,6 +680,9 @@ export const FiscalRejectionReasons = {
   PROVIDER_ANSWER_INVALID: 'provider_answer_invalid',
   // A credit note whose original document was voided: a person retries it and it names the document that replaced the original
   ORIGINAL_VOIDED: 'original_voided',
+  // A credit note whose sale document holds a receiver that cannot be read (a rotated key, a damaged row): never sent with an empty one; a person
+  // restores the key or the value and retries it, and it reads the receiver of its document again
+  RECEIVER_UNREADABLE: 'receiver_unreadable',
   // The units of a return do not fit the sale they came from (more units back than were sold): no provider is asked to sign it
   RETURN_INCONSISTENT: 'return_inconsistent',
   // The series the provider numbers this document in has no number left: no document is sent that could carry a repeated one

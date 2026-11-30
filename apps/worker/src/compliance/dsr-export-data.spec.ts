@@ -1,4 +1,5 @@
 import { ComplianceConfig } from '@platform/core/compliance'
+import { fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import type { PrismaTransaction } from '@platform/core/database'
 
 import { collectDsrExport, DsrExportTooLargeError } from './dsr-export-data'
@@ -134,6 +135,8 @@ describe('the data of a data export: files and fiscal data', () => {
       ],
       fiscalDocument: [
         {
+          id: 'doc-1',
+          organizationId: 'org-1',
           kind: 'sale',
           documentType: 'invoice',
           status: 'accepted',
@@ -215,5 +218,53 @@ describe('the data of a data export: files and fiscal data', () => {
     expect(rows[0]?.readable).toBe(false)
     expect(JSON.stringify(content.files)).not.toContain('SECRET')
     expect(content.counts['fiscalUnreadable']).toBe(1)
+  })
+  it('opens the receiver of a document with the data of its row, and says it was unreadable when only another row has them', async () => {
+    const asked: (string | undefined)[] = []
+    const strict = (expected: string) => ({
+      head: () => Promise.resolve(null),
+      open: (_sealed: Uint8Array, aad?: string) => {
+        asked.push(aad)
+        if (aad !== expected) throw new Error('aad_mismatch')
+        return { name: 'Ana Perez' }
+      }
+    })
+    const row = {
+      id: 'doc-1',
+      organizationId: 'org-1',
+      kind: 'sale',
+      documentType: 'invoice',
+      status: 'accepted',
+      externalNumber: 'N-1',
+      sequenceNumber: 7,
+      correlative: 7,
+      currency: 'USD',
+      totalCents: 1,
+      taxCents: 0,
+      issuedAt: new Date(0),
+      voidedAt: null,
+      createdAt: new Date(0),
+      linesSnapshot: { lines: [] },
+      receiverEncrypted: SEALED,
+      order: { customerId: 'c1', orderNumber: 'ORD-1' }
+    }
+
+    const right = await collectDsrExport(
+      fakeTx({ fiscalDocument: [row] }).tx,
+      STORE,
+      ['c1'],
+      strict(fiscalDocumentReceiverAad('org-1', 'doc-1'))
+    )
+    expect(right.counts).toMatchObject({ fiscalUnreadable: 0 })
+    expect(asked).toEqual([fiscalDocumentReceiverAad('org-1', 'doc-1')])
+
+    // The same bytes read by the data of another document: not opened, and counted
+    const wrong = await collectDsrExport(
+      fakeTx({ fiscalDocument: [row] }).tx,
+      STORE,
+      ['c1'],
+      strict(fiscalDocumentReceiverAad('org-1', 'doc-2'))
+    )
+    expect(wrong.counts).toMatchObject({ fiscalUnreadable: 1 })
   })
 })

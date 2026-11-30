@@ -8,7 +8,13 @@ import pg from 'pg'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentReceiverAad,
+  fiscalDocumentVoidEventAad,
+  isBoundSealed
+} from '@platform/core/crypto'
 import { DatabaseNull } from '@platform/core/database'
 import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -326,6 +332,9 @@ describe('The fiscal documents (Step 4B.7)', () => {
         where: { id: first.documentId }
       })
       expect(document.status).toBe(FiscalDocumentStatus.QUEUED)
+      // The suite runs with the switch ON: the receiver is written bound to its document (the readers of the evidence, the lot, the report of a
+      // contingency and the annex are covered by the suites that read what the services wrote)
+      expect(isBoundSealed(document.receiverEncrypted)).toBe(true)
       expect([document.totalCents, document.taxCents]).toEqual([2825, 325])
       expect(document.receiverEncrypted.length).toBeGreaterThan(0)
 
@@ -760,7 +769,9 @@ describe('The fiscal documents (Step 4B.7)', () => {
       }
       const storedReceiver = async (documentId: string): Promise<Record<string, unknown>> => {
         const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: documentId } })
-        return app.get(CredentialCipher).open(row.receiverEncrypted)
+        return app
+          .get(CredentialCipher)
+          .open(row.receiverEncrypted, fiscalDocumentReceiverAad(row.organizationId, row.id))
       }
 
       const changes: Array<[string, Record<string, unknown>]> = [
@@ -1736,8 +1747,12 @@ describe('The fiscal documents (Step 4B.7)', () => {
           content: { codigoGeneracion: 'SIGNED-EVENT-FIXTURE' },
           signature: 'hdr.pay.sig'
         }
-        const openEvent = (bytes: Uint8Array | null) =>
-          bytes === null ? null : app.get(CredentialCipher).open(bytes)
+        const openEvent = (documentId: string, bytes: Uint8Array | null) =>
+          bytes === null
+            ? null
+            : app
+                .get(CredentialCipher)
+                .open(bytes, fiscalDocumentVoidEventAad(ctx.orgA.id, documentId))
         const voidWith = async (
           documentId: string,
           answer: { voided: boolean; byAuthority?: boolean; event?: typeof SIGNED }
@@ -1761,7 +1776,7 @@ describe('The fiscal documents (Step 4B.7)', () => {
           expect((await voidWith(documentId, { voided: true, event: SIGNED })).status).toBe(OK)
           const row = await rowOf(documentId)
           expect(row.status).toBe(FiscalDocumentStatus.VOIDED)
-          expect(openEvent(row.voidEventEncrypted)).toEqual({
+          expect(openEvent(documentId, row.voidEventEncrypted)).toEqual({
             event: SIGNED.content,
             signature: SIGNED.signature
           })
@@ -1787,7 +1802,7 @@ describe('The fiscal documents (Step 4B.7)', () => {
           expect(refused.status).toBe(CONFLICT)
           expect((await rowOf(documentId)).voidEventEncrypted).toBeNull()
           expect((await voidWith(documentId, { voided: true, event: SIGNED })).status).toBe(OK)
-          expect(openEvent((await rowOf(documentId)).voidEventEncrypted)).toEqual({
+          expect(openEvent(documentId, (await rowOf(documentId)).voidEventEncrypted)).toEqual({
             event: SIGNED.content,
             signature: SIGNED.signature
           })
@@ -2157,10 +2172,28 @@ describe('The fiscal documents (Step 4B.7)', () => {
     // lifecycle, so the tests make it as a copy of the original that names it (same order), changed as the case needs
     const replacementOf = async (documentId: string, over: Record<string, unknown> = {}) => {
       const mine = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: documentId } })
+      const id = randomUUID()
+      // The sealed values are bound to their row: the copy has its own id, so its values are sealed again against it
+      const cipher = app.get(CredentialCipher)
+      const again = (
+        bytes: Uint8Array,
+        aadOf: (org: string, row: string) => string
+      ): Uint8Array<ArrayBuffer> =>
+        new Uint8Array(
+          cipher.sealBindable(
+            cipher.open(bytes, aadOf(mine.organizationId, mine.id)),
+            aadOf(mine.organizationId, id)
+          )
+        )
       return owner.fiscalDocument.create({
         data: {
           ...mine,
-          id: randomUUID(),
+          id,
+          receiverEncrypted: again(mine.receiverEncrypted, fiscalDocumentReceiverAad),
+          builtPayloadEncrypted:
+            mine.builtPayloadEncrypted === null
+              ? null
+              : again(mine.builtPayloadEncrypted, fiscalDocumentPayloadAad),
           replacesDocumentId: documentId,
           sequenceNumber: 1_000_000_000 + Math.floor(Math.random() * 1_000_000_000),
           correlative: null,

@@ -8543,6 +8543,7 @@
         "issuer_changed": "El emisor cambió después de hacer este documento. Envíalo de nuevo y se hace con el emisor como está ahora.",
         "provider_answer_invalid": "El proveedor respondió de una forma que no puede tomarse como una aceptación.",
         "original_voided": "El documento de venta que cancela esta nota fue anulado. Reemplaza primero el documento de venta y luego envía esta nota de nuevo.",
+        "receiver_unreadable": "No se puede leer el receptor del documento de venta que cancela esta nota, así que no se envió nada. Restaura la llave o el valor guardado y luego envía esta nota de nuevo.",
         "return_inconsistent": "Las unidades de la devolución no encajan con la venta de la que vienen, así que no se envió nada.",
         "sequence_exhausted": "La serie en la que se numera este documento no tiene más números, así que no se envió nada.",
         "provider": "Motivo dado por el proveedor: {code}"
