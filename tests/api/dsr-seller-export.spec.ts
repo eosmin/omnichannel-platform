@@ -18,7 +18,7 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -174,7 +174,13 @@ describe('The export of the data of a seller of purchases from an excluded subje
     options: { indexed?: boolean } = {}
   ): Promise<string> {
     const id = randomUUID()
-    const sealed = Buffer.from(cipher.seal({ documentNumber: number, name: NAME }))
+    // Bound to its row (format 2), as a purchase is once the switch is on: the runner opens it only with the data of its row
+    const sealed = Buffer.from(
+      cipher.seal(
+        { documentNumber: number, name: NAME },
+        excludedSubjectSellerAad(organizationId, id)
+      )
+    )
     const hash = options.indexed === false ? null : hashOf(organizationId, number)
     await owner.$executeRaw`
       WITH header AS (

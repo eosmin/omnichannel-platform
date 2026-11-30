@@ -10,7 +10,7 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
 import { isDatabaseGuardViolation, PrismaService } from '@platform/core/database'
 import {
   type CreateExcludedSubjectPurchaseBody,
@@ -41,6 +41,7 @@ import { invalidPurchase, latestDay } from './purchases.support'
 
 const SELECT = {
   id: true,
+  organizationId: true,
   purchasedOn: true,
   sellerDocumentType: true,
   sellerEncrypted: true,
@@ -150,9 +151,16 @@ export class ExcludedSubjectPurchasesService {
 
   // The seller of a row, opened for a mask or for a comparison. A value that no key opens is logged by the name of the error and the id of the
   // row, never by what it says, and shows no mask: the list goes on.
-  private sellerOf(row: { id: string; sellerEncrypted: Uint8Array }): Seller | null {
+  private sellerOf(row: {
+    id: string
+    organizationId: string
+    sellerEncrypted: Uint8Array
+  }): Seller | null {
     try {
-      const opened = this.cipher.openRotating(row.sellerEncrypted).credentials
+      const opened = this.cipher.openRotating(
+        row.sellerEncrypted,
+        excludedSubjectSellerAad(row.organizationId, row.id)
+      ).credentials
       const { documentNumber, name } = opened
       return typeof documentNumber === 'string' && typeof name === 'string'
         ? { documentNumber, name }
@@ -233,7 +241,10 @@ export class ExcludedSubjectPurchasesService {
           purchasedOn: dayToDate(body.purchasedOn),
           sellerDocumentType: body.seller.documentType,
           sellerEncrypted: new Uint8Array(
-            this.cipher.seal({ documentNumber: body.seller.documentNumber, name: body.seller.name })
+            this.cipher.sealBindable(
+              { documentNumber: body.seller.documentNumber, name: body.seller.name },
+              excludedSubjectSellerAad(organizationId, id)
+            )
           ),
           // The blind index of the document, made with the key of its own (never logged, never returned): what finds this seller in a request for data
           sellerDocumentHash: sellerDocumentHash(

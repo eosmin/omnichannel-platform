@@ -7,7 +7,11 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher, fiscalIssuerCredentialsAad } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  fiscalContingencyResponsibleAad,
+  fiscalIssuerCredentialsAad
+} from '@platform/core/crypto'
 import {
   inSavepoint,
   isUniqueViolation,
@@ -336,7 +340,12 @@ export class FiscalContingencyService {
           ...(responsible === null
             ? {}
             : {
-                responsibleEncrypted: new Uint8Array(this.cipher.seal({ ...responsible }))
+                responsibleEncrypted: new Uint8Array(
+                  this.cipher.sealBindable(
+                    { ...responsible },
+                    fiscalContingencyResponsibleAad(organizationId, id)
+                  )
+                )
               })
         }
       })
@@ -786,7 +795,9 @@ export class FiscalContingencyService {
           {
             organizationId,
             contingencyId
-          }
+          },
+          false,
+          fiscalContingencyResponsibleAad(organizationId, contingencyId)
         )
         const text = (value: unknown): string => (typeof value === 'string' ? value : '')
         responsible = {

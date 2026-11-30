@@ -1,4 +1,5 @@
 import { ComplianceConfig, DsrExportFileReasons, DsrFailureCodes } from '@platform/core/compliance'
+import { excludedSubjectSellerAad } from '@platform/core/crypto'
 import type { PrismaTransaction } from '@platform/core/database'
 import { FiscalDocumentStatus, FiscalEvidenceKind, MediaStatus } from '@platform/core/domain'
 import { STORES_ROOT } from '@platform/core/storage'
@@ -211,7 +212,10 @@ export async function collectSellerExport(
 
   // A seal that does not open fails the whole export (retried, then back to review): a file that leaves out a purchase would pass for the whole
   const purchaseRows = purchases.map(purchase => {
-    const seller = deps.open(purchase.sellerEncrypted)
+    const seller = deps.open(
+      purchase.sellerEncrypted,
+      excludedSubjectSellerAad(organizationId, purchase.id)
+    )
     return {
       id: purchase.id,
       purchasedOn: purchase.purchasedOn,
