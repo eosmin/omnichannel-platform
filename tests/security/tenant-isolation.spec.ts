@@ -2187,9 +2187,8 @@ const resources: IsolationResource[] = [
       return row?.status === 'queued' && row.attempts === 0 && row.rejectionReason === null
     }
   },
-  // A refused invoice of an excluded subject that a person may give up (D16-B): the route that gives it up and the evidence it writes are the
-  // organization's. Another organization (or a store where the person holds no permission) gets its refusal, and the document stays REFUSED with
-  // no evidence row.
+  // A refused invoice of an excluded subject that a person may give up (D16-B): the evidence belongs to the document, which belongs to a store.
+  // Another organization (or a store where the person holds no permission) gets its refusal, and the document stays refused with its one row.
   {
     name: 'fiscalDocumentAbandonment',
     create: async (owner, { storeId }) => {
@@ -2225,7 +2224,9 @@ const resources: IsolationResource[] = [
           FROM fiscal_documents WHERE id = ${document.id}`
       return document
     },
-    scope: 'organization',
+    // Read through the document it belongs to, which is the store's
+    readPath: ApiRoutes.fiscal.documents.byId,
+    listPath: ApiRoutes.fiscal.documents.list,
     modify: {
       path: ApiRoutes.fiscal.documents.abandon,
       method: 'post',

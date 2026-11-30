@@ -181,7 +181,7 @@ describe('Giving up a refused invoice of an excluded subject (the route)', () =>
     const voided = await api(app, ctx.adminA, ctx.storeA)
       .post(ApiRoutes.excludedSubjectPurchases.void(second.purchaseId))
       .send({ reason: ExcludedSubjectVoidReasons.CORRECTION })
-    expect(voided.status).toBe(CREATED)
+    expect(voided.status).toBe(OK)
   })
 
   it('answers 409 and changes nothing when the authority holds the invoice as accepted', async () => {
