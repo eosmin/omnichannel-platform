@@ -10,13 +10,19 @@ import { DatabaseNull } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
+  FiscalConsultState,
   FiscalDocumentKind,
   FiscalDocumentStatus,
   FiscalEnvironment,
   FiscalIssueOn,
+  FiscalSubmitOutcome,
   FiscalVoidKind
 } from '@platform/core/domain'
-import { FISCAL_PROVIDERS, FiscalDocumentsService } from '@platform/fiscal/runtime'
+import {
+  FISCAL_PROVIDERS,
+  FiscalDocumentsService,
+  FiscalProviderRegistry
+} from '@platform/fiscal/runtime'
 import type { FiscalDocumentProvider } from '@platform/fiscal/sdk'
 import { SIMULATOR_PROVIDER_ID, simulatorProvider } from '@platform/fiscal/simulator'
 
@@ -320,6 +326,36 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       expect(third.status).toBe(CONFLICT)
       expect(reasonOf(third)).toBe(FiscalConflictReasons.REPLACE_FIRST_UNAVAILABLE)
       expect(await owner.fiscalDocument.count({ where: { replacesDocumentId: made } })).toBe(0)
+    })
+
+    it('replaces the original again once its refused substitute is given up, and not before (a document is replaced once, the one given up replaced nothing)', async () => {
+      const original = await accepted()
+      const first = ((await replaceOf(original.documentId)).body as { data: { id: string } }).data
+        .id
+      const provider = app.get(FiscalProviderRegistry).find(ASKS_PROVIDER_ID)
+      if (provider === undefined) throw new Error('the provider of the test is not registered')
+      jest
+        .spyOn(provider, 'submit')
+        .mockResolvedValueOnce({ outcome: FiscalSubmitOutcome.REJECTED, reason: 'schema_invalid' })
+      await documents.submit(ctx.orgA.id, first)
+      expect((await row(first)).status).toBe(FiscalDocumentStatus.REJECTED)
+      // Refused and not given up: the original already has a substitute
+      const early = await replaceOf(original.documentId)
+      expect(early.status).toBe(CONFLICT)
+      expect(reasonOf(early)).toBe(FiscalConflictReasons.ALREADY_REPLACED)
+      await owner.fiscalDocument.update({
+        where: { id: first },
+        data: { rejectedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000) }
+      })
+      jest.spyOn(provider, 'consult').mockResolvedValue({ state: FiscalConsultState.NOT_FOUND })
+      const gaveUp = await asAdminA().post(ApiRoutes.fiscal.documents.abandon(first)).send({})
+      expect(gaveUp.status).toBe(OK)
+      jest.restoreAllMocks()
+      const second = await replaceOf(original.documentId)
+      expect(second.status).toBe(OK)
+      expect(
+        await owner.fiscalDocument.count({ where: { replacesDocumentId: original.documentId } })
+      ).toBe(2)
     })
 
     it('lets the original be invalidated naming the substitute once it is accepted, and the substitute stays the live invoice of the record', async () => {

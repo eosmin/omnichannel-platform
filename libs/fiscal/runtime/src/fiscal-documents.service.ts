@@ -902,7 +902,12 @@ export class FiscalDocumentsService {
       }
       // A document is replaced once, even when its substitute was voided later
       const replacement = await tx.fiscalDocument.findFirst({
-        where: { organizationId, replacesDocumentId: old.id },
+        // A substitute that a person gave up (D16-B) replaces nothing: the original is replaced again
+        where: {
+          organizationId,
+          replacesDocumentId: old.id,
+          status: { not: FiscalDocumentStatus.ABANDONED }
+        },
         select: { id: true }
       })
       if (replacement !== null) {
@@ -3994,7 +3999,12 @@ export class FiscalDocumentsService {
       }
       // A document is replaced once, even when its replacement was voided later (a person replaces the last one then)
       const replacement = await tx.fiscalDocument.findFirst({
-        where: { organizationId, replacesDocumentId: old.id },
+        // A substitute that a person gave up (D16-B) replaces nothing: the original is replaced again
+        where: {
+          organizationId,
+          replacesDocumentId: old.id,
+          status: { not: FiscalDocumentStatus.ABANDONED }
+        },
         select: { id: true }
       })
       if (replacement !== null) {
