@@ -12,13 +12,15 @@ const mockPage = jest.fn<Promise<unknown>, unknown[]>()
 const mockApprove = jest.fn<Promise<unknown>, unknown[]>()
 const mockReject = jest.fn<Promise<unknown>, unknown[]>()
 const mockClose = jest.fn<Promise<unknown>, unknown[]>()
+const mockDownload = jest.fn<Promise<unknown>, unknown[]>()
 
 jest.mock('@platform/api-client', () => ({
   ...jest.requireActual<object>('@platform/api-client'),
   fetchDsrSellerRequestPage: (...args: unknown[]): unknown => mockPage(...args),
   approveDsrSellerRequest: (...args: unknown[]): unknown => mockApprove(...args),
   rejectDsrSellerRequest: (...args: unknown[]): unknown => mockReject(...args),
-  closeDsrSellerRequest: (...args: unknown[]): unknown => mockClose(...args)
+  closeDsrSellerRequest: (...args: unknown[]): unknown => mockClose(...args),
+  downloadDsrSellerExport: (...args: unknown[]): unknown => mockDownload(...args)
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
@@ -204,5 +206,53 @@ describe('the list of the requests of the sellers', () => {
       'aaaaaaaa-1',
       { reason: 'legal_retention' }
     ])
+  })
+
+  it('offers the file only to a request that stands (approved or closed), and nothing is asked until the dialog is confirmed', async () => {
+    serve(
+      request('a1111111-0000', String(DsrStatus.IN_PROGRESS)),
+      request('b2222222-0000', String(DsrStatus.COMPLETED)),
+      request('c3333333-0000', String(DsrStatus.MANUAL_REVIEW)),
+      request('d4444444-0000', String(DsrStatus.REJECTED))
+    )
+    renderList()
+    await screen.findAllByRole('row')
+    expect(screen.getAllByRole('button', { name: /^actions\.download/ })).toHaveLength(2)
+    fireEvent.click(screen.getAllByRole('button', { name: /^actions\.download/ })[0] as HTMLElement)
+    expect(await screen.findByRole('dialog')).toBeTruthy()
+    expect(screen.queryByTestId('dsr-seller-password')).toBeNull()
+  })
+
+  const openFile = async (): Promise<void> => {
+    serve(request('a1111111-0000', String(DsrStatus.IN_PROGRESS)))
+    renderList()
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.download/ }))
+    await screen.findByRole('dialog')
+  }
+
+  it('takes the dialog away with the password when the person says done', async () => {
+    mockDownload.mockResolvedValue({
+      url: 'https://bucket.example.com/f.zip',
+      filename: 'export.zip',
+      expiresInSeconds: 300,
+      fileExpiresAt: '2027-03-01T00:00:00.000Z',
+      password: 'Zx9-secret'
+    })
+    await openFile()
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    expect((await screen.findByTestId<HTMLInputElement>('dsr-seller-password')).value).toBe(
+      'Zx9-secret'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'done' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByTestId('dsr-seller-password')).toBeNull()
+    expect(document.body.textContent).not.toContain('Zx9-secret')
+  })
+
+  it('closes on cancel before anything was asked, and asks nothing', async () => {
+    await openFile()
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(mockDownload).not.toHaveBeenCalled()
   })
 })

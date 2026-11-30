@@ -184,3 +184,26 @@ export function settleDsrSellerIndexMark(
     storeId
   })
 }
+
+// The signed link to the encrypted file of a request AND its password, in one answer. The link is a few minutes long; the password is a
+// secret that this answer alone carries (a link of another scheme, like javascript:, is refused): the caller keeps it in its state only, shows it once and drops it (never storage, cache or address)
+const exportDownloadSchema = z.object({
+  url: z.url({ protocol: /^https?$/ }),
+  filename: z.string(),
+  expiresInSeconds: z.number().int().positive(),
+  fileExpiresAt: z.iso.datetime(),
+  password: z.string().min(1)
+})
+export type DsrSellerExportDownloadView = z.output<typeof exportDownloadSchema>
+
+export function downloadDsrSellerExport(
+  client: ApiClient,
+  storeId: string,
+  id: string
+): Promise<DsrSellerExportDownloadView> {
+  return client.request(ApiRoutes.compliance.dsrSellerExportDownload(encodeURIComponent(id)), {
+    method: 'POST',
+    schema: exportDownloadSchema,
+    storeId
+  })
+}

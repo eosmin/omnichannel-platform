@@ -16,6 +16,7 @@ import { LoadFailed } from '../settings/states'
 import { Button } from '../ui/button'
 
 import { DsrSellerDecisionDialog } from './dsr-seller-decision-dialog'
+import { DsrSellerDownloadDialog } from './dsr-seller-download-dialog'
 
 const KNOWN_STATUSES: readonly string[] = Object.values(DsrStatus)
 
@@ -32,6 +33,8 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
     kind: DsrSellerDecisionKind
     day: string
   } | null>(null)
+  // Only the id and the day: the file and its password live in the dialog and nowhere else
+  const [downloading, setDownloading] = useState<{ id: string; day: string } | null>(null)
 
   if (list.isError && list.data === undefined) {
     return <LoadFailed error={list.error} onRetry={() => void list.refetch()} />
@@ -96,6 +99,7 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
                       : dayOnly(row.retainedRecordsSummary.retentionEndsOn)
                   }
                   onDecide={kind => setDeciding({ id: row.id, kind, day: day(row.requestedAt) })}
+                  onDownload={() => setDownloading({ id: row.id, day: day(row.requestedAt) })}
                 />
               ))}
             </tbody>
@@ -132,6 +136,16 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
           }}
         />
       )}
+      {downloading === null ? null : (
+        <DsrSellerDownloadDialog
+          storeId={storeId}
+          requestId={downloading.id}
+          day={downloading.day}
+          onOpenChange={open => {
+            if (!open) setDownloading(null)
+          }}
+        />
+      )}
     </section>
   )
 }
@@ -153,7 +167,8 @@ function Row({
   statusText,
   reasonText,
   retainedDay,
-  onDecide
+  onDecide,
+  onDownload
 }: {
   row: DsrSellerRequestView
   requestedDay: string
@@ -162,12 +177,15 @@ function Row({
   reasonText: string | null
   retainedDay: string | null
   onDecide: (kind: DsrSellerDecisionKind) => void
+  onDownload: () => void
 }): ReactElement {
   const t = useTranslations('finance.dsrSeller.list')
   // The short id tells two requests of one day apart in the name of a button (never anything of the seller)
   const label = `${requestedDay} (${row.id.slice(0, 8)})`
   const review = row.status === String(DsrStatus.MANUAL_REVIEW)
   const inProgress = row.status === String(DsrStatus.IN_PROGRESS)
+  // The file stands while the request is approved or closed (the api answers 409 once it expired or is not made yet)
+  const hasFile = inProgress || row.status === String(DsrStatus.COMPLETED)
   const retained = row.retainedRecordsSummary
   return (
     <tr className="border-t align-top">
@@ -208,6 +226,12 @@ function Row({
           {inProgress ? (
             <Button size="sm" onClick={() => onDecide(DsrSellerDecisions.CLOSE)}>
               {t('actions.close')}
+              <span className="sr-only"> {label}</span>
+            </Button>
+          ) : null}
+          {hasFile ? (
+            <Button size="sm" variant="outline" onClick={onDownload}>
+              {t('actions.download')}
               <span className="sr-only"> {label}</span>
             </Button>
           ) : null}
