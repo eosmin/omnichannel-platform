@@ -270,7 +270,7 @@ export class FiscalAnnexService {
           if (voided) continue
           // An erased seller cannot be declared: the month is told as unreadable, with no error in the log (the seal is empty on purpose)
           const seller =
-            row.sellerErasedAt === null
+            row.sellerErasedAt == null
               ? this.openedSeller(organizationId, row.id, row.sellerEncrypted)
               : null
           if (seller === null) {

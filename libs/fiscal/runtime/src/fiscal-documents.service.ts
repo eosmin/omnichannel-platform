@@ -646,7 +646,7 @@ export class FiscalDocumentsService {
             HttpStatusCodes.CONFLICT
           )
         }
-        if (purchase.sellerErasedAt !== null) {
+        if (purchase.sellerErasedAt != null) {
           throw new PlatformException(
             ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
             'the seller of the purchase was erased when its retention ended',

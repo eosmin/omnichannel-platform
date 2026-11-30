@@ -27,6 +27,7 @@ describe('ExcludedSubjectPurchasesService (the sealed seller)', () => {
         id: string
         organizationId: string
         sellerEncrypted: Uint8Array
+        sellerErasedAt?: Date | null
       }) => { documentNumber: string; name: string } | null
     }
 
@@ -62,6 +63,34 @@ describe('ExcludedSubjectPurchasesService (the sealed seller)', () => {
     const reader = readerOf(new CredentialCipher(key, undefined, { bindStored: true }))
     expect(
       reader.sellerOf({ id: 'p-1', organizationId: 'org-1', sellerEncrypted: sealed })
+    ).toEqual(seller)
+  })
+
+  // An erased seller (the retention ended) has an empty seal on purpose: it is not opened, and it is not an error to log
+  it('shows no seller for an erased one, without opening its empty seal and without logging an error', () => {
+    const cipher = new CredentialCipher(key, undefined, { bindStored: true })
+    const opened = jest.spyOn(cipher, 'openRotating')
+    logError.mockClear()
+    const reader = readerOf(cipher)
+    expect(
+      reader.sellerOf({
+        id: 'p-1',
+        organizationId: 'org-1',
+        sellerEncrypted: new Uint8Array(0),
+        sellerErasedAt: new Date('2026-11-01T00:00:00Z')
+      })
+    ).toBeNull()
+    expect(opened).not.toHaveBeenCalled()
+    expect(logError).not.toHaveBeenCalled()
+    // A live one (null) is read as before
+    const sealed = new Uint8Array(cipher.seal(seller, excludedSubjectSellerAad('org-1', 'p-1')))
+    expect(
+      reader.sellerOf({
+        id: 'p-1',
+        organizationId: 'org-1',
+        sellerEncrypted: sealed,
+        sellerErasedAt: null
+      })
     ).toEqual(seller)
   })
 
