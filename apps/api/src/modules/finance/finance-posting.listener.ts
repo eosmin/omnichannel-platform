@@ -21,6 +21,7 @@ import {
   type OrderStatusChangedPayload,
   type RemittanceDifferenceWrittenOffPayload,
   type RemittanceEventPayload,
+  type RemittanceSurplusDecidedPayload,
   type ReturnEventPayload,
   type ShipmentStatusChangedPayload,
   type TransferChangedPayload
@@ -166,6 +167,23 @@ export class FinancePostingListener {
       sourceType: FinanceSourceType.SHIPMENT,
       sourceId: payload.shipmentId,
       kind: FinanceEventKind.COD_WRITE_OFF,
+      occurredAt: new Date().toISOString()
+    })
+  }
+
+  // E5b: a person decided the surplus of a line of a remittance. The source of its entry is the line (one hold per line, one decision per hold)
+  @OnEvent(Events.REMITTANCE_SURPLUS_DECIDED)
+  @EventContextNotNeeded(
+    'reads no row of a tenant: only the organization of the store, from `stores` (no row policy) through StoreOrganizations, and queues a job in Redis, or marks the source unposted in its own context if the queue fails; the worker posts it in its own context'
+  )
+  async onSurplusDecided(payload: RemittanceSurplusDecidedPayload): Promise<void> {
+    const organizationId = await this.stores.organizationOf(payload.storeId)
+    if (organizationId === null) return
+    await this.enqueue({
+      organizationId,
+      sourceType: FinanceSourceType.COD_SURPLUS_HOLD,
+      sourceId: payload.lineId,
+      kind: FinanceEventKind.SURPLUS_DECISION,
       occurredAt: new Date().toISOString()
     })
   }

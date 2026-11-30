@@ -63,6 +63,7 @@ model Organization {
   excludedSubjectPurchases       ExcludedSubjectPurchase[]
   excludedSubjectPurchaseVoids   ExcludedSubjectPurchaseVoid[]
   codRemittanceLineSettlements   CodRemittanceLineSettlement[]
+  codSurplusHolds                CodSurplusHold[]
   excludedSubjectDocumentCodes   ExcludedSubjectDocumentCode[]
   excludedSubjectPurchaseLines   ExcludedSubjectPurchaseLine[]
   supplierPayments               SupplierPayment[]
@@ -1921,6 +1922,7 @@ model CarrierConnection {
   remittanceDeductsFee    Boolean   @default(false) @map("remittance_deducts_fee") // The carrier subtracts its fee from what it remits when the sender pays (§4.15)
   commissionBps           Int?      @map("commission_bps") // The carrier's commission over the cash it collects, in basis points (450 = 4.5 %): agreed with the carrier, null = none (§4.15)
   serviceRatesCents       Json?     @map("service_rates_cents") // The cost of a guide by rate service of the carrier ({ "CCE": 300 }), for a carrier that does not report it (§4.15)
+  surplusCapCents         Int       @default(0) @map("surplus_cap_cents") // What a line may report over what its guide was expected to bring before it is held out of the books until a person decides it (TDD_18 §4.2 E5b); 0 = any surplus
   lastHealthyAt           DateTime? @map("last_healthy_at")
   lastError               String?   @map("last_error")
   createdAt               DateTime  @default(now()) @map("created_at")
@@ -2477,7 +2479,8 @@ model CodRemittanceLine {
   remittance CodRemittance @relation(fields: [storeId, remittanceId], references: [storeId, id], onDelete: Cascade)
   shipment   Shipment?     @relation(fields: [storeId, shipmentId], references: [storeId, id], onDelete: Restrict)
 
-  settlement CodRemittanceLineSettlement?
+  settlement  CodRemittanceLineSettlement?
+  surplusHold CodSurplusHold?
 
   @@unique([remittanceId, position])
   @@index([shipmentId])
@@ -2507,6 +2510,33 @@ model CodRemittanceLineSettlement {
   @@index([shipmentId])
   @@index([remittanceId])
   @@map("cod_remittance_line_settlements")
+}
+
+// The surplus of a line of a confirmed remittance: the carrier reported MORE than the guide was expected to bring and more than the cap of its
+// connection. The surplus is NOT in the books (the entry of the remittance clears the receivable only for what is not held) until a person decides it
+// ONCE, pending to approved or rejected, never back. The decision goes only through decide_cod_surplus_hold (see the migration): the application roles
+// may read and add, never change, remove or empty the table.
+model CodSurplusHold {
+  id             String    @id @default(uuid())
+  organizationId String    @map("organization_id")
+  storeId        String    @map("store_id")
+  remittanceId   String    @map("remittance_id")
+  lineId         String    @unique @map("line_id")
+  shipmentId     String    @map("shipment_id")
+  surplusCents   Int       @map("surplus_cents") // reported - expected of the line; fixed when the hold is born
+  capCents       Int       @map("cap_cents") // the cap of the connection that day: the evidence of why it was held
+  status         String    @default("pending") // SurplusHoldStatus
+  decidedBy      String?   @map("decided_by")
+  decidedAt      DateTime? @map("decided_at")
+  reasonCode     String?   @map("reason_code") // SurplusDecisionReason
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  line         CodRemittanceLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+
+  @@index([storeId, status])
+  @@index([remittanceId])
+  @@map("cod_surplus_holds")
 }
 
 // How a carrier's settlement file is read (TDD_17 §4.15): saved per connection, so the second import of a carrier is one click. The
@@ -3012,24 +3042,25 @@ model PurchaseReceiptDocument {
 // excluded subject the buyer issues. Immutable (a trigger and a revoked UPDATE and DELETE, migration 20270215100000): the source of the annex of
 // the monthly return that declares it. `incomeTaxWithheldCents` has no default on purpose: the service states it every time, from the concepts.
 model ExcludedSubjectPurchase {
-  id                     String   @id @default(uuid())
-  organizationId         String   @map("organization_id")
-  clientKey              String   @map("client_key")
-  purchasedOn            DateTime @map("purchased_on") @db.Date
-  sellerDocumentType     String   @map("seller_document_type")
-  sellerEncrypted        Bytes    @map("seller_encrypted") // the number of the identity document and the name, sealed with the platform key
-  sellerDocumentHash     String?  @map("seller_document_hash") // `<key id>:<HMAC>` of the document (the blind index of SELLER_INDEX_KEY); NULL until the sweep makes it
-  documentSeries         String?  @map("document_series")
-  generationCode         String?  @map("generation_code")
-  amountCents            Int      @map("amount_cents")
-  vatWithheldCents       Int      @map("vat_withheld_cents")
-  incomeTaxWithheldCents Int      @map("income_tax_withheld_cents")
-  operationType          String   @map("operation_type")
-  expenseClass           String   @map("expense_class")
+  id                     String    @id @default(uuid())
+  organizationId         String    @map("organization_id")
+  clientKey              String    @map("client_key")
+  purchasedOn            DateTime  @map("purchased_on") @db.Date
+  sellerDocumentType     String    @map("seller_document_type")
+  sellerEncrypted        Bytes     @map("seller_encrypted") // the number of the identity document and the name, sealed with the platform key
+  sellerDocumentHash     String?   @map("seller_document_hash") // `<key id>:<HMAC>` of the document (the blind index of SELLER_INDEX_KEY); NULL until the sweep makes it
+  sellerErasedAt         DateTime? @map("seller_erased_at") // set, with an empty `sellerEncrypted` and no hash, when the retention of the seller ended and the erasure ran (DSR-seller PR 3); only the SECURITY DEFINER function sets it
+  documentSeries         String?   @map("document_series")
+  generationCode         String?   @map("generation_code")
+  amountCents            Int       @map("amount_cents")
+  vatWithheldCents       Int       @map("vat_withheld_cents")
+  incomeTaxWithheldCents Int       @map("income_tax_withheld_cents")
+  operationType          String    @map("operation_type")
+  expenseClass           String    @map("expense_class")
   sector                 String
-  costType               String   @map("cost_type")
-  createdBy              String   @map("created_by")
-  createdAt              DateTime @default(now()) @map("created_at")
+  costType               String    @map("cost_type")
+  createdBy              String    @map("created_by")
+  createdAt              DateTime  @default(now()) @map("created_at")
 
   organization Organization                    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   lines        ExcludedSubjectPurchaseLine[]

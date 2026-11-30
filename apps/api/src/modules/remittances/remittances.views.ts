@@ -2,7 +2,9 @@ import type {
   CodStatus,
   RemittanceLineOutcome,
   RemittanceLineWarning,
-  RemittanceStatus
+  RemittanceStatus,
+  SurplusDecisionReason,
+  SurplusHoldStatus
 } from '@platform/core/domain'
 
 // What the api says of a remittance of cash collected on delivery (TDD_17 §4.15, §6). It carries amounts and guide numbers
@@ -165,4 +167,53 @@ export interface PendingConnectionView {
 export interface WrittenOffDifferenceView {
   shipmentId: string
   codStatus: CodStatus
+}
+
+// A surplus a remittance reported over what a guide was expected to bring: amounts, ids and a code. Who decided it is not shown here (the audit log has it)
+export interface SurplusHoldView {
+  id: string
+  remittanceId: string
+  shipmentId: string
+  surplusCents: number
+  capCents: number
+  status: SurplusHoldStatus
+  reasonCode: SurplusDecisionReason | null
+  createdAt: string
+  decidedAt: string | null
+}
+
+export const SURPLUS_HOLD_SELECT = {
+  id: true,
+  remittanceId: true,
+  shipmentId: true,
+  surplusCents: true,
+  capCents: true,
+  status: true,
+  reasonCode: true,
+  createdAt: true,
+  decidedAt: true
+} as const
+
+export function surplusHoldViewOf(row: {
+  id: string
+  remittanceId: string
+  shipmentId: string
+  surplusCents: number
+  capCents: number
+  status: string
+  reasonCode: string | null
+  createdAt: Date
+  decidedAt: Date | null
+}): SurplusHoldView {
+  return {
+    id: row.id,
+    remittanceId: row.remittanceId,
+    shipmentId: row.shipmentId,
+    surplusCents: row.surplusCents,
+    capCents: row.capCents,
+    status: row.status as SurplusHoldStatus,
+    reasonCode: row.reasonCode as SurplusDecisionReason | null,
+    createdAt: row.createdAt.toISOString(),
+    decidedAt: row.decidedAt === null ? null : row.decidedAt.toISOString()
+  }
 }

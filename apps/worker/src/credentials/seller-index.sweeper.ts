@@ -25,6 +25,8 @@ import { DomainEvents } from '@platform/core/event-bus'
 import { Events } from '@platform/core/events'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 
+import { SellerRetentionEraser } from './seller-retention.eraser'
+
 const MARK_FAILED = 'mark_failed'
 
 // What one run of one organization did. Counts only: never a document, never a hash, never a fragment of one.
@@ -58,6 +60,7 @@ export class SellerIndexSweeper {
     private readonly jobContext: JobContext,
     private readonly cipher: CredentialCipher,
     private readonly events: DomainEvents,
+    private readonly eraser: SellerRetentionEraser,
     @Inject(SELLER_INDEX_KEY) private readonly indexKey: SellerIndexKey,
     private readonly logger: PinoLogger
   ) {
@@ -157,6 +160,25 @@ export class SellerIndexSweeper {
 
   // The job of one organization: runs the sweep and fails when a row could not be done, so the queue retries and the log tells the operator
   async reconcile(organizationId: string): Promise<void> {
+    // First the erasure of the sellers whose retention ended (DSR-seller PR 3): a failure of it is told at the end, after the index ran, so neither
+    // job hides the other
+    const erasure = await this.eraser.run(organizationId).then(
+      report => {
+        if (report.considered > 0)
+          this.logger.info(
+            { organizationId, ...report },
+            'the retention of the sellers was checked'
+          )
+        return report.failed
+      },
+      (error: unknown) => {
+        this.logger.error(
+          { organizationId, errorName: errorName(error) },
+          'the erasure of the sellers after their retention was not run'
+        )
+        return 1
+      }
+    )
     const report = await this.run(organizationId)
     // A mark that could not be written is the same row failing twice: it is not a second seller
     const failed = Object.entries(report.failed).reduce(
@@ -174,8 +196,13 @@ export class SellerIndexSweeper {
           'the alert of the unreadable sellers was not raised'
         )
       })
-      throw new Error(`${failed} sellers were not indexed (see the log by code)`)
+      throw new Error(
+        `${failed} sellers were not indexed (see the log by code)${
+          erasure > 0 ? `; ${erasure} erasures of sellers failed too` : ''
+        }`
+      )
     }
+    if (erasure > 0) throw new Error(`${erasure} erasures of sellers failed (see the log)`)
   }
 
   // The row cannot be indexed: a durable mark by the function of the database (the table takes no write from the application)

@@ -5,6 +5,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { DatabaseNull } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -24,6 +25,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { createActor, seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { eraseSellerByHand } from '../helpers/seller-erase'
 
 const OK = 200
 const CREATED = 201
@@ -96,8 +98,8 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
   const reasonOf = (answer: { body: unknown }): string | undefined =>
     (answer.body as { error?: { metadata?: { reason?: string } } }).error?.metadata?.reason
 
-  // A record of the organization A with its invoice made (queued)
-  async function invoiced(): Promise<{ purchaseId: string; documentId: string }> {
+  // A record of the organization A, with no invoice yet
+  async function recorded(): Promise<string> {
     const record = await asAdminA()
       .post(ApiRoutes.excludedSubjectPurchases.create)
       .send({
@@ -108,7 +110,11 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
         lines: [{ description: 'transport of goods', kind: 'service', amountCents: 20_000 }]
       })
     expect(record.status).toBe(CREATED)
-    const purchaseId = (record.body as { id: string }).id
+    return (record.body as { id: string }).id
+  }
+  // A record of the organization A with its invoice made (queued)
+  async function invoiced(): Promise<{ purchaseId: string; documentId: string }> {
+    const purchaseId = await recorded()
     const made = await asAdminA()
       .post(ApiRoutes.excludedSubjectPurchases.invoice(purchaseId))
       .send(ISSUE)
@@ -145,10 +151,19 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       })
       expect(fresh.sequenceNumber).toBeGreaterThan(old.sequenceNumber)
       expect(fresh.linesSnapshot).toEqual(old.linesSnapshot)
-      // The sealed seller is carried over: the same bytes, and in no column of the clear nor in the answer
+      // The sealed seller is carried over: the same content, sealed again against the NEW row (the bytes of the original do not open there),
+      // and in no column of the clear nor in the answer
+      const cipher = app.get(CredentialCipher)
+      const oldAad = fiscalDocumentReceiverAad(old.organizationId, old.id)
+      const freshAad = fiscalDocumentReceiverAad(fresh.organizationId, fresh.id)
       expect(Buffer.from(fresh.receiverEncrypted).equals(Buffer.from(old.receiverEncrypted))).toBe(
-        true
+        false
       )
+      expect(cipher.open(fresh.receiverEncrypted, freshAad)).toEqual(
+        cipher.open(old.receiverEncrypted, oldAad)
+      )
+      expect(() => cipher.open(fresh.receiverEncrypted, oldAad)).toThrow()
+      expect(() => cipher.open(old.receiverEncrypted, freshAad)).toThrow()
       expect(JSON.stringify(answer.body)).not.toContain(SELLER.documentNumber)
       expect(JSON.stringify(answer.body)).not.toContain(SELLER_ADDRESS.complement)
       expect(old.status).toBe(FiscalDocumentStatus.ACCEPTED)
@@ -175,6 +190,49 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       expect(
         await owner.fiscalDocument.count({ where: { replacesDocumentId: other.documentId } })
       ).toBe(1)
+    })
+
+    it('refuses to invoice a purchase whose seller was erased, with its own reason, and makes no document', async () => {
+      const purchaseId = await recorded()
+      await eraseSellerByHand(purchaseId)
+      const answer = await asAdminA()
+        .post(ApiRoutes.excludedSubjectPurchases.invoice(purchaseId))
+        .send(ISSUE)
+      expect(answer.status).toBe(CONFLICT)
+      expect(reasonOf(answer)).toBe(FiscalConflictReasons.PURCHASE_SELLER_ERASED)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId } })).toBe(0)
+    })
+
+    it('shows a purchase whose seller was erased with no mask, and never opens its empty seal', async () => {
+      const purchaseId = await recorded()
+      await eraseSellerByHand(purchaseId)
+      const cipher = app.get(CredentialCipher)
+      const opened = jest.spyOn(cipher, 'openRotating')
+      try {
+        const answer = await asAdminA().get(ApiRoutes.excludedSubjectPurchases.byId(purchaseId))
+        expect(answer.status).toBe(OK)
+        const seller = (
+          answer.body as { seller: { nameMasked: string | null; documentMasked: string | null } }
+        ).seller
+        expect(seller.nameMasked).toBeNull()
+        expect(seller.documentMasked).toBeNull()
+        // An empty seal is not a damaged one: it is not even tried (a try would be logged as an error)
+        expect(opened).not.toHaveBeenCalled()
+      } finally {
+        opened.mockRestore()
+      }
+    })
+
+    it('refuses to replace the invoice of a purchase whose seller was erased after the retention, and makes nothing', async () => {
+      const original = await accepted()
+      // What the erasure leaves (the function of the nightly run does it for a seller of old records): done by hand, with the guard off for this alone
+      await eraseSellerByHand(original.purchaseId)
+      const answer = await replaceOf(original.documentId)
+      expect(answer.status).toBe(CONFLICT)
+      expect(reasonOf(answer)).toBe(FiscalConflictReasons.PURCHASE_SELLER_ERASED)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId: original.purchaseId } })).toBe(
+        1
+      )
     })
 
     it('refuses an invoice the authority does not have yet, and makes nothing', async () => {

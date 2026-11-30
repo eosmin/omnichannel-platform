@@ -112,6 +112,8 @@ export enum FinanceSourceType {
   SUPPLIER_PAYMENT_RETURN = 'supplier_payment_return',
   // A line of the ledger of guides of a carrier connection: a purchase of guides, or the void of one (Step 4B.6b-4)
   CARRIER_GUIDE_MOVEMENT = 'carrier_guide_movement',
+  // The surplus of a line of a remittance that a person decided (E5b, Step 4B.8b-2c PR5): its entry is the one of the decision of the hold
+  COD_SURPLUS_HOLD = 'cod_surplus_hold',
   FINANCE_TRANSACTION = 'finance_transaction',
   MANUAL = 'manual'
 }

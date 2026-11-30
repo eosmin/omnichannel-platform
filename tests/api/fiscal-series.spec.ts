@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 
 import { ApiRoutes } from '@platform/core/api'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalDocumentStatus,
@@ -642,14 +642,17 @@ describe('The series of the fiscal correlatives (Step 4B.7c-1)', () => {
       })
       expect(patched.status).toBe(OK)
       const sealed = (await row(made.documentId)).receiverEncrypted
+      const aad = fiscalDocumentReceiverAad(ctx.orgA.id, made.documentId)
       expect(Buffer.from(sealed).toString('utf8')).not.toContain('passport')
-      expect(app.get(CredentialCipher).open(sealed)).toMatchObject({
+      expect(app.get(CredentialCipher).open(sealed, aad)).toMatchObject({
         taxId: 'ID-1',
         documentType: 'passport'
       })
       // Sent as null it is removed, and the other fields stay
       expect((await patchReceiver(made.documentId, { documentType: null })).status).toBe(OK)
-      const opened = app.get(CredentialCipher).open((await row(made.documentId)).receiverEncrypted)
+      const opened = app
+        .get(CredentialCipher)
+        .open((await row(made.documentId)).receiverEncrypted, aad)
       expect(opened['documentType']).toBeUndefined()
       expect(opened['taxId']).toBe('ID-1')
     })

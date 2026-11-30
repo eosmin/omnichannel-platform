@@ -851,6 +851,9 @@
     "REMITTANCE_INVALID_STATUS_TRANSITION": "The remittance cannot change to that status",
     "CARRIER_GUIDE_VOID_EXCEEDS_BALANCE": "Part of the guides of this purchase was already used: voiding it would leave the balance below zero. Record an adjustment instead",
     "REMITTANCE_NOTHING_TO_SETTLE": "There is nothing to settle in this remittance",
+    "SURPLUS_HOLD_ALREADY_DECIDED": "This surplus was already decided",
+    "SURPLUS_HOLD_REMITTANCE_VOIDED": "The remittance of this surplus was voided, so it cannot be approved",
+    "REMITTANCE_HAS_APPROVED_SURPLUS": "A remittance with a decided surplus cannot be voided",
     "REMITTANCE_TOO_MANY_LINES": "A remittance holds at most 5,000 lines",
     "RESOURCE_ALREADY_EXISTS": "That already exists",
     "RESOURCE_CONFLICT": "Someone changed this at the same time. Reload and try again",
@@ -6956,6 +6959,7 @@
         "supplier_payment": "A supplier payment",
         "supplier_payment_return": "A supplier payment returned",
         "carrier_guide_movement": "A purchase of carrier guides",
+        "cod_surplus_hold": "A surplus of cash on delivery",
         "finance_transaction": "An expense, income or transfer",
         "manual": "An entry written by hand"
       },
@@ -8305,6 +8309,7 @@
         "supplier_payment": "Supplier payment",
         "supplier_payment_return": "Supplier payment returned",
         "carrier_guide_movement": "Carrier guides",
+        "cod_surplus_hold": "Cash on delivery surplus",
         "finance_transaction": "Expense, income or transfer",
         "manual": "Manual entry"
       }
@@ -8544,6 +8549,7 @@
         "issuer_changed": "The issuer changed after this document was made. Send it again and it is made with the issuer as it is now.",
         "provider_answer_invalid": "The provider answered in a way that cannot be taken as an acceptance.",
         "original_voided": "The sale document this credit note cancels was voided. Replace the sale document first, then send this note again.",
+        "receiver_unreadable": "The receiver of the sale document this credit note cancels cannot be read, so nothing was sent. Restore the key or the stored value, then send this note again.",
         "return_inconsistent": "The units of the return do not fit the sale they came from, so nothing was sent.",
         "sequence_exhausted": "The series this document is numbered in has no number left, so nothing was sent.",
         "provider": "Reason given by the provider: {code}"
@@ -8578,6 +8584,7 @@
         "has_credit_notes": "This document has credit notes that are not voided. Void the notes first.",
         "already_replaced": "This sale already has a document that replaces it.",
         "credit_note_receiver": "The receiver of a credit note is the one of the document it cancels: fix it there.",
+        "purchase_seller_fixed": "The seller of this document is the one of its purchase record: the name, the kind and the number of the document are not changed here. To fix the seller, void the purchase and register it again.",
         "receiver_unreadable": "The stored receiver of this document cannot be read: write the whole receiver (name, tax id, registration number, email, phone and address).",
         "original_voided": "The sale document of this credit note was voided and has no replacement yet.",
         "return_inconsistent": "The units of the return still do not fit the sale they came from.",
@@ -8598,6 +8605,7 @@
         "purchase_document_unsupported": "The provider of the issuer makes no invoice of an excluded subject.",
         "purchase_seller_unreadable": "The seller of this purchase cannot be read.",
         "purchase_record_voided": "This purchase was voided: no invoice is made from it.",
+        "purchase_seller_erased": "The seller of this purchase was removed: no invoice is made from it.",
         "purchase_invoice_exported": "A monthly annex already declared the purchase of this invoice. Voiding the invoice needs a rectification, which only someone who manages the fiscal documents of every store can make."
       },
       "receiver": {
@@ -8610,6 +8618,7 @@
         "noTaxId": "none",
         "requiredMark": "(asked by the document type)",
         "requiredHint": "The fields marked are the ones this document type cannot be built without.",
+        "sellerFixedHint": "The name and the document of the seller are the ones of its purchase record: they are not changed here.",
         "fields": {
           "name": "Name",
           "taxId": "Tax id",

@@ -5,7 +5,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions, RoleNames } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
@@ -196,7 +196,10 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
       expect(bytes.includes(SELLER.name)).toBe(false)
       expect(bytes.includes(SELLER.documentNumber)).toBe(false)
       expect(bytes.includes(SELLER_ADDRESS.complement)).toBe(false)
-      expect(app.get(CredentialCipher).open(row.receiverEncrypted)).toMatchObject({
+      // Bound to its document and its organization: it opens with them, and only with them
+      const aad = fiscalDocumentReceiverAad(ctx.orgA.id, row.id)
+      expect(() => app.get(CredentialCipher).open(row.receiverEncrypted)).toThrow()
+      expect(app.get(CredentialCipher).open(row.receiverEncrypted, aad)).toMatchObject({
         name: SELLER.name,
         taxId: SELLER.documentNumber,
         documentType: SELLER.documentType,
@@ -329,6 +332,128 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
       expect(second.status).toBe(CREATED)
       expect((second.body as DocumentBody).data.id).not.toBe(first.data.id)
       expect(await countOf(purchaseId)).toBe(2)
+    })
+  })
+
+  // The seller of the invoice is the record's: the annex 5 reads the record, so the document may never say another name, kind or number
+  describe('the seller of a queued invoice', () => {
+    const patch = (id: string, body: Record<string, unknown>) =>
+      asAdminA().patch(ApiRoutes.fiscal.documents.receiver(id)).send(body)
+    const queued = async () => {
+      const made = (await issue(ctx.adminA, ctx.storeA, await record())).body as DocumentBody
+      return made.data.id
+    }
+    const storedBytes = async (id: string) =>
+      Buffer.from(
+        (await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })).receiverEncrypted
+      )
+
+    it.each([
+      ['name', { name: 'Otra Persona' }],
+      ['taxId', { taxId: '06140101011011' }],
+      ['documentType', { documentType: '13' }],
+      [
+        'the three together with the address',
+        { name: 'X', taxId: '1', documentType: '2', address: SELLER_ADDRESS }
+      ]
+    ])(
+      'refuses to change the seller (%s) with its reason, and leaves the document as it was',
+      async (_label, body) => {
+        const id = await queued()
+        const before = await storedBytes(id)
+        const refused = await patch(id, body)
+        expect(refused.status).toBe(CONFLICT)
+        expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+        expect((await storedBytes(id)).equals(before)).toBe(true)
+        const entries = await owner.auditLog.count({
+          where: { resourceId: id, action: AuditAction.FISCAL_DOCUMENT_RECEIVER_CHANGED }
+        })
+        expect(entries).toBe(0)
+      }
+    )
+
+    it('refuses a change that sends the seller as null as well', async () => {
+      const id = await queued()
+      const refused = await patch(id, { name: null })
+      expect(refused.status).toBe(CONFLICT)
+      expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+    })
+
+    it('still changes what the person chose when the invoice was made: the address, the email and the phone', async () => {
+      const id = await queued()
+      const changed = await patch(id, {
+        email: 'nueva@example.com',
+        phone: '70001111',
+        registrationId: '123456-7',
+        economicActivity: '49231',
+        taxpayerType: '1',
+        address: { ...SELLER_ADDRESS, complement: 'Otra calle 9' }
+      })
+      expect(changed.status).toBe(OK)
+      const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
+      const stored = app
+        .get(CredentialCipher)
+        .open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgA.id, row.id))
+      expect(stored).toMatchObject({
+        name: SELLER.name,
+        email: 'nueva@example.com',
+        phone: '70001111',
+        registrationId: '123456-7',
+        economicActivity: '49231',
+        taxpayerType: '1',
+        address: { complement: 'Otra calle 9' }
+      })
+    })
+
+    it('refuses the same seller sent again: the route does not compare, the seller is not edited here', async () => {
+      const id = await queued()
+      const refused = await patch(id, { name: SELLER.name })
+      expect(refused.status).toBe(CONFLICT)
+      expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+    })
+
+    describe('when the stored receiver cannot be read', () => {
+      const damage = async (id: string): Promise<Buffer> => {
+        const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
+        const damaged = Buffer.from(row.receiverEncrypted)
+        damaged.writeUInt8(damaged.readUInt8(damaged.length - 1) ^ 0xff, damaged.length - 1)
+        await owner.fiscalDocument.update({
+          where: { id },
+          data: { receiverEncrypted: new Uint8Array(damaged) }
+        })
+        return damaged
+      }
+      const WHOLE = {
+        name: 'Otra Persona',
+        taxId: '06140101011011',
+        registrationId: null,
+        email: 'x@example.com',
+        phone: null,
+        address: SELLER_ADDRESS
+      }
+
+      it('refuses a change of the seller first, partial or whole: the guard of the seller comes before the one of the unreadable receiver', async () => {
+        const id = await queued()
+        const damaged = await damage(id)
+        const refused = await patch(id, { name: 'Otra Persona' })
+        expect(refused.status).toBe(CONFLICT)
+        expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+        const after = await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
+        expect(Buffer.from(after.receiverEncrypted).equals(damaged)).toBe(true)
+        const whole = await patch(id, WHOLE)
+        expect(whole.status).toBe(CONFLICT)
+        expect(errorOf(whole).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+      })
+
+      it('answers the unreadable receiver for a partial change, and drops nothing (the limit of the plan: Step 4B.7c re-seals it)', async () => {
+        const id = await queued()
+        const damaged = await damage(id)
+        const refused = await patch(id, { email: 'solo@example.com' })
+        expect(refused.status).toBe(CONFLICT)
+        expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.RECEIVER_UNREADABLE)
+        const after = await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
+        expect(Buffer.from(after.receiverEncrypted).equals(damaged)).toBe(true)
+      })
     })
   })
 

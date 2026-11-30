@@ -360,7 +360,9 @@ export { DSR_EXPORT_FRAGMENT_KEY }
 // the flow itself closes a request. Never typed at a call site (rule 1).
 export const DsrResourceTypes = {
   REQUEST: 'data_subject_request',
-  FORM_KEY: 'dsr_form_key'
+  FORM_KEY: 'dsr_form_key',
+  // The erasure of the sellers whose retention ended: the entry names the organization and counts, never a seller (DSR-seller PR 3)
+  SELLER_RETENTION: 'excluded_subject_seller_retention'
 } as const
 // Who opened the file of an export, for the audit entry: the person with the link of their mail (a reviewer's own request has no such mark)
 // How a file of an export reached whoever received it: the person's own link of the closing mail, or a reviewer of the organization (the data

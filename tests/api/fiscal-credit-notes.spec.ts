@@ -1,11 +1,15 @@
+import { randomUUID } from 'node:crypto'
+
 import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
+import pg from 'pg'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
+import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
-import type { OwnerClient } from '@platform/core/database-testing'
+import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
   FiscalDocumentKind,
@@ -362,6 +366,37 @@ describe('The credit notes of the fiscal documents (Step 4B.7b)', () => {
       expect(view.documentType).toBe(SimulatorDocumentTypes.CREDIT_NOTE)
     })
 
+    it('makes the note with an EMPTY receiver and the masks of an empty one when the receiver of its document cannot be read, never the masks of a receiver it does not hold', async () => {
+      const order = await sale(false)
+      // The receiver of the sale is a value of ANOTHER row: it does not open here (the masks of the sale stay as they were)
+      const cipher = app.get(CredentialCipher)
+      await owner.fiscalDocument.update({
+        where: { id: order.documentId },
+        data: {
+          receiverEncrypted: new Uint8Array(
+            cipher.seal(
+              { name: 'Ana Receiver' },
+              fiscalDocumentReceiverAad(ctx.orgA.id, randomUUID())
+            )
+          ),
+          receiverNameMasked: 'A***********',
+          receiverTaxIdMasked: '********1011',
+          receiverMaskedAt: new Date()
+        }
+      })
+      const note = await noteOf(await receivedReturn(order, 1))
+      expect(note).not.toBeNull()
+      // Sealed against its own row, empty, and with no mask to show what it does not hold
+      expect(
+        cipher.open(
+          note?.receiverEncrypted ?? new Uint8Array(),
+          fiscalDocumentReceiverAad(ctx.orgA.id, note?.id ?? '')
+        )
+      ).toEqual({})
+      expect(note?.receiverNameMasked).toBeNull()
+      expect(note?.receiverTaxIdMasked).toBeNull()
+    })
+
     it('does not let a sale document with a live credit note be voided, and lets it go once the notes are voided', async () => {
       const order = await sale(true)
       const note = await noteOf(await receivedReturn(order, 1))
@@ -416,6 +451,55 @@ describe('The credit notes of the fiscal documents (Step 4B.7b)', () => {
         FiscalDocumentStatus.QUEUED,
         newId
       ])
+    })
+
+    it('never sends a note whose document has an unreadable receiver: it is refused with the reason, nothing is sent, and a retry reads the receiver again', async () => {
+      const order = await sale(true)
+      const note = await noteOf(await receivedReturn(order, 1))
+      const cipher = app.get(CredentialCipher)
+      const good = (
+        await owner.fiscalDocument.findUniqueOrThrow({ where: { id: order.documentId } })
+      ).receiverEncrypted
+      // The receiver of the accepted sale is a value of ANOTHER row (a decided document is changed here with the triggers off, as a damaged row would be)
+      const setReceiver = async (bytes: Uint8Array): Promise<void> => {
+        const client = new pg.Client({ connectionString: connectionUrls().owner })
+        await client.connect()
+        try {
+          await client.query('BEGIN')
+          await client.query('SET LOCAL session_replication_role = replica')
+          await client.query('UPDATE fiscal_documents SET receiver_encrypted = $1 WHERE id = $2', [
+            Buffer.from(bytes),
+            order.documentId
+          ])
+          await client.query('COMMIT')
+        } finally {
+          await client.end()
+        }
+      }
+      await setReceiver(
+        cipher.seal({ name: 'Ana Receiver' }, fiscalDocumentReceiverAad(ctx.orgA.id, randomUUID()))
+      )
+
+      await documents.submit(ctx.orgA.id, note?.id ?? '')
+
+      const refused = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: note?.id } })
+      expect(refused.status).toBe(FiscalDocumentStatus.REJECTED)
+      expect(refused.rejectionReason).toBe(FiscalRejectionReasons.RECEIVER_UNREADABLE)
+      // Nothing was sent (the attempt is given back), and the receiver of the note is not the empty one of a copy: it was left as it was
+      expect(refused.attempts).toBe(0)
+      expect(refused.externalNumber).toBeNull()
+
+      // The receiver of the sale is restored: the retry reads it again and the note goes out with it
+      await setReceiver(good)
+      expect((await asAdminA().post(ApiRoutes.fiscal.documents.retry(note?.id ?? ''))).status).toBe(
+        OK
+      )
+      await documents.submit(ctx.orgA.id, note?.id ?? '')
+      const sent = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: note?.id } })
+      expect(sent.status).toBe(FiscalDocumentStatus.ACCEPTED)
+      expect(
+        cipher.open(sent.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgA.id, sent.id))
+      ).toEqual(cipher.open(good, fiscalDocumentReceiverAad(ctx.orgA.id, order.documentId)))
     })
 
     it('does not make a credit note against a sale document that was voided', async () => {
@@ -617,9 +701,14 @@ describe('The credit notes of the fiscal documents (Step 4B.7b)', () => {
       const fresh = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: view.id } })
       const old = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: order.documentId } })
       expect(fresh.sequenceNumber).toBeGreaterThan(old.sequenceNumber)
-      expect(Buffer.from(fresh.receiverEncrypted).equals(Buffer.from(old.receiverEncrypted))).toBe(
-        true
+      // The same receiver, sealed again against the new row: the bytes differ, the content is the same, and each opens only with its own data
+      const cipher = app.get(CredentialCipher)
+      const freshAad = fiscalDocumentReceiverAad(fresh.organizationId, fresh.id)
+      const oldAad = fiscalDocumentReceiverAad(old.organizationId, old.id)
+      expect(cipher.open(fresh.receiverEncrypted, freshAad)).toEqual(
+        cipher.open(old.receiverEncrypted, oldAad)
       )
+      expect(() => cipher.open(fresh.receiverEncrypted, oldAad)).toThrow()
       // The note is made again, naming the new document, and waits for it
       const again = await owner.fiscalDocument.findFirstOrThrow({
         where: { parentDocumentId: view.id, kind: FiscalDocumentKind.CREDIT_NOTE }

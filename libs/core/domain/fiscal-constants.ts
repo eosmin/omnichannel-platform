@@ -681,6 +681,9 @@ export const FiscalRejectionReasons = {
   PROVIDER_ANSWER_INVALID: 'provider_answer_invalid',
   // A credit note whose original document was voided: a person retries it and it names the document that replaced the original
   ORIGINAL_VOIDED: 'original_voided',
+  // A credit note whose sale document holds a receiver that cannot be read (a rotated key, a damaged row): never sent with an empty one; a person
+  // restores the key or the value and retries it, and it reads the receiver of its document again
+  RECEIVER_UNREADABLE: 'receiver_unreadable',
   // The units of a return do not fit the sale they came from (more units back than were sold): no provider is asked to sign it
   RETURN_INCONSISTENT: 'return_inconsistent',
   // The series the provider numbers this document in has no number left: no document is sent that could carry a repeated one
@@ -712,6 +715,8 @@ export const FiscalConflictReasons = {
   PURCHASE_DOCUMENT_UNSUPPORTED: 'purchase_document_unsupported',
   // The seller of the record cannot be read (the key that sealed it does not open it): nothing is made from it
   PURCHASE_SELLER_UNREADABLE: 'purchase_seller_unreadable',
+  // The seller of the purchase was erased when its retention ended: no document is made for it any more (DSR-seller PR 3)
+  PURCHASE_SELLER_ERASED: 'purchase_seller_erased',
   // A document refused inside a lot of a contingency is made again only once its lot is finished (the lot is asked about with the documents it was sent with)
   BATCH_NOT_FINISHED: 'batch_not_finished',
   // An annex of the organization is being made: one at a time (the file is made in memory and its construction is not short)
@@ -745,6 +750,8 @@ export const FiscalConflictReasons = {
   DELIVERY_FILES_EXIST: 'delivery_files_exist',
   // The receiver of a credit note is the one of the document it cancels: it is fixed there
   CREDIT_NOTE_RECEIVER: 'credit_note_receiver',
+  // The seller of a purchase document is the one of its record: the name, the kind and the number of the document are fixed there
+  PURCHASE_SELLER_FIXED: 'purchase_seller_fixed',
   // The sealed receiver cannot be read and the change does not carry the whole receiver: it would be merged over nothing and drop what
   // was stored (the tax id first)
   RECEIVER_UNREADABLE: 'receiver_unreadable',

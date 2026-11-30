@@ -323,6 +323,7 @@ export class CarrierConnectionsService {
             minShippingFeeCents: body.minShippingFeeCents,
             maxShippingFeeCents: body.maxShippingFeeCents,
             remittanceDeductsFee: body.remittanceDeductsFee,
+            surplusCapCents: body.surplusCapCents,
             chargeModel: body.chargeModel,
             commissionBps: commissionToKeep(
               this.registry.feeSettingsOf(plugin.id),
@@ -415,8 +416,13 @@ export class CarrierConnectionsService {
         serviceRatesCents: body.serviceRatesCents
       }
     )
-    if (agreed !== null)
-      this.record(AuditAction.CARRIER_FEES_CHANGED, storeId, created.id, actor, agreed)
+    // The cap of the surplus is agreed with the fees too: a connection born with one has it on the trail
+    const born =
+      body.surplusCapCents === undefined || body.surplusCapCents === 0
+        ? agreed
+        : { ...agreed, surplusCapCents: { from: 0, to: body.surplusCapCents } }
+    if (born !== null)
+      this.record(AuditAction.CARRIER_FEES_CHANGED, storeId, created.id, actor, born)
     // The one time the secret leaves the platform: the owner pastes it into the carrier's panel
     return { ...created.view, webhookSecret: secret }
   }
@@ -487,6 +493,7 @@ export class CarrierConnectionsService {
       serviceRatesCents: {}
     }
     let chargeModelBefore: string | null = null
+    let surplusCapBefore: number | null = null
     try {
       await this.prisma.transaction(async tx => {
         await lockStoreForWrite(tx, storeId)
@@ -498,6 +505,7 @@ export class CarrierConnectionsService {
           serviceRatesCents: ratesViewOf(row.serviceRatesCents)
         }
         chargeModelBefore = row.chargeModel
+        surplusCapBefore = row.surplusCapCents
         if (body.chargeModel !== undefined && body.chargeModel !== row.chargeModel) {
           // A guide or a purchase being written reads the model: it commits first or reads the new one
           await lockStoreScope(tx, storeId, `${ShipmentLockScopes.GUIDE_BALANCE}:${connectionId}`)
@@ -590,6 +598,7 @@ export class CarrierConnectionsService {
             minShippingFeeCents: body.minShippingFeeCents,
             maxShippingFeeCents: body.maxShippingFeeCents,
             remittanceDeductsFee: body.remittanceDeductsFee,
+            surplusCapCents: body.surplusCapCents,
             chargeModel: body.chargeModel,
             commissionBps: commissionToKeep(
               this.registry.feeSettingsOf(row.carrierId),
@@ -674,6 +683,16 @@ export class CarrierConnectionsService {
     ) {
       this.record(AuditAction.CARRIER_FEES_CHANGED, storeId, connectionId, actor, {
         chargeModel: { from: chargeModelBefore, to: body.chargeModel }
+      })
+    }
+    // The cap of the surplus decides what enters the books unseen (E5b): the trail says from what to what
+    if (
+      body.surplusCapCents !== undefined &&
+      surplusCapBefore !== null &&
+      body.surplusCapCents !== surplusCapBefore
+    ) {
+      this.record(AuditAction.CARRIER_FEES_CHANGED, storeId, connectionId, actor, {
+        surplusCapCents: { from: surplusCapBefore, to: body.surplusCapCents }
       })
     }
     await this.dropLocations(storeId, connectionId)
@@ -1225,6 +1244,7 @@ export class CarrierConnectionsService {
       minShippingFeeCents: row.minShippingFeeCents,
       maxShippingFeeCents: row.maxShippingFeeCents,
       remittanceDeductsFee: row.remittanceDeductsFee,
+      surplusCapCents: row.surplusCapCents,
       chargeModel: row.chargeModel,
       commissionBps: row.commissionBps,
       serviceRatesCents: ratesViewOf(

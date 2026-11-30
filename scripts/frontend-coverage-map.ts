@@ -331,6 +331,9 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'remittances.void': { step: '4.14' },
   // The button to write off a difference sits with the books' screens (the amount is the ledger's, so it is drawn there)
   'remittances.writeOff': { step: '4B.9' },
+  // The list of the surplus of the remittances and the button to approve or reject one sit with the books' screens (4B.9), like the write-off: it moves money
+  'remittances.surplusHolds': { step: '4B.9' },
+  'remittances.surplusDecide': { step: '4B.9' },
   'remittances.importProfiles': { step: '4.14' },
   'remittances.importProfileById': { step: '4.14' },
   'media.uploadUrl': { step: '3.4' },

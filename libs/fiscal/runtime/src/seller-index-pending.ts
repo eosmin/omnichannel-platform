@@ -7,11 +7,14 @@ export function sellerIndexPendingWhere(
   keyId: string
 ): {
   organizationId: string
+  sellerErasedAt: null
   OR: ({ sellerDocumentHash: null } | { NOT: { sellerDocumentHash: { startsWith: string } } })[]
   NOT: { indexMark: { settledAt: { not: null }; settledKeyId: string } }
 } {
   return {
     organizationId,
+    // An erased seller has no hash and never will: it is not a gap of the index (the seal is empty, not unreadable)
+    sellerErasedAt: null,
     // A hash is `<key id>:<hex>`: the colon keeps the id of one key from being the start of another
     OR: [
       { sellerDocumentHash: null },

@@ -32,7 +32,9 @@ export enum FinanceEventKind {
   // E16: the purchase of guides was voided (the advance gives the money back)
   GUIDE_PURCHASE_VOID = 'guide_purchase_void',
   // E9: the units of a transfer line that did not arrive and were written off when the transfer was closed
-  TRANSFER_WRITE_OFF = 'transfer_write_off'
+  TRANSFER_WRITE_OFF = 'transfer_write_off',
+  // E5b: a person decided the surplus a remittance reported over what a guide was expected to bring (approved: it is income; rejected: it is owed back)
+  SURPLUS_DECISION = 'surplus_decision'
 }
 
 // The kind of source each event reads: a job that pairs another kind with an event has nothing to post (the job's schema is not
@@ -51,7 +53,8 @@ export const FinanceEventSource: Readonly<Record<FinanceEventKind, FinanceSource
   [FinanceEventKind.ADJUST]: FinanceSourceType.INVENTORY_MOVEMENT,
   [FinanceEventKind.GUIDE_PURCHASE]: FinanceSourceType.CARRIER_GUIDE_MOVEMENT,
   [FinanceEventKind.GUIDE_PURCHASE_VOID]: FinanceSourceType.CARRIER_GUIDE_MOVEMENT,
-  [FinanceEventKind.TRANSFER_WRITE_OFF]: FinanceSourceType.TRANSFER_LINE
+  [FinanceEventKind.TRANSFER_WRITE_OFF]: FinanceSourceType.TRANSFER_LINE,
+  [FinanceEventKind.SURPLUS_DECISION]: FinanceSourceType.COD_SURPLUS_HOLD
 }
 
 // What the job does with a source whose date is before `accountingStartDate` or whose event has nothing to post
@@ -86,7 +89,9 @@ export const FinancePostingKey = {
   MOVEMENT_ADJUST: (movementId: string): string => `movement:${movementId}:adjust`,
   GUIDE_PURCHASE: (movementId: string): string => `guide_movement:${movementId}:purchase`,
   GUIDE_PURCHASE_VOID: (movementId: string): string => `guide_movement:${movementId}:void`,
-  TRANSFER_LINE_WRITE_OFF: (lineId: string): string => `transfer_line:${lineId}:write_off`
+  TRANSFER_LINE_WRITE_OFF: (lineId: string): string => `transfer_line:${lineId}:write_off`,
+  // One per LINE of a remittance, whatever the decision: a line has one hold and a hold one decision, so two decisions at once cannot post twice
+  LINE_SURPLUS: (lineId: string): string => `line:${lineId}:surplus`
 } as const
 
 // E9 of a transfer shortage is NOT retroactive (AUT-911): a transfer closed before this instant had its write-off accepted with no entry, and the
@@ -142,6 +147,8 @@ export const FinanceAutoMemo = {
   CHARGES: 'auto:carrier_charges',
   REMITTANCE_CONFIRM: 'auto:remittance_confirm',
   REMITTANCE_VOID: 'auto:remittance_void',
+  SURPLUS_APPROVED: 'auto:surplus_approved',
+  SURPLUS_REJECTED: 'auto:surplus_rejected',
   COD_WRITE_OFF: 'auto:cod_write_off',
   RETURN_RESTOCK: 'auto:return_restock',
   ORDER_RETURN: 'auto:order_return',

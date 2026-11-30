@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common'
 import type { PinoLogger } from 'nestjs-pino'
 import pg from 'pg'
 
+import { AuditService } from '@platform/core/audit-module'
 import {
   type SellerIndexKey,
   sellerDocumentHash,
@@ -16,6 +17,7 @@ import { DomainEvents } from '@platform/core/event-bus'
 import { Events } from '@platform/core/events'
 
 import { SellerIndexSweeper } from '../../apps/worker/src/credentials/seller-index.sweeper'
+import { SellerRetentionEraser } from '../../apps/worker/src/credentials/seller-retention.eraser'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
@@ -75,6 +77,12 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       app.get(JobContext),
       sealer,
       app.get(DomainEvents),
+      new SellerRetentionEraser(
+        app.get(PrismaService),
+        app.get(JobContext),
+        app.get(AuditService),
+        logger
+      ),
       indexKey,
       logger
     )

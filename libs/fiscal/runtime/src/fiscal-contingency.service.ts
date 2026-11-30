@@ -10,6 +10,7 @@ import { AuditService } from '@platform/core/audit-module'
 import {
   CredentialCipher,
   fiscalContingencyResponsibleAad,
+  fiscalDocumentPayloadAad,
   fiscalIssuerCredentialsAad
 } from '@platform/core/crypto'
 import {
@@ -79,7 +80,7 @@ import type { FiscalActor } from './fiscal-issuer.service'
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
 import { reportDeadlineIsClosing } from './fiscal-rules'
 import { cappedResponse, record, toJson } from './json'
-import { openSealed } from './sealed-open'
+import { openSealed, rethrowUnlessUnreadable } from './sealed-open'
 import { withTimeout } from './with-timeout'
 
 const HOUR_MS = 3_600_000
@@ -598,7 +599,10 @@ export class FiscalContingencyService {
     maxDocuments: number
   ): Promise<FiscalContingencyAttach> {
     const sealed = new Uint8Array(
-      this.cipher.seal(toJson(built.payload) as Record<string, unknown>)
+      this.cipher.sealBindable(
+        toJson(built.payload) as Record<string, unknown>,
+        fiscalDocumentPayloadAad(organizationId, documentId)
+      )
     )
     const data =
       providerData === undefined
@@ -721,7 +725,8 @@ export class FiscalContingencyService {
           false,
           fiscalIssuerCredentialsAad(organizationId)
         )
-      } catch {
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
         await this.markFailed(
           organizationId,
           contingencyId,
@@ -764,9 +769,12 @@ export class FiscalContingencyService {
             organizationId,
             contingencyId,
             documentId: doc.id
-          }
+          },
+          false,
+          fiscalDocumentPayloadAad(organizationId, doc.id)
         )
-      } catch {
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
         await this.markFailed(
           organizationId,
           contingencyId,
@@ -805,7 +813,8 @@ export class FiscalContingencyService {
           idType: text(opened['idType']),
           idNumber: text(opened['idNumber'])
         }
-      } catch {
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
         await this.markFailed(
           organizationId,
           contingencyId,
@@ -1034,7 +1043,8 @@ export class FiscalContingencyService {
           false,
           fiscalIssuerCredentialsAad(organizationId)
         )
-      } catch {
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
         return FiscalContingencyProbeResult.WAITING
       }
     }

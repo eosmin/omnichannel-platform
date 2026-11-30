@@ -1366,6 +1366,68 @@ const resources: IsolationResource[] = [
         where: { id, reportedCents: 500, clearedCents: 500 }
       })) === 1
   },
+  // The surplus a remittance reported over its guide (4B.8b-2c PR5): listed by the store of the request and decided by its id. The decision needs the
+  // permission to move money, which the attacker holds in its own store and not here; the privileges and the one-decision rule are pinned by
+  // `cod-surplus-holds-privileges.spec.ts` and the policy of the table by the RLS specs.
+  {
+    name: 'codSurplusHold',
+    create: async (owner, { storeId }) => {
+      const guide = await createShipment(owner, { storeId })
+      const author = await owner.membership.findFirstOrThrow({
+        where: { storeId },
+        select: { userId: true }
+      })
+      const store = await owner.store.findUniqueOrThrow({
+        where: { id: storeId },
+        select: { organizationId: true }
+      })
+      const remittance = await owner.codRemittance.create({
+        data: {
+          storeId,
+          connectionId: guide.connectionId,
+          status: RemittanceStatus.CONFIRMED,
+          createdBy: author.userId,
+          confirmedAt: new Date(),
+          confirmedBy: author.userId
+        },
+        select: { id: true }
+      })
+      const line = await owner.codRemittanceLine.create({
+        data: {
+          storeId,
+          remittanceId: remittance.id,
+          position: 1,
+          shipmentId: guide.id,
+          guideNumber: `SUR-${remittance.id.slice(0, 8)}`,
+          reportedCents: 700,
+          expectedCents: 500,
+          outcome: RemittanceLineOutcome.AMOUNT_DIFFERS
+        },
+        select: { id: true }
+      })
+      const hold = await owner.codSurplusHold.create({
+        data: {
+          organizationId: store.organizationId,
+          storeId,
+          remittanceId: remittance.id,
+          lineId: line.id,
+          shipmentId: guide.id,
+          surplusCents: 200,
+          capCents: 0
+        }
+      })
+      return { id: hold.id }
+    },
+    listPath: ApiRoutes.remittances.surplusHolds,
+    modify: {
+      path: ApiRoutes.remittances.surplusDecide,
+      method: 'post',
+      body: { decision: 'approve', reason: 'carrier_confirmed' }
+    },
+    untouched: async (owner, id) =>
+      (await owner.codSurplusHold.findUnique({ where: { id }, select: { status: true } }))
+        ?.status === 'pending'
+  },
   // How a carrier's settlement file is read (Step 4.13, PR C): listed by the store of the request and renamed by its id. It has no
   // route that reads one profile: the list is what the screen draws.
   {

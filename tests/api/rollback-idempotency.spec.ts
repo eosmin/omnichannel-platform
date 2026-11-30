@@ -387,6 +387,127 @@ describe('Rollbacks that are safe to run twice', () => {
     })
   })
 
+  // The rollback of the surplus holds REFUSES to run while a hold exists, of any status (a pending one is a surplus nobody decided, a decided one is the
+  // evidence of its entry); with none it drops the append-only table, its functions and the cap of the connection, and runs a second time on the result.
+  // A temporary table of the same name covers the shared one for the transaction, which is rolled back.
+  describe('20270325100000_cod_surplus_holds.rollback.sql', () => {
+    const sql = body('20270325100000_cod_surplus_holds.rollback.sql')
+    const cover = async (): Promise<void> => {
+      await client.query('SET LOCAL search_path = pg_temp, public')
+      await client.query(
+        'CREATE TEMP TABLE cod_surplus_holds (LIKE public.cod_surplus_holds INCLUDING ALL)'
+      )
+    }
+    const covered = async (): Promise<boolean> =>
+      (
+        await client.query<{ found: string | null }>(
+          `SELECT to_regclass('pg_temp.cod_surplus_holds') AS found`
+        )
+      ).rows[0]?.found != null
+    const functions = async (): Promise<number> =>
+      (
+        await client.query(
+          `SELECT 1 FROM pg_proc WHERE proname IN ('decide_cod_surplus_hold', 'check_cod_surplus_hold_bound', 'check_cod_surplus_hold_decision', 'forbid_cod_surplus_hold_change')`
+        )
+      ).rowCount ?? -1
+
+    it('refuses while a hold exists and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        await client.query(
+          `INSERT INTO cod_surplus_holds (id, organization_id, store_id, remittance_id, line_id, shipment_id, surplus_cents, cap_cents)
+           VALUES ('rb-h1', 'o', 's', 'r', 'l', 'sh', 500, 0)`
+        )
+        await client.query('SAVEPOINT before_rollback')
+        await expect(client.query(sql)).rejects.toThrow(/a surplus hold exists/u)
+        await client.query('ROLLBACK TO SAVEPOINT before_rollback')
+        expect(await covered()).toBe(true)
+        expect(await functions()).toBe(4)
+        expect(
+          (await client.query(`SELECT 1 FROM cod_surplus_holds WHERE id = 'rb-h1'`)).rowCount
+        ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    // The journal is never rewritten: an entry whose source is a hold stops the rollback, which then changes nothing (the lists of sources keep the value). Rows
+    // are written with the foreign keys and triggers off for the transaction, never committed.
+    it('refuses while an entry of a surplus decision exists, and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query(
+          `INSERT INTO journal_entries (id, organization_id, number, entry_date, period_id, type, idempotency_key, total_cents, origin, hash, source_type, source_id)
+           VALUES ('rb-je1', 'rb-o', 1, '2026-11-10', 'rb-p', 'cod_remittance', 'line:rb-l:surplus', 1, 'system', $1, 'cod_surplus_hold', 'rb-l')`,
+          ['a'.repeat(64)]
+        )
+        await client.query('SAVEPOINT before_rollback')
+        await expect(client.query(sql)).rejects.toThrow(/an entry of a surplus decision exists/u)
+        await client.query('ROLLBACK TO SAVEPOINT before_rollback')
+        expect(
+          (await client.query(`SELECT 1 FROM journal_entries WHERE id = 'rb-je1'`)).rowCount
+        ).toBe(1)
+        expect(
+          (
+            await client.query<{ def: string }>(
+              `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'chk_journal_entries_source_type'`
+            )
+          ).rows[0]?.def
+        ).toContain('cod_surplus_hold')
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    // A failure of the posting of a surplus is an alarm, not books: the rollback takes it away BEFORE it puts back the list of sources that would refuse it
+    it('removes the open failures of a surplus before it puts the old list of sources back', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await client.query('SET LOCAL search_path = pg_temp, public')
+        await client.query(
+          'CREATE TEMP TABLE cod_surplus_holds (LIKE public.cod_surplus_holds INCLUDING ALL)'
+        )
+        await client.query('DROP TABLE public.cod_surplus_holds')
+        await client.query(
+          `INSERT INTO public.finance_posting_failures (id, organization_id, source_type, source_id, event_kind, reason, updated_at)
+           VALUES ('rb-f1', 'rb-o', 'cod_surplus_hold', 'rb-l', 'surplus_decision', 'role_not_mapped', now())`
+        )
+        await client.query(sql)
+        expect(
+          (await client.query(`SELECT 1 FROM public.finance_posting_failures WHERE id = 'rb-f1'`))
+            .rowCount
+        ).toBe(0)
+        expect(
+          (
+            await client.query<{ def: string }>(
+              `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'chk_finance_posting_failures_source_type'`
+            )
+          ).rows[0]?.def
+        ).not.toContain('cod_surplus_hold')
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('drops the table, its functions and the cap when no hold exists, and runs a second time on the result', async () => {
+      await client.query('BEGIN')
+      try {
+        await cover()
+        await client.query('DROP TABLE public.cod_surplus_holds')
+        await client.query(sql)
+        expect(await covered()).toBe(false)
+        expect(await functions()).toBe(0)
+        await client.query('SET LOCAL search_path = pg_temp')
+        await client.query(sql)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
   // The rollback of the voids of the records REFUSES to run while a void exists (it is the evidence that a record that may have been declared no longer
   // stands); with none it drops the append-only table and its function, and runs a second time on the result. A temporary table of the same name covers
   // the shared one for the transaction, which is rolled back.
@@ -1485,6 +1606,86 @@ describe('Rollbacks that are safe to run twice', () => {
         await insert('rb-x4', null)
         await client.query(sql)
         expect(await hasColumn('exports', 'format_version')).toBe(false)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
+  // The erasure of a seller after the retention (DSR-seller PR 3): an erased seller cannot come back, so the rollback REFUSES while ONE row is erased
+  // and changes nothing; with none it drops the functions, the door, the date and its check, restores the shape check and the guard of the index, and
+  // runs a second time on the result.
+  describe('20270326100000_seller_erase_after_retention.rollback.sql', () => {
+    const sql = body('20270326100000_seller_erase_after_retention.rollback.sql')
+    const count = async (query: string): Promise<number> =>
+      (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
+    const column = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'excluded_subject_purchases' AND column_name = 'seller_erased_at'`
+      )
+    const functions = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('fiscal_erase_seller_after_retention', 'fiscal_seller_erase_due_hashes', 'fiscal_seller_erase_door_open')`
+      )
+    const guardKnowsErasure = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'guard_excluded_subject_purchase' AND prosrc LIKE '%fiscal_seller_erase_door_open%'`
+      )
+    const shapeAllowsErased = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'chk_excluded_subject_purchases_seller' AND pg_get_constraintdef(oid) LIKE '%seller_erased_at%'`
+      )
+    const erasedRow = async (): Promise<void> => {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, seller_erased_at, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+         VALUES ('rb-erased', 'rb-org', 'rb-erased', '2010-01-01', '13', '\\x', NULL, now(), 1, 0, 0, '1', '2', '2', '1', 'rb')`
+      )
+    }
+    beforeAll(async () => {
+      const left = await count(
+        `SELECT count(*)::int AS n FROM excluded_subject_purchases WHERE seller_erased_at IS NOT NULL`
+      )
+      if (left !== 0) {
+        throw new Error(
+          `${left} erased seller(s) of another suite are in the database: that suite must clean them up`
+        )
+      }
+    })
+
+    it('refuses, and changes nothing, while a seller is erased', async () => {
+      await client.query('BEGIN')
+      try {
+        await erasedRow()
+        await client.query('SAVEPOINT refused')
+        await expect(client.query(sql)).rejects.toThrow(/decide it on purpose/)
+        await client.query('ROLLBACK TO SAVEPOINT refused')
+        expect(await column()).toBe(1)
+        expect(await functions()).toBe(3)
+        expect(await guardKnowsErasure()).toBe(1)
+        expect(await shapeAllowsErased()).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('with no erased seller drops the functions and the column, restores the shape check and the guard, and runs a second time', async () => {
+      await client.query('BEGIN')
+      try {
+        expect(await column()).toBe(1)
+        await client.query(sql)
+        expect(await column()).toBe(0)
+        expect(await functions()).toBe(0)
+        expect(await guardKnowsErasure()).toBe(0)
+        expect(await shapeAllowsErased()).toBe(0)
+        // The guard of the index is still there and still refuses a change by hand
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'guard_excluded_subject_purchase' AND prosrc LIKE '%fiscal_reseal_door_open%'`
+          )
+        ).toBe(1)
+        await client.query(sql)
+        expect(await column()).toBe(0)
       } finally {
         await client.query('ROLLBACK')
       }

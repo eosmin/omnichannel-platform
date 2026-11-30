@@ -485,6 +485,9 @@ export const ApiRoutes = {
     void: (id: string) => `/remittances/${id}/void`,
     // Writes off the difference of a guide that did not match its remittance (by the id of the guide); the books work out the amount
     writeOff: (shipmentId: string) => `/remittances/discrepancies/${shipmentId}/write-off`,
+    // The surplus a remittance reported over what its guides were expected to bring: held out of the books until a person decides it
+    surplusHolds: '/remittances/surplus-holds',
+    surplusDecide: (holdId: string) => `/remittances/surplus-holds/${holdId}/decision`,
     // A table pasted or a sample of a file, read with the mapping being tried: writes nothing (the mapper's preview)
     importPreview: '/remittances/imports/preview',
     importProfiles: '/remittances/import-profiles',

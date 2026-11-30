@@ -27,6 +27,11 @@ import {
   remittanceTotals,
   SettlingOutcomes,
   ShippingPayer,
+  SurplusDecision,
+  SurplusDecisionReason,
+  SurplusDecisionTarget,
+  SurplusHoldStatus,
+  surplusOf,
   type UpdateRemittanceLineBody
 } from '@platform/core/domain'
 import {
@@ -48,6 +53,12 @@ export interface RemittanceSettlement {
   expectedCents: number
   reportedCents: number
   feeCents: number
+}
+
+export interface SurplusDecided {
+  holdId: string
+  remittanceId: string
+  surplusCents: number
 }
 
 export interface DifferenceWrittenOff {
@@ -310,6 +321,10 @@ export class RemittancesService {
           'the remittance is already confirmed'
         )
       }
+      // The surplus a line reported over what its guide was expected to bring, when it is more than the cap of the connection, is held out of the books until
+      // a person decides it (E5b). The holds are written here, in the transaction of the confirmation, so the entry of the remittance (posted after it) always
+      // finds them: it clears the receivable only for what is not held.
+      await this.holdSurplus(tx, storeId, draft.connectionId, remittanceId, settling)
       this.events.publish(tx, Events.REMITTANCE_CONFIRMED, {
         storeId,
         remittanceId,
@@ -326,6 +341,95 @@ export class RemittancesService {
         feeCents: totals.feeCents
       }
     })
+  }
+
+  // E5b: a person decides the surplus of a line, ONCE. No lock of the store is taken on purpose: the one function that may decide locks the hold and the
+  // second of two decisions that race finds it decided (409), so the guarantee lives in the database, not in this call. `decided_by` is the actor of the
+  // request (the context), never anything the body says; the reason must be one that fits the decision (the schema checks it, and so does the table).
+  async decideSurplus(
+    storeId: string,
+    holdId: string,
+    decision: SurplusDecision,
+    reason: SurplusDecisionReason,
+    actor: ActorRef
+  ): Promise<SurplusDecided> {
+    // A decision is a person's: the id comes from the request and never falls back to a name of the system
+    if (actor.id === undefined || actor.id === null || actor.id === '') {
+      throw new PlatformException(
+        ErrorCodes.PERMISSION_DENIED,
+        'a surplus is decided by a person',
+        HttpStatusCodes.FORBIDDEN
+      )
+    }
+    const decidedBy = actor.id
+    return this.prisma.transaction(async tx => {
+      const hold = await tx.codSurplusHold.findFirst({
+        where: { id: holdId, storeId },
+        select: { lineId: true, remittanceId: true, surplusCents: true }
+      })
+      if (hold === null) throw resourceNotFound('surplus hold')
+      const answer = await tx.$queryRaw<{ result: string }[]>`
+        SELECT decide_cod_surplus_hold(${holdId}, ${storeId}, ${SurplusDecisionTarget[decision]}, ${decidedBy}, ${reason}) AS result`
+      const result = answer[0]?.result
+      if (result === 'already_decided') {
+        throw refusal(ErrorCodes.SURPLUS_HOLD_ALREADY_DECIDED, 'the surplus was already decided')
+      }
+      if (result === 'remittance_voided') {
+        throw refusal(
+          ErrorCodes.SURPLUS_HOLD_REMITTANCE_VOIDED,
+          'the remittance of the surplus was voided'
+        )
+      }
+      if (result !== SurplusDecisionTarget[decision]) throw resourceNotFound('surplus hold')
+      this.events.publish(tx, Events.REMITTANCE_SURPLUS_DECIDED, {
+        storeId,
+        holdId,
+        lineId: hold.lineId,
+        remittanceId: hold.remittanceId,
+        actor
+      })
+      return { holdId, remittanceId: hold.remittanceId, surplusCents: hold.surplusCents }
+    })
+  }
+
+  // Writes the hold of every settling line whose surplus is over the cap of the connection. A line with no guide (`shipmentId` null) has no surplus to hold
+  // even when it reports more than it expected: it is not a settling line (a line settles a guide), so it never reaches here. The amount is the one the line was classified with (what it
+  // reported over what it expected), the cap is the one of the connection right now and is kept with the hold as the evidence of why it was held; the
+  // database checks both against the line and the connection (check_cod_surplus_hold_bound), so a statement that invents one is refused.
+  private async holdSurplus(
+    tx: PrismaTransaction,
+    storeId: string,
+    connectionId: string,
+    remittanceId: string,
+    settling: readonly {
+      id: string
+      shipmentId: string | null
+      reportedCents: number
+      expectedCents: number | null
+    }[]
+  ): Promise<void> {
+    const connection = await tx.carrierConnection.findFirst({
+      where: { id: connectionId, storeId },
+      select: { surplusCapCents: true, store: { select: { organizationId: true } } }
+    })
+    if (connection === null) throw resourceNotFound('carrier connection')
+    const data = settling.flatMap(line => {
+      const surplus = surplusOf(line, connection.surplusCapCents)
+      return surplus > 0 && line.shipmentId !== null
+        ? [
+            {
+              organizationId: connection.store.organizationId,
+              storeId,
+              remittanceId,
+              lineId: line.id,
+              shipmentId: line.shipmentId,
+              surplusCents: surplus,
+              capCents: connection.surplusCapCents
+            }
+          ]
+        : []
+    })
+    if (data.length > 0) await tx.codSurplusHold.createMany({ data })
   }
 
   // The account the money goes to (TDD_18 §4.2 E5), checked in the transaction of the confirmation: an account of the organization of the
@@ -392,6 +496,31 @@ export class RemittancesService {
         throw refusal(
           ErrorCodes.REMITTANCE_INVALID_STATUS_TRANSITION,
           'a remittance with a written-off difference cannot be voided'
+        )
+      }
+      // The row of the remittance, locked before anything about its surplus is read: a decision of a surplus takes the same lock first (shared), so one that
+      // is ahead of this void commits before the count below and is seen by it, and one that comes after waits for the void and finds the remittance voided
+      await tx.$queryRaw`SELECT id FROM cod_remittances WHERE id = ${remittanceId} AND store_id = ${storeId} FOR UPDATE`
+      // A surplus a person already decided has an entry of its own that the void of this remittance does not reverse (E6 reverses E5 only): the void is
+      // REFUSED, and stays refused: nothing here looks at whether that entry was reversed by hand, so such a remittance cannot be voided at all. A known
+      // limit with an owner in the plan (4B.9: a way to reverse a decided surplus and then void). A pending one has no entry and is closed below.
+      const decidedSurplus = await tx.codSurplusHold.count({
+        where: {
+          remittanceId,
+          storeId,
+          OR: [
+            { status: SurplusHoldStatus.APPROVED },
+            {
+              status: SurplusHoldStatus.REJECTED,
+              reasonCode: { not: SurplusDecisionReason.REMITTANCE_VOIDED }
+            }
+          ]
+        }
+      })
+      if (decidedSurplus > 0) {
+        throw refusal(
+          ErrorCodes.REMITTANCE_HAS_APPROVED_SURPLUS,
+          'a remittance with a decided surplus cannot be voided'
         )
       }
       // The settling lines of this remittance and of the others for the same guides, in the order they were confirmed
@@ -517,6 +646,13 @@ export class RemittancesService {
           'the remittance changed while it was being voided'
         )
       }
+      // The surplus nobody decided goes with the remittance: rejected, with the reason of the system and no entry (it was never in the books). Through the
+      // one function that may decide, in the same transaction, so a decision that races the void finds either a pending hold of a confirmed remittance or a
+      // closed one.
+      await tx.$queryRaw`
+        SELECT decide_cod_surplus_hold(id, store_id, ${SurplusDecisionTarget[SurplusDecision.REJECT]}, ${actor.id ?? 'system'}, ${SurplusDecisionReason.REMITTANCE_VOIDED})
+        FROM cod_surplus_holds
+        WHERE remittance_id = ${remittanceId} AND store_id = ${storeId} AND status = ${SurplusHoldStatus.PENDING}`
       this.events.publish(tx, Events.REMITTANCE_VOIDED, {
         storeId,
         remittanceId,

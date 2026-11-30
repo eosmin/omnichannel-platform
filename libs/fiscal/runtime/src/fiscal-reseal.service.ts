@@ -12,6 +12,9 @@ import {
   excludedSubjectSellerAad,
   failureOf,
   fiscalContingencyResponsibleAad,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentReceiverAad,
+  fiscalDocumentVoidEventAad,
   fiscalIssuerCredentialsAad,
   isBoundSealed,
   SealedWith
@@ -69,6 +72,8 @@ interface SealedRow {
   payload?: Uint8Array | null
   // What binds the value to its row, where its column is bound (Step 7.3-S18). Absent while the column is not bound yet.
   aad?: string
+  // The same for the second value of a document (its payload): another purpose, so another text
+  payloadAad?: string
 }
 
 // The kinds whose column is bound to its row by the switch `SEALED_BINDING_ENABLED` are the ones of `BOUND_SEALED_KINDS` (sealed-open)
@@ -225,7 +230,14 @@ export class FiscalResealService {
         read += 1
         try {
           const done = await unit(async () => {
-            const columns = maskColumnsOf(receiverOf(this.cipher.open(row.receiverEncrypted)))
+            const columns = maskColumnsOf(
+              receiverOf(
+                this.cipher.open(
+                  row.receiverEncrypted,
+                  fiscalDocumentReceiverAad(organizationId, row.id)
+                )
+              )
+            )
             const answer = await this.prisma.client.$queryRaw<{ changed: boolean }[]>`
               SELECT fiscal_mask_document(
                 ${organizationId}, ${row.id}, ${row.receiverEncrypted}::bytea, ${columns.receiverNameMasked}, ${columns.receiverTaxIdMasked}
@@ -281,7 +293,9 @@ export class FiscalResealService {
         return rows.map(r => ({
           id: r.id,
           sealed: r.receiverEncrypted,
-          payload: r.builtPayloadEncrypted
+          payload: r.builtPayloadEncrypted,
+          aad: fiscalDocumentReceiverAad(organizationId, r.id),
+          payloadAad: fiscalDocumentPayloadAad(organizationId, r.id)
         }))
       }
       case SealedValueKind.VOID_EVENT: {
@@ -292,12 +306,21 @@ export class FiscalResealService {
           take
         })
         return rows.flatMap(r =>
-          r.voidEventEncrypted === null ? [] : [{ id: r.id, sealed: r.voidEventEncrypted }]
+          r.voidEventEncrypted === null
+            ? []
+            : [
+                {
+                  id: r.id,
+                  sealed: r.voidEventEncrypted,
+                  aad: fiscalDocumentVoidEventAad(organizationId, r.id)
+                }
+              ]
         )
       }
       case SealedValueKind.EXCLUDED_SELLER: {
         const rows = await client.excludedSubjectPurchase.findMany({
-          where: { organizationId, ...cursor },
+          // An erased seller has an empty value: there is nothing to re-seal
+          where: { organizationId, sellerErasedAt: null, ...cursor },
           select: { id: true, sellerEncrypted: true },
           orderBy: { id: 'asc' },
           take
@@ -377,14 +400,18 @@ export class FiscalResealService {
     // them stays so while the switch is off (a worker of the build before could not open a bound one)
     const bindsNow = this.cipher.bindingEnabled
     const aad = bindsNow || isBoundSealed(row.sealed) ? stored : undefined
-    // Current means: sealed with the current key AND, where its column is bound and the switch is on, with its data
-    const bound = stored === undefined || isBoundSealed(row.sealed) || !bindsNow
+    // The second value of a document has its own data (another purpose) and is bound or not on its own
+    const storedPayload = row.payloadAad
+    const payloadBound = row.payload == null || isBoundSealed(row.payload)
+    const payloadAad = bindsNow || payloadBound ? storedPayload : undefined
+    // Current means: sealed with the current key AND, where its column is bound and the switch is on, with its data (both values of a document)
+    const bound = stored === undefined || !bindsNow || (isBoundSealed(row.sealed) && payloadBound)
     // The sweep of the binding does not even open a value that is bound already
     if (bindingOnly && bound) return FiscalResealOutcome.CURRENT
     const first = this.cipher.openRotating(row.sealed, stored)
     const second =
       kind === SealedValueKind.RECEIVER && row.payload != null
-        ? this.cipher.openRotating(row.payload)
+        ? this.cipher.openRotating(row.payload, storedPayload)
         : null
     // Both values of a document must be read before anything is written: a document with one value that opens with neither key is left whole
     if (
@@ -396,7 +423,7 @@ export class FiscalResealService {
     }
     const next = new Uint8Array(this.cipher.seal(first.credentials, aad))
     const nextPayload =
-      second === null ? null : new Uint8Array(this.cipher.seal(second.credentials))
+      second === null ? null : new Uint8Array(this.cipher.seal(second.credentials, payloadAad))
     // What was sealed again must open, with the current key alone, to the very same content (the same transaction, before the write)
     if (!isDeepStrictEqual(this.cipher.open(next, aad), first.credentials)) {
       throw new ResealMismatchError()
@@ -404,7 +431,7 @@ export class FiscalResealService {
     if (
       second !== null &&
       nextPayload !== null &&
-      !isDeepStrictEqual(this.cipher.open(nextPayload), second.credentials)
+      !isDeepStrictEqual(this.cipher.open(nextPayload, payloadAad), second.credentials)
     ) {
       throw new ResealMismatchError()
     }

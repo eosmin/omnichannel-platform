@@ -5,7 +5,11 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { CredentialCipher, fiscalIssuerCredentialsAad } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  fiscalDocumentPayloadAad,
+  fiscalIssuerCredentialsAad
+} from '@platform/core/crypto'
 import { JobContext, PrismaService, type PrismaTransaction } from '@platform/core/database'
 import {
   FiscalBatchAbandonReasons,
@@ -54,7 +58,7 @@ import { FiscalDocumentsService } from './fiscal-documents.service'
 import type { FiscalActor } from './fiscal-issuer.service'
 import { FiscalProviderRegistry } from './fiscal-provider.registry'
 import { cappedResponse, record } from './json'
-import { openSealed } from './sealed-open'
+import { openSealed, rethrowUnlessUnreadable } from './sealed-open'
 import { withTimeout } from './with-timeout'
 
 type SubmitBatch = NonNullable<FiscalDocumentProvider['submitBatch']>
@@ -231,7 +235,8 @@ export class FiscalBatchService {
           false,
           fiscalIssuerCredentialsAad(organizationId)
         )
-      } catch {
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
         return {
           ok: false,
           failure: FiscalBatchFailures.CREDENTIALS_UNREADABLE,
@@ -268,9 +273,12 @@ export class FiscalBatchService {
           this.logger,
           doc.builtPayloadEncrypted,
           SealedValueKind.BUILT_PAYLOAD,
-          { organizationId, batchId, documentId: doc.id }
+          { organizationId, batchId, documentId: doc.id },
+          false,
+          fiscalDocumentPayloadAad(organizationId, doc.id)
         )
-      } catch {
+      } catch (error) {
+        rethrowUnlessUnreadable(error)
         return unreadable
       }
       stored.push({

@@ -4,7 +4,13 @@ import type { INestApplication } from '@nestjs/common'
 import type { PinoLogger } from 'nestjs-pino'
 import pg from 'pg'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentReceiverAad,
+  fiscalDocumentVoidEventAad,
+  isBoundSealed
+} from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { connectionUrls, type OwnerClient, DatabaseRoles } from '@platform/core/database-testing'
 import { FiscalReseal } from '@platform/core/domain'
@@ -14,6 +20,7 @@ import { createCustomer, createOrder } from '../builders'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { eraseSellerByHand } from '../helpers/seller-erase'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 // The re-seal of the fiscal values after a rotation of CREDENTIALS_ENCRYPTION_KEY (Step 7.3-S11b-1). Keys are made on the fly (never a real
@@ -295,6 +302,21 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
       expect(again.conflicts).toBe(0)
     } finally {
       await removeExcludedPurchase(lostId)
+    }
+  })
+
+  it('leaves an erased seller out of the re-seal: an empty value is not a seal that no key opens', async () => {
+    const id = await makeExcludedPurchase(newCipher, { documentNumber: '5', name: 'Erased Later' })
+    try {
+      // Sealed with the current key: a run counts nothing of it
+      const before = await service(rotated()).run(ctx.orgA.id, unit)
+      await eraseSellerByHand(id)
+      const after = await service(rotated()).run(ctx.orgA.id, unit)
+      expect(after.failed).toEqual(before.failed)
+      expect(after.resealed).toBe(0)
+      expect(after.conflicts).toBe(before.conflicts)
+    } finally {
+      await removeExcludedPurchase(id)
     }
   })
 
@@ -744,7 +766,12 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     // The ones that only READ, apart so the list above stays pure: `guard_excluded_subject_void_live_invoice` (a trigger on the voids of the
     // records of the purchases from an excluded subject) names `fiscal_documents` to look for an invoice `14` that is not voided, reading only
     // `kind`, `status`, `purchase_id` and `organization_id`; it never writes in it, and it holds no `UPDATE` of its own to give to the door
-    const READERS = ['guard_excluded_subject_void_live_invoice']
+    // `fiscal_erase_seller_after_retention` and `fiscal_seller_erase_due_hashes` (DSR-seller PR 3) read `status`, `issued_at`, `created_at`, `voided_at`, `void_event_code`, `void_claim_key` and `purchase_id` to decide whether the retention of a seller ended; it writes only the purchase
+    const READERS = [
+      'fiscal_erase_seller_after_retention',
+      'fiscal_seller_erase_due_hashes',
+      'guard_excluded_subject_void_live_invoice'
+    ]
     const EXPECTED = [...WRITERS, ...READERS].sort()
 
     it.each([
@@ -980,5 +1007,56 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
         Buffer.from(before.voidEventEncrypted ?? new Uint8Array())
       )
     ).toBe(true)
+  })
+  // The binding of the values of a document to their row (Step 7.3-S18, PR 3-B): the sweep with the switch on and no previous key goes through the
+  // same functions of the migration as a rotation, and a value written bound opens only with the data of its own document
+  it('with the switch on and no previous key, binds the receiver, the payload and the signed event of a voided document to it, through the guard', async () => {
+    const content = { event: { codigoGeneracion: 'BOUND-EVENT' }, signature: 'aaa.bbb.ccc' }
+    const voided = await makeDocument(
+      'voided',
+      newCipher,
+      { taxId: 'BOUND-TAX' },
+      { sealer: newCipher, content }
+    )
+    const binder = new CredentialCipher(newKey, undefined, { bindStored: true })
+
+    const report = await service(binder).run(ctx.orgA.id, unit)
+
+    expect(report).toMatchObject({ enabled: true, failed: {}, conflicts: 0 })
+    const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: voided } })
+    const receiverAad = fiscalDocumentReceiverAad(ctx.orgA.id, voided)
+    for (const bytes of [
+      row.receiverEncrypted,
+      row.builtPayloadEncrypted,
+      row.voidEventEncrypted
+    ]) {
+      expect(isBoundSealed(bytes ?? new Uint8Array())).toBe(true)
+    }
+    expect(binder.open(row.receiverEncrypted, receiverAad)).toMatchObject({ taxId: 'BOUND-TAX' })
+    expect(
+      binder.open(
+        row.builtPayloadEncrypted ?? new Uint8Array(),
+        fiscalDocumentPayloadAad(ctx.orgA.id, voided)
+      )
+    ).toEqual({ payload: { taxId: 'BOUND-TAX' } })
+    expect(
+      binder.open(
+        row.voidEventEncrypted ?? new Uint8Array(),
+        fiscalDocumentVoidEventAad(ctx.orgA.id, voided)
+      )
+    ).toEqual(content)
+    // Not by the data of another document, another organization or another column
+    expect(() =>
+      binder.open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgA.id, randomUUID()))
+    ).toThrow()
+    expect(() =>
+      binder.open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgB.id, voided))
+    ).toThrow()
+    expect(() => binder.open(row.builtPayloadEncrypted ?? new Uint8Array(), receiverAad)).toThrow()
+    expect(row.status).toBe('voided')
+
+    // A second sweep finds everything bound and writes nothing
+    const again = await service(binder).run(ctx.orgA.id, unit)
+    expect(again).toMatchObject({ resealed: 0, failed: {}, conflicts: 0 })
   })
 })

@@ -851,6 +851,9 @@
     "REMITTANCE_INVALID_STATUS_TRANSITION": "La remesa no puede pasar a ese estado",
     "CARRIER_GUIDE_VOID_EXCEEDS_BALANCE": "Parte de las guías de esta compra ya se usó: anularla dejaría el saldo bajo cero. Registra un ajuste en su lugar",
     "REMITTANCE_NOTHING_TO_SETTLE": "Esta remesa no tiene nada que liquidar",
+    "SURPLUS_HOLD_ALREADY_DECIDED": "Este excedente ya fue decidido",
+    "SURPLUS_HOLD_REMITTANCE_VOIDED": "La remesa de este excedente fue anulada, por lo que no se puede aprobar",
+    "REMITTANCE_HAS_APPROVED_SURPLUS": "Una remesa con un excedente decidido no se puede anular",
     "REMITTANCE_TOO_MANY_LINES": "Una remesa admite como máximo 5.000 líneas",
     "RESOURCE_ALREADY_EXISTS": "Ya hay un elemento con ese nombre.",
     "RESOURCE_CONFLICT": "Alguien lo cambió al mismo tiempo. Recarga e inténtalo de nuevo",
@@ -6956,6 +6959,7 @@
         "supplier_payment": "Un pago a proveedor",
         "supplier_payment_return": "Una devolución de un pago a proveedor",
         "carrier_guide_movement": "Una compra de guías de transportista",
+        "cod_surplus_hold": "Un excedente de contra entrega",
         "finance_transaction": "Un gasto, ingreso o transferencia",
         "manual": "Un asiento escrito a mano"
       },
@@ -8305,6 +8309,7 @@
         "supplier_payment": "Pago a proveedor",
         "supplier_payment_return": "Devolución de pago a proveedor",
         "carrier_guide_movement": "Guías de transportista",
+        "cod_surplus_hold": "Excedente de contra entrega",
         "finance_transaction": "Gasto, ingreso o transferencia",
         "manual": "Asiento manual"
       }
@@ -8544,6 +8549,7 @@
         "issuer_changed": "El emisor cambió después de hacer este documento. Envíalo de nuevo y se hace con el emisor como está ahora.",
         "provider_answer_invalid": "El proveedor respondió de una forma que no puede tomarse como una aceptación.",
         "original_voided": "El documento de venta que cancela esta nota fue anulado. Reemplaza primero el documento de venta y luego envía esta nota de nuevo.",
+        "receiver_unreadable": "No se puede leer el receptor del documento de venta que cancela esta nota, así que no se envió nada. Restaura la llave o el valor guardado y luego envía esta nota de nuevo.",
         "return_inconsistent": "Las unidades de la devolución no encajan con la venta de la que vienen, así que no se envió nada.",
         "sequence_exhausted": "La serie en la que se numera este documento no tiene más números, así que no se envió nada.",
         "provider": "Motivo dado por el proveedor: {code}"
@@ -8578,6 +8584,7 @@
         "has_credit_notes": "Este documento tiene notas de crédito que no están anuladas. Anula primero las notas.",
         "already_replaced": "Esta venta ya tiene un documento que la reemplaza.",
         "credit_note_receiver": "El receptor de una nota de crédito es el del documento que cancela: corrígelo allí.",
+        "purchase_seller_fixed": "El vendedor de este documento es el de su registro de compra: el nombre, el tipo y el número de documento no se cambian aquí. Para corregir al vendedor, anula la compra y regístrala de nuevo.",
         "receiver_unreadable": "El receptor guardado de este documento no se puede leer: escribe el receptor completo (nombre, NIT, NRC, correo, teléfono y dirección).",
         "original_voided": "El documento de venta de esta nota de crédito fue anulado y aún no tiene reemplazo.",
         "return_inconsistent": "Las unidades de la devolución todavía no encajan con la venta de la que vienen.",
@@ -8598,6 +8605,7 @@
         "purchase_document_unsupported": "El proveedor del emisor no hace facturas de sujeto excluido.",
         "purchase_seller_unreadable": "No se puede leer el vendedor de esta compra.",
         "purchase_record_voided": "Esta compra se anuló: no se le hace ninguna factura.",
+        "purchase_seller_erased": "Se quitó el vendedor de esta compra: no se le hace ninguna factura.",
         "purchase_invoice_exported": "Un anexo mensual ya declaró la compra de esta factura. Anular la factura necesita una rectificación, que solo puede hacer quien administra los documentos fiscales de todas las tiendas."
       },
       "receiver": {
@@ -8610,6 +8618,7 @@
         "noTaxId": "ninguna",
         "requiredMark": "(lo pide el tipo de documento)",
         "requiredHint": "Los campos marcados son los que este tipo de documento necesita para construirse.",
+        "sellerFixedHint": "El nombre y el documento del vendedor son los de su registro de compra: aquí no se cambian.",
         "fields": {
           "name": "Nombre",
           "taxId": "Identificación tributaria",

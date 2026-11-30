@@ -182,6 +182,8 @@ export const AuditAction = {
   REMITTANCE_CONFIRMED: 'remittance.confirmed',
   REMITTANCE_VOIDED: 'remittance.voided',
   REMITTANCE_DIFFERENCE_WRITTEN_OFF: 'remittance.difference_written_off',
+  // A person decided the surplus of a line of a remittance: the decision (approve or reject) and its reason code are in the metadata
+  REMITTANCE_SURPLUS_DECIDED: 'remittance.surplus_decided',
   STORE_PREFERENCES_UPDATED: 'store_preferences.updated',
 
   // Security configuration
@@ -337,6 +339,8 @@ export const AuditAction = {
   DSR_SELLER_LOOKUP_EMPTY: 'dsr.seller_lookup_empty',
   DSR_SELLER_RETAINED: 'dsr.seller_retained',
   SELLER_INDEX_UNREADABLE_SETTLED: 'seller_index.unreadable_settled',
+  // The sellers erased when the retention of their purchases ended (DSR-seller PR 3): the organization and the counts, never a seller or a hash
+  DSR_SELLER_ERASED: 'dsr.seller_erased',
   // The key of the public form: made, replaced (the old one stops at once) or switched off. The metadata holds the last four characters of
   // the new key and never the whole of it
   DSR_FORM_KEY_CREATED: 'dsr.form_key_created',
