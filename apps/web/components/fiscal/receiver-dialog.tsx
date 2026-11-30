@@ -4,7 +4,11 @@ import { useTranslations } from 'next-intl'
 import { type FormEvent, type ReactElement, useEffect, useState } from 'react'
 
 import type { FiscalDocumentView, FiscalProviderView } from '@platform/api-client'
-import { FiscalCustomerDataLimits, FiscalFieldLimits } from '@platform/core/domain'
+import {
+  FiscalCustomerDataLimits,
+  FiscalDocumentKind,
+  FiscalFieldLimits
+} from '@platform/core/domain'
 
 import {
   type ReceiverDraft,
@@ -103,6 +107,8 @@ function ReceiverForm({
   const [wrong, setWrong] = useState<ReceiverProblem | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const required = requiredFieldsOf(provider, document.documentType)
+  // The seller of an invoice of an excluded subject is its purchase record's: the name and the number are not edited on the document
+  const sellerFixed = document.kind === FiscalDocumentKind.PURCHASE
 
   useEffect(() => {
     onBusy(patch.isPending)
@@ -163,8 +169,14 @@ function ReceiverForm({
       {required.length === 0 ? null : (
         <p className="text-muted-foreground text-xs">{t('requiredHint')}</p>
       )}
-      {textField(ReceiverFields.NAME, FiscalFieldLimits.NAME)}
-      {textField(ReceiverFields.TAX_ID, FiscalFieldLimits.TAX_ID)}
+      {sellerFixed ? (
+        <p className="text-muted-foreground text-xs">{t('sellerFixedHint')}</p>
+      ) : (
+        <>
+          {textField(ReceiverFields.NAME, FiscalFieldLimits.NAME)}
+          {textField(ReceiverFields.TAX_ID, FiscalFieldLimits.TAX_ID)}
+        </>
+      )}
       {textField(ReceiverFields.REGISTRATION_ID, FiscalFieldLimits.REGISTRATION_ID)}
       {textField(ReceiverFields.EMAIL, FiscalFieldLimits.EMAIL)}
       {textField(ReceiverFields.PHONE, FiscalFieldLimits.PHONE)}

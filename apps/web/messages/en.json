@@ -8583,6 +8583,7 @@
         "has_credit_notes": "This document has credit notes that are not voided. Void the notes first.",
         "already_replaced": "This sale already has a document that replaces it.",
         "credit_note_receiver": "The receiver of a credit note is the one of the document it cancels: fix it there.",
+        "purchase_seller_fixed": "The seller of this document is the one of its purchase record: the name, the kind and the number of the document are not changed here. To fix the seller, void the purchase and register it again.",
         "receiver_unreadable": "The stored receiver of this document cannot be read: write the whole receiver (name, tax id, registration number, email, phone and address).",
         "original_voided": "The sale document of this credit note was voided and has no replacement yet.",
         "return_inconsistent": "The units of the return still do not fit the sale they came from.",
@@ -8612,6 +8613,7 @@
         "noTaxId": "none",
         "requiredMark": "(asked by the document type)",
         "requiredHint": "The fields marked are the ones this document type cannot be built without.",
+        "sellerFixedHint": "The name and the document of the seller are the ones of its purchase record: they are not changed here.",
         "fields": {
           "name": "Name",
           "taxId": "Tax id",

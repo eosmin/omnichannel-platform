@@ -148,6 +148,9 @@ export class FiscalDocumentBusyError extends Error {}
 // The series a document is numbered in has no number left: thrown inside the transaction that took one, so it rolls back
 class FiscalSequenceExhaustedError extends Error {}
 
+// The fields of a purchase document's receiver that name its seller: they come from the record and are not edited on the document
+const PURCHASE_SELLER_FIELDS = ['name', 'taxId', 'documentType'] as const
+
 // An acceptance has a number: what a provider returns is not trusted to
 // The fields a person sends to write a receiver again when the stored one cannot be read (null leaves one empty). The type, the activity
 // and the document type of the receiver are not sent by the form: a rewrite leaves them empty, as a new receiver does
@@ -2985,6 +2988,19 @@ export class FiscalDocumentsService {
           'the receiver of a credit note is the one of the document it cancels',
           HttpStatusCodes.CONFLICT,
           { reason: FiscalConflictReasons.CREDIT_NOTE_RECEIVER }
+        )
+      }
+      // The seller of the invoice of an excluded subject is the one of its purchase record, which the annex reads: the document cannot
+      // say another name, kind of document or number. What the person chose when making it (address, email, phone, activity) can change.
+      if (
+        doc.kind === (FiscalDocumentKind.PURCHASE as string) &&
+        PURCHASE_SELLER_FIELDS.some(field => field in patch)
+      ) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the seller of a purchase document is the one of its record',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.PURCHASE_SELLER_FIXED }
         )
       }
       // A receiver that cannot be opened is not merged over: the change would be laid on an empty one and drop what was stored. The
