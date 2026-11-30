@@ -1,6 +1,8 @@
 // The ratchet of the seals that carry no associated data (Step 7.3-S18). A value sealed without the data is a format 1 value and stays one in
 // silence, so every call that seals without it is frozen in a baseline, per file, that can only shrink: a new call must pass its data
 // (`sealedAad`), and a call that was bound lowers its line (`pnpm validate:sealed-aad --update-down`).
+// The readers have the same brake (Step 7.3-S18, PR 3-C): a value of a bound column opens only with its data (`aad`), and a reader that leaves
+// it out opens a format 2 value never, or a format 1 value in silence. `countOpensWithoutData` counts them with the same arithmetic and its own baseline.
 // It is a brake, not a border: an alias of the cipher and a direct `encrypt()` are not counted. The border is the
 // constraint on the column that the last PR of the step adds (format 2 only) and the refusal of format 1 by the readers.
 import {
@@ -11,13 +13,37 @@ import {
   isCallExpression,
   isElementAccessExpression,
   isIdentifier,
+  isAsExpression,
+  isNonNullExpression,
+  isParenthesizedExpression,
   isPropertyAccessExpression,
+  isSpreadElement,
   isStringLiteralLike,
+  isVoidExpression,
   type Node,
-  ScriptTarget
+  ScriptTarget,
+  SyntaxKind
 } from 'typescript'
 
 import type { Baseline, Counts } from './channel-agnostic'
+
+// The calls that open a sealed value, and the number of arguments that reach the data: `openRotating(sealed, aad)`, `openText(sealed, aad)`,
+// `openTextRotating(sealed, aad)`, `cipher.open(sealed, aad)` and the `open` of the dependencies of an export (`deps.open(sealed, aad)`),
+// `this.openCredentials(sealed, kind, ref, aad)` of the fiscal documents and `openSealed(cipher, logger, sealed, kind, ref, quiet, aad)`.
+const OPENING_METHODS: ReadonlyMap<string, number> = new Map([
+  ['openRotating', 2],
+  ['openTextRotating', 2],
+  ['openText', 2],
+  ['openCredentials', 4],
+  // The raw `decrypt(payload, key, aad)` of the cipher: a helper that calls it without data hides a reader (`dsr-intake`)
+  ['decrypt', 3],
+  // `decryptRotating(sealed, key, previousKey, aad)` of the intake of the data requests, a helper that wraps it
+  ['decryptRotating', 4]
+])
+// A bare `open` is also `window.open` and `fs.open`: it counts only on a receiver that names a cipher or the dependencies of an export
+const OPEN_RECEIVER = /^(deps|dependencies|[a-z]*(cipher|crypto|encryptor))$/i
+const OPEN_ARGUMENTS = 2
+const OPENING_FUNCTIONS: ReadonlyMap<string, number> = new Map([['openSealed', 7]])
 
 const SEALING_CALLS: ReadonlySet<string> = new Set(['seal', 'sealText'])
 
@@ -61,13 +87,86 @@ function isSealingCall(callee: Expression): boolean {
   )
 }
 
-// No second argument, or a second one that is the literal `undefined`
-function withoutData(call: CallExpression): boolean {
-  const data = call.arguments[1]
+// The literal `undefined`, `null` or `void 0`: no data, written out
+function isNoData(node: Expression | undefined): boolean {
+  if (node === undefined) return false
+  const inner = unwrap(node)
   return (
-    call.arguments.length < 2 ||
-    (data !== undefined && isIdentifier(data) && data.text === 'undefined')
+    (isIdentifier(inner) && inner.text === 'undefined') ||
+    inner.kind === SyntaxKind.NullKeyword ||
+    isVoidExpression(inner)
   )
+}
+
+// `(x)`, `x!` and `x as T` are the same value
+function unwrap(node: Expression): Expression {
+  let current = node
+  while (
+    isParenthesizedExpression(current) ||
+    isNonNullExpression(current) ||
+    isAsExpression(current)
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
+// No second argument, or a second one that is no data written out
+function withoutData(call: CallExpression): boolean {
+  return call.arguments.length < 2 || isNoData(call.arguments[1])
+}
+
+// The calls that open a sealed value (see OPENING_METHODS) with no data argument, or with the literal `undefined` as the data. `comment` is 0 as above.
+// `deps.open(x.sellerEncrypted)` and `cipher.openRotating(row.sellerEncrypted)` count; a spread argument could carry the data and is not counted.
+export function countOpensWithoutData(source: string): Counts {
+  const file = createSourceFile('source.ts', source, ScriptTarget.Latest, true)
+  let code = 0
+  const visit = (node: Node): void => {
+    if (isCallExpression(node)) {
+      const needed = argumentsToData(node.expression)
+      if (needed !== undefined && lacksArgument(node, needed)) code += 1
+    }
+    forEachChild(node, visit)
+  }
+  visit(file)
+  return { code, comment: 0 }
+}
+
+function nameOf(callee: Expression): string | undefined {
+  if (isPropertyAccessExpression(callee)) return callee.name.text
+  if (isElementAccessExpression(callee) && isStringLiteralLike(callee.argumentExpression))
+    return callee.argumentExpression.text
+  return isIdentifier(callee) ? callee.text : undefined
+}
+
+// The receiver's own name: `this.cipher` is `cipher`, `deps` is `deps`
+function receiverName(callee: Expression): string | undefined {
+  const receiver = isPropertyAccessExpression(callee)
+    ? callee.expression
+    : isElementAccessExpression(callee)
+      ? callee.expression
+      : undefined
+  if (receiver === undefined) return undefined
+  const named = unwrap(receiver)
+  if (isIdentifier(named)) return named.text
+  return isPropertyAccessExpression(named) ? named.name.text : undefined
+}
+
+// How many arguments the call needs to reach its data; undefined when it is not a call that opens
+function argumentsToData(callee: Expression): number | undefined {
+  const name = nameOf(callee)
+  if (name === undefined) return undefined
+  if (isIdentifier(callee)) return OPENING_FUNCTIONS.get(name) ?? OPENING_METHODS.get(name)
+  if (name === 'open') {
+    const receiver = receiverName(callee)
+    return receiver !== undefined && OPEN_RECEIVER.test(receiver) ? OPEN_ARGUMENTS : undefined
+  }
+  return OPENING_METHODS.get(name)
+}
+
+function lacksArgument(call: CallExpression, needed: number): boolean {
+  if (call.arguments.some(isSpreadElement)) return false
+  return call.arguments.length < needed || isNoData(call.arguments[needed - 1])
 }
 
 export type { Baseline, Counts }
