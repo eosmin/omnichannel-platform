@@ -1,0 +1,130 @@
+// rls-context: every database access of this run happens inside `unit` (JobContext.inOrganization), one short unit per page and per hash
+import { Injectable } from '@nestjs/common'
+import { PinoLogger } from 'nestjs-pino'
+
+import { AuditAction } from '@platform/core/audit'
+import { AuditService } from '@platform/core/audit-module'
+import { DsrResourceTypes } from '@platform/core/compliance'
+import { JobContext, PrismaService } from '@platform/core/database'
+import { SellerRetentionErase } from '@platform/core/domain'
+import { errorName } from '@platform/core/errors'
+
+// What one run of one organization did. Counts only: never a hash, never a document.
+export interface SellerRetentionReport {
+  // Hashes the database said may be due, and decided one by one
+  considered: number
+  // Hashes erased, and the purchase rows they held
+  erasedSellers: number
+  erasedRows: number
+  // Hashes something still holds (an open request, a document that is not final, a mark): they are decided again tomorrow
+  held: number
+  failed: number
+  truncated: boolean
+}
+
+// The erasure of the seller of the purchases from an excluded subject when the retention of ALL their records ended (DSR-seller PR 3). The decision is
+// the database's: `fiscal_seller_erase_due_hashes` is a cheap list, and `fiscal_erase_seller_after_retention` rechecks everything under a lock and
+// computes the date from its own clock (no date is ever passed from here). The purchase stays; the sealed seller and its hash go together. Idempotent:
+// an erased row no longer matches the list. One hash at a time in its own unit, so one failing hash does not hold the others.
+@Injectable()
+export class SellerRetentionEraser {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly jobContext: JobContext,
+    private readonly audit: AuditService,
+    private readonly logger: PinoLogger
+  ) {
+    this.logger.setContext(SellerRetentionEraser.name)
+  }
+
+  private unit<T>(organizationId: string, work: () => Promise<T>): Promise<T> {
+    return this.jobContext.inOrganization(organizationId, work, {
+      maxWait: SellerRetentionErase.CONTEXT_MAX_WAIT_MS,
+      timeout: SellerRetentionErase.CONTEXT_TIMEOUT_MS
+    })
+  }
+
+  async run(
+    organizationId: string,
+    options: { pageSize?: number; maxHashes?: number } = {}
+  ): Promise<SellerRetentionReport> {
+    const pageSize = options.pageSize ?? SellerRetentionErase.PAGE_SIZE
+    const maxHashes = options.maxHashes ?? SellerRetentionErase.MAX_HASHES_PER_RUN
+    const report: SellerRetentionReport = {
+      considered: 0,
+      erasedSellers: 0,
+      erasedRows: 0,
+      held: 0,
+      failed: 0,
+      truncated: false
+    }
+    // The entry of the audit is written whatever ends the run: a later page that fails must not leave committed erasures with no trace
+    try {
+      return await this.erasePages(organizationId, pageSize, maxHashes, report)
+    } finally {
+      this.record(organizationId, report)
+    }
+  }
+
+  private async erasePages(
+    organizationId: string,
+    pageSize: number,
+    maxHashes: number,
+    report: SellerRetentionReport
+  ): Promise<SellerRetentionReport> {
+    let after: string | null = null
+    for (;;) {
+      const cursor: string | null = after
+      const page: { hash: string }[] = await this.unit(
+        organizationId,
+        () =>
+          this.prisma.client.$queryRaw<{ hash: string }[]>`
+          SELECT fiscal_seller_erase_due_hashes(${organizationId}, ${cursor}, ${pageSize}) AS hash`
+      )
+      for (const { hash } of page) {
+        if (report.considered >= maxHashes) {
+          report.truncated = true
+          return report
+        }
+        report.considered += 1
+        try {
+          const erased = await this.unit(organizationId, async () => {
+            const answer = await this.prisma.client.$queryRaw<{ n: number }[]>`
+              SELECT fiscal_erase_seller_after_retention(${organizationId}, ${hash}) AS n`
+            return answer[0]?.n ?? 0
+          })
+          if (erased > 0) {
+            report.erasedSellers += 1
+            report.erasedRows += erased
+          } else {
+            report.held += 1
+          }
+        } catch (error) {
+          // The name of the error, never the hash: the next night decides it again
+          report.failed += 1
+          this.logger.error(
+            { organizationId, errorName: errorName(error) },
+            'the erasure of a seller after its retention failed'
+          )
+        }
+      }
+      if (page.length < pageSize) break
+      after = page.at(-1)?.hash ?? null
+    }
+    return report
+  }
+
+  // The entry of the audit is written after the units resolved (an entry for a rolled-back erasure would be false evidence), only when something went
+  private record(organizationId: string, report: SellerRetentionReport): void {
+    if (report.erasedRows > 0) {
+      this.audit.log({
+        action: AuditAction.DSR_SELLER_ERASED,
+        actor: { system: true },
+        organizationId,
+        resourceType: DsrResourceTypes.SELLER_RETENTION,
+        resourceId: organizationId,
+        metadata: { sellers: report.erasedSellers, purchases: report.erasedRows }
+      })
+    }
+  }
+}

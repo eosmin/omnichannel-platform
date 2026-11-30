@@ -27,8 +27,10 @@ interface DocRow {
   updatedAt: Date
 }
 
-const record = (id: string, voided = false) => ({
+const record = (id: string, voided = false, erased = false) => ({
   void: voided ? { id: `void-${id}` } : null,
+  // Absent for a live seller on purpose (a row that does not carry the column is a live one)
+  ...(erased ? { sellerErasedAt: new Date('2026-11-01T00:00:00Z') } : {}),
   id,
   purchasedOn: new Date('2026-11-05T00:00:00Z'),
   sellerDocumentType: '2',
@@ -43,7 +45,12 @@ const record = (id: string, voided = false) => ({
   costType: '1'
 })
 
-function setup(documents: DocRow[], records = ['p1'], voided: string[] = []) {
+function setup(
+  documents: DocRow[],
+  records = ['p1'],
+  voided: string[] = [],
+  erased: string[] = []
+) {
   let opened = 0
   const queries: { where: Record<string, unknown> }[] = []
   const seen: { purchases: readonly FiscalAnnexExcludedSubjectPurchase[] }[] = []
@@ -65,7 +72,8 @@ function setup(documents: DocRow[], records = ['p1'], voided: string[] = []) {
       fiscalIssuer: { findUnique: () => Promise.resolve({ providerId: 'sv' }) },
       excludedSubjectPurchase: {
         count: () => Promise.resolve(records.length),
-        findMany: () => Promise.resolve(records.map(id => record(id, voided.includes(id))))
+        findMany: () =>
+          Promise.resolve(records.map(id => record(id, voided.includes(id), erased.includes(id))))
       },
       fiscalDocument: {
         findMany: (args: { where: Record<string, unknown> }) => {
@@ -125,6 +133,15 @@ describe('a voided record in the annex of purchases from excluded subjects (D20b
       ['p1', true],
       ['p2', false]
     ])
+  })
+
+  it('tells a record whose seller was erased as unreadable, and never opens its empty seal', async () => {
+    const { service, opened } = setup([], ['p1', 'p2'], [], ['p2'])
+    await expect(service.build(ORG, ANNEX, { year: 2026, month: 11 })).rejects.toMatchObject({
+      metadata: { ids: ['p2'] }
+    })
+    // Only the live seller of p1 was opened
+    expect(opened()).toBe(1)
   })
 
   it('changes what the file was made from, and leaves the digest of every record that is not voided as it was', async () => {

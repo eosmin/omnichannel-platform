@@ -86,7 +86,7 @@ export async function collectSellerExport(
 
   const purchases = within(
     await tx.excludedSubjectPurchase.findMany({
-      where: { organizationId, sellerDocumentHash },
+      where: { organizationId, sellerDocumentHash, sellerErasedAt: null },
       orderBy: [{ purchasedOn: 'asc' }, { id: 'asc' }],
       select: {
         id: true,

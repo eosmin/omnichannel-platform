@@ -8599,6 +8599,7 @@
         "purchase_document_unsupported": "The provider of the issuer makes no invoice of an excluded subject.",
         "purchase_seller_unreadable": "The seller of this purchase cannot be read.",
         "purchase_record_voided": "This purchase was voided: no invoice is made from it.",
+        "purchase_seller_erased": "The seller of this purchase was removed: no invoice is made from it.",
         "purchase_invoice_exported": "A monthly annex already declared the purchase of this invoice. Voiding the invoice needs a rectification, which only someone who manages the fiscal documents of every store can make."
       },
       "receiver": {

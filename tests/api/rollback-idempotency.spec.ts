@@ -1542,4 +1542,84 @@ describe('Rollbacks that are safe to run twice', () => {
       }
     })
   })
+
+  // The erasure of a seller after the retention (DSR-seller PR 3): an erased seller cannot come back, so the rollback REFUSES while ONE row is erased
+  // and changes nothing; with none it drops the functions, the door, the date and its check, restores the shape check and the guard of the index, and
+  // runs a second time on the result.
+  describe('20270326100000_seller_erase_after_retention.rollback.sql', () => {
+    const sql = body('20270326100000_seller_erase_after_retention.rollback.sql')
+    const count = async (query: string): Promise<number> =>
+      (await client.query<{ n: number }>(query)).rows[0]?.n ?? -1
+    const column = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'excluded_subject_purchases' AND column_name = 'seller_erased_at'`
+      )
+    const functions = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname IN ('fiscal_erase_seller_after_retention', 'fiscal_seller_erase_due_hashes', 'fiscal_seller_erase_door_open')`
+      )
+    const guardKnowsErasure = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'guard_excluded_subject_purchase' AND prosrc LIKE '%fiscal_seller_erase_door_open%'`
+      )
+    const shapeAllowsErased = (): Promise<number> =>
+      count(
+        `SELECT count(*)::int AS n FROM pg_constraint WHERE conname = 'chk_excluded_subject_purchases_seller' AND pg_get_constraintdef(oid) LIKE '%seller_erased_at%'`
+      )
+    const erasedRow = async (): Promise<void> => {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, seller_erased_at, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
+         VALUES ('rb-erased', 'rb-org', 'rb-erased', '2010-01-01', '13', '\\x', NULL, now(), 1, 0, 0, '1', '2', '2', '1', 'rb')`
+      )
+    }
+    beforeAll(async () => {
+      const left = await count(
+        `SELECT count(*)::int AS n FROM excluded_subject_purchases WHERE seller_erased_at IS NOT NULL`
+      )
+      if (left !== 0) {
+        throw new Error(
+          `${left} erased seller(s) of another suite are in the database: that suite must clean them up`
+        )
+      }
+    })
+
+    it('refuses, and changes nothing, while a seller is erased', async () => {
+      await client.query('BEGIN')
+      try {
+        await erasedRow()
+        await client.query('SAVEPOINT refused')
+        await expect(client.query(sql)).rejects.toThrow(/decide it on purpose/)
+        await client.query('ROLLBACK TO SAVEPOINT refused')
+        expect(await column()).toBe(1)
+        expect(await functions()).toBe(3)
+        expect(await guardKnowsErasure()).toBe(1)
+        expect(await shapeAllowsErased()).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('with no erased seller drops the functions and the column, restores the shape check and the guard, and runs a second time', async () => {
+      await client.query('BEGIN')
+      try {
+        expect(await column()).toBe(1)
+        await client.query(sql)
+        expect(await column()).toBe(0)
+        expect(await functions()).toBe(0)
+        expect(await guardKnowsErasure()).toBe(0)
+        expect(await shapeAllowsErased()).toBe(0)
+        // The guard of the index is still there and still refuses a change by hand
+        expect(
+          await count(
+            `SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'guard_excluded_subject_purchase' AND prosrc LIKE '%fiscal_reseal_door_open%'`
+          )
+        ).toBe(1)
+        await client.query(sql)
+        expect(await column()).toBe(0)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
 })

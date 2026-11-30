@@ -218,6 +218,7 @@ export class FiscalAnnexService {
             purchasedOn: true,
             sellerDocumentType: true,
             sellerEncrypted: true,
+            sellerErasedAt: true,
             documentSeries: true,
             generationCode: true,
             amountCents: true,
@@ -267,7 +268,11 @@ export class FiscalAnnexService {
           })
           // A voided record is not declared: its seller is not even opened (a key that no longer opens it must not refuse the month)
           if (voided) continue
-          const seller = this.openedSeller(organizationId, row.id, row.sellerEncrypted)
+          // An erased seller cannot be declared: the month is told as unreadable, with no error in the log (the seal is empty on purpose)
+          const seller =
+            row.sellerErasedAt == null
+              ? this.openedSeller(organizationId, row.id, row.sellerEncrypted)
+              : null
           if (seller === null) {
             unreadable.push(row.id)
             continue

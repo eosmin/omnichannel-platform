@@ -116,6 +116,8 @@ export const WRITING_FUNCTION_NAMES: readonly string[] = [
   'fiscal_reseal_excluded_subject',
   // the blind index of that seller (Step 7.2), through the same door of the guard
   'fiscal_index_excluded_subject',
+  // the erasure of that seller when the retention of their purchases ends (DSR-seller PR 3), through its own door of the guard
+  'fiscal_erase_seller_after_retention',
   // the marks of the sellers the index cannot read, and the decisions about them (Step 7.2, DSR-seller PR 2a)
   'fiscal_flag_unreadable_seller',
   'fiscal_settle_unreadable_seller',
