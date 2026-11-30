@@ -1,4 +1,7 @@
+import { FinanceLimits } from '@platform/core/domain'
+
 import {
+  dismissReasonProblem,
   closePhraseMatches,
   closePhraseOf,
   journalCsvInputOf,
@@ -126,5 +129,16 @@ describe('the phrase that closes a month', () => {
     expect(closePhraseMatches('2026-3', period)).toBe(false)
     expect(closePhraseMatches('2026-04', period)).toBe(false)
     expect(closePhraseMatches('', period)).toBe(false)
+  })
+})
+
+describe('the reason to dismiss a failed posting', () => {
+  it('refuses an empty one, one over its own limit and one with a line break', () => {
+    expect(dismissReasonProblem('   ')).toBe('empty')
+    expect(dismissReasonProblem('x'.repeat(FinanceLimits.DISMISS_REASON_MAX_LENGTH))).toBeNull()
+    expect(dismissReasonProblem('x'.repeat(FinanceLimits.DISMISS_REASON_MAX_LENGTH + 1))).toBe(
+      'tooLong'
+    )
+    expect(dismissReasonProblem('a‮b')).toBe('invalid')
   })
 })

@@ -6749,7 +6749,48 @@
       "event": "{kind} of {source}",
       "attempts": "{count, plural, one {# attempt} other {# attempts}}",
       "retry": "Try again",
-      "queued": "It will be posted again in a moment."
+      "queued": "It will be posted again in a moment.",
+      "reasons": {
+        "role_not_mapped": "An accounting role has no account: assign one in Settings and retry.",
+        "account_inactive": "An account this entry uses is inactive: reactivate it and retry.",
+        "account_not_postable": "An account this entry uses does not accept entries: pick another and retry.",
+        "missing_amount": "An amount needed for the entry is missing.",
+        "unbalanced": "The entry does not balance: debit and credit differ.",
+        "period_unavailable": "The month of the entry is closed or does not exist: open it and retry.",
+        "unexpected": "It failed for an unexpected reason: retry and, if it repeats, tell support.",
+        "payment_account_missing": "The payment method has no account that receives it: assign one in Settings and retry.",
+        "cost_missing": "A line of the order has no cost: record the cost and retry.",
+        "tax_missing": "The order has no tax recorded: it was made before taxes were saved.",
+        "amounts_disagree": "The figures of the order do not add up to its total.",
+        "carrier_missing": "A cash on delivery order has no carrier to owe the payment.",
+        "source_not_ready": "The source is not yet in the state the entry needs: it will retry by itself.",
+        "payment_refunded": "The payment of a delivered order was refunded: the sale will not post by itself. Book it by hand or leave it as it is with a reason.",
+        "ledger_refused": "The ledger refused the entry: check the period and the dimensions.",
+        "not_queued": "The entry never reached the queue: the daily sweep retries it, or retry now.",
+        "key_content_mismatch": "The same key already holds an entry of another amount: tell support."
+      },
+      "dismiss": {
+        "button": "Dismiss",
+        "action": "Dismiss the failure of {event}",
+        "title": "Dismiss the failure of {event}",
+        "description": "The payment of this order was refunded, so its sale will not be posted. Dismissing leaves the failure as it is; it posts nothing.",
+        "formLabel": "Dismiss a failed posting",
+        "effects": {
+          "unposted": "The sale and its refund stay unposted: if it applies, book them by hand in the journal.",
+          "closing": "The failure no longer blocks closing the month: the month can be closed with this sale left out of the books.",
+          "trail": "Who dismissed it, when and why stays with the failure. The reason does not go to the audit log."
+        },
+        "reason": "Reason",
+        "reasonHint": "Say why it is left as it is, on one line. It cannot be empty.",
+        "cancel": "Keep the failure",
+        "submit": "Dismiss failure",
+        "done": "The failure was dismissed.",
+        "problems": {
+          "empty": "Type the reason.",
+          "tooLong": "The reason is too long: {max} characters at most.",
+          "invalid": "The reason has a character that cannot be saved. Write it on one line, in plain text."
+        }
+      }
     },
     "settings": {
       "title": "Settings",

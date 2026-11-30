@@ -1,5 +1,6 @@
 import { createApiClient } from './api-client'
 import {
+  dismissFinancePosting,
   fetchAllFinanceAccounts,
   fetchAllFinancePeriods,
   fetchFinanceBalances,
@@ -225,5 +226,15 @@ describe('finance api', () => {
 
     expect(callOf(fetchImpl).url).toBe('https://api.example.com/api/v1/finance/postings/f1/retry')
     expect(callOf(fetchImpl).init.method).toBe('POST')
+  })
+
+  it('dismisses a posting with the reason of the person', async () => {
+    const { client, fetchImpl } = setup(json(200, { data: { dismissed: true } }))
+
+    await dismissFinancePosting(client, 's1', 'f1', { reason: 'Booked by hand' })
+
+    expect(callOf(fetchImpl).url).toBe('https://api.example.com/api/v1/finance/postings/f1/dismiss')
+    expect(callOf(fetchImpl).init.method).toBe('POST')
+    expect(JSON.parse(callOf(fetchImpl).init.body as string)).toEqual({ reason: 'Booked by hand' })
   })
 })
