@@ -1476,6 +1476,18 @@ above is a failing test that passes, and no code outside `libs/core/finance` wri
       The fingerprint does not cover what a column holds: a change of meaning (cents to decimals, rounding) is a new version too, with the same columns.
 - [ ] **Q7-C (owner: next PR of this lane):** the same for the exports of the worker (`csv-export-writer.ts`: orders, customers, conversations, audit log): a format
       id and version per source, the header of the download, and the test that fails when the columns change without a new version.
+- [x] **Q7-C (PR `feat/q7-export-format-version`) closes the line above, with one change to it:** the CSV of the worker is not an answer of ours (it goes to the bucket and
+      is downloaded by a signed URL), so there is no header of the download: the version is kept on the row. `exports.format_version INT NULL` (migration `20270324100000`, with its
+      rollback, which aborts when a row names a version above 1) is written by the worker in the same update that turns the row `ready`, with the version of the code that wrote the
+      file; NULL is read as version 1 (a file made before the column). `ExportView` (and the schema of the api-client, and the plugin route that returns the same view) carries
+      `formatId` and `formatVersion`, null while the file is not made and for a kind with no CSV of the history. `CsvFormatId` gains `export_orders`, `export_customers`,
+      `export_conversations` and `export_audit_log` (history with the fingerprint of each `*_COLUMNS`, `PUBLISHED` fixed in `export-csv-format.spec.ts` of the worker); bytes and file
+      names do not change. The guard spec of the finance CSVs now looks for every way of naming a CSV, walks the subfolders and demands that the legal books do not call `setCsvFormat`.
+- [ ] **Q7-C limits (owner: Step 7.6):** (a) the CSV of an analytics export (`type analytics`, format csv) and the ZIPs (media, DSR) have no format id: the first is a report whose columns
+      are chosen by the user, the others are not tables; `formatId` is null for them. (b) No screen draws the version yet; a reader of the plugin or api route sees it. (c) A file written by
+      a worker of the old build during a rolling deploy has NULL and is told as version 1, which is true while every history has one entry; the first new version of any of these four
+      formats must be released only after every worker runs the build that writes the column. A test of the worker (`export-csv-format.spec.ts`) fails when any of the four histories has a second entry, so whoever adds it decides first what a NULL means. Rollback order: the CODE first, then the SQL (the api selects `format_version` and the worker writes it); the rollback script aborts while a row names a version above 1. (Edited line of this lane that this PR leaves as it was: the one above, whose "header of the
+      download" is now the column of the row.)
 
 **PR fix/web-finance-confirmations (N-BR1-63/64, HC-215 web part; HC-212 was already closed by hardening A)**
 - [x] Turning a tax rate off or on asks first (`TaxRateToggleDialog`, `finance.taxes.toggle`): a stray click on a phone no longer changes

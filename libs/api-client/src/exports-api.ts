@@ -14,6 +14,10 @@ export const exportSchema = z.object({
   status: z.string(),
   filename: z.string().nullable(),
   rowCount: z.number().nullable(),
+  // The CSV format of the file and the version of its columns it was written in; null for a kind with no CSV format and until it is ready.
+  // Text and a number that stay open: a newer server may know formats this page does not
+  formatId: z.string().nullable().catch(null),
+  formatVersion: z.number().int().nullable().catch(null),
   // 0 to 100 while the file is written; null before the worker has counted and once it is settled
   progress: z.number().int().min(0).max(100).nullable().catch(null),
   error: z.string().nullable(),

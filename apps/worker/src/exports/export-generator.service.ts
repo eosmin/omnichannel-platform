@@ -16,6 +16,8 @@ import { ErrorCodes, errorName, PlatformException } from '@platform/core/errors'
 import { DomainEvents } from '@platform/core/event-bus'
 import { Events } from '@platform/core/events'
 import {
+  CsvFormatOfExportType,
+  currentCsvFormatVersion,
   ExportDiscardStages,
   ExportFileExtensions,
   ExportTypePermissions
@@ -31,6 +33,7 @@ import { MetricNames } from '@platform/core/metrics'
 import { InjectMetric } from '@platform/core/metrics-module'
 import {
   ExportAuditActions,
+  ExportFormats,
   ExportStatus,
   type ExportType,
   ExportTypes,
@@ -190,6 +193,8 @@ export class ExportGenerator {
             status: ExportStatus.READY,
             key,
             rowCount,
+            // The version of the columns this code wrote, kept with the file: the download is a signed URL, with no header of ours
+            formatVersion: csvFormatVersionWritten(row.type, row.format),
             progress: null,
             completedAt: new Date(),
             error: null
@@ -411,6 +416,12 @@ export class ExportGenerator {
 
 // The filters of an export as the audit entry keeps them. The entry is immutable and the erasure of a customer cannot reach it, so
 // the text a person typed to search (a name, an e-mail, a phone) is never copied into it: only that there was one.
+// The version of the CSV format the file of this kind is written in by this code; null for a kind the history of the formats does not cover
+function csvFormatVersionWritten(type: string, format: string): number | null {
+  const id = Object.hasOwn(CsvFormatOfExportType, type) ? CsvFormatOfExportType[type] : undefined
+  return id === undefined || format !== ExportFormats.CSV ? null : currentCsvFormatVersion(id)
+}
+
 function auditFiltersOf(filters: unknown): Record<string, unknown> {
   if (filters === null || typeof filters !== 'object' || Array.isArray(filters)) return {}
   const { q, ...rest } = filters as Record<string, unknown>

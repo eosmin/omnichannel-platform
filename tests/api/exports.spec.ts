@@ -24,7 +24,12 @@ import {
 } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { Events } from '@platform/core/events'
-import { ExportDiscardStages, ExportLimits } from '@platform/core/exports'
+import {
+  CsvFormatId,
+  currentCsvFormatVersion,
+  ExportDiscardStages,
+  ExportLimits
+} from '@platform/core/exports'
 import {
   ExportFormats,
   ExportStatus,
@@ -71,6 +76,8 @@ interface ExportBody {
   status: string
   filename: string | null
   rowCount: number | null
+  formatId: string | null
+  formatVersion: number | null
   progress: number | null
 }
 interface PageBody {
@@ -339,6 +346,13 @@ describe('Exports', () => {
       expect(file).not.toContain(`${prefix}-other`)
       const row = await owner.export.findUniqueOrThrow({ where: { id: view.id } })
       expect(row.rowCount).toBe(file.split('\r\n').filter(Boolean).length - 1)
+      // The worker keeps the version of the columns it wrote with the file, and the export tells it (the download is a signed URL: no header)
+      expect(row.formatVersion).toBe(currentCsvFormatVersion(CsvFormatId.EXPORT_CUSTOMERS))
+      const told = await asAdmin().get(ApiRoutes.exports.byId(view.id))
+      expect(told.body).toMatchObject({
+        formatId: CsvFormatId.EXPORT_CUSTOMERS,
+        formatVersion: currentCsvFormatVersion(CsvFormatId.EXPORT_CUSTOMERS)
+      })
       const [entry] = await waitForAuditEntries(owner, {
         action: AuditAction.CUSTOMER_EXPORTED,
         resourceId: view.id
