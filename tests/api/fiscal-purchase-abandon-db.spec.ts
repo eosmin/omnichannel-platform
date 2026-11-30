@@ -254,6 +254,36 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
       ).rejects.toThrow(/abandoned fiscal document does not change/u)
     })
 
+    it('changes the status and nothing else, even with the door open: another column in the same statement is refused', async () => {
+      const { id } = await refused()
+      const holder = new pg.Client({ connectionString: connectionUrls().owner })
+      await holder.connect()
+      try {
+        await holder.query('BEGIN')
+        await holder.query("SELECT set_config('app.fiscal_abandon', 'on', true)")
+        const more = await failure(() =>
+          holder.query(
+            "UPDATE fiscal_documents SET status = 'abandoned', total_cents = 5 WHERE id = $1",
+            [id]
+          )
+        )
+        expect(more.code).toBe(INTEGRITY_VIOLATION)
+        await holder.query('ROLLBACK')
+        // The owner of the function, with the door open by hand, reaches the status alone: the door is what the function holds, nothing more
+        await holder.query('BEGIN')
+        await holder.query("SELECT set_config('app.fiscal_abandon', 'on', true)")
+        const only = await holder.query(
+          "UPDATE fiscal_documents SET status = 'abandoned' WHERE id = $1",
+          [id]
+        )
+        expect(only.rowCount).toBe(1)
+      } finally {
+        await holder.query('ROLLBACK')
+        await holder.end()
+      }
+      expect(await statusOf(id)).toBe('rejected')
+    })
+
     it('is for a refused invoice only: a queued one is refused, and a row of another kind cannot hold the status', async () => {
       const queued = await refused({ status: FiscalDocumentStatus.QUEUED, rejectedAt: null })
       await expect(
