@@ -668,6 +668,7 @@ export const ApiRoutes = {
     dsrSellerApprove: (id: string) => `/compliance/dsr-seller/${id}/approve`,
     dsrSellerReject: (id: string) => `/compliance/dsr-seller/${id}/reject`,
     dsrSellerClose: (id: string) => `/compliance/dsr-seller/${id}/close`,
+    dsrSellerExportDownload: (id: string) => `/compliance/dsr-seller/${id}/export-download`,
     dsrSellerIndex: '/compliance/dsr-seller-index', // GET: how many sellers are still to index and the unreadable ones, by id
     dsrSellerIndexSettle: (purchaseId: string) =>
       `/compliance/dsr-seller-index/${purchaseId}/settle`,

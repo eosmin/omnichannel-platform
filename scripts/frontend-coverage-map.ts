@@ -445,6 +445,7 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'compliance.dsrSellerApprove': { step: '7.2' },
   'compliance.dsrSellerReject': { step: '7.2' },
   'compliance.dsrSellerClose': { step: '7.2' },
+  'compliance.dsrSellerExportDownload': { step: '7.2' },
   'compliance.dsrSellerIndex': { step: '7.2' },
   'compliance.dsrSellerIndexSettle': { step: '7.2' },
   'compliance.dsrForm': { step: '7.2' },

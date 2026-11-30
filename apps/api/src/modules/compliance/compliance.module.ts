@@ -22,6 +22,7 @@ import { DsrExportDownloadService } from './dsr-export-download.service'
 import { DsrFormService } from './dsr-form.service'
 import { DsrIntakeService } from './dsr-intake.service'
 import { DSR_EXECUTOR_PROBE, dsrExecutorProbe, DsrReviewService } from './dsr-review.service'
+import { DsrSellerExportService } from './dsr-seller-export.service'
 import { DsrSellerIndexService } from './dsr-seller-index.service'
 import { DsrSellerController, DsrSellerIndexController } from './dsr-seller.controller'
 import { DsrSellerService } from './dsr-seller.service'
@@ -47,6 +48,7 @@ import { DsrVerifyService } from './dsr-verify.service'
     DsrFormService,
     DsrOpenWorkService,
     DsrReviewService,
+    DsrSellerExportService,
     DsrSellerIndexService,
     DsrSellerService,
     DsrVerifyService,

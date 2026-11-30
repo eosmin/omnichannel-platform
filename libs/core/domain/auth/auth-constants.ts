@@ -114,6 +114,8 @@ export const DsrIntakeThrottle = { limit: 5, ttlMs: 600_000 } as const
 // The lookup of a seller's data by a person of the organization (DSR-seller PR 2a): authenticated, but a person who guesses numbers would
 // learn who sold to the organization, so few a ten minutes per user
 export const DsrSellerLookupThrottle = { limit: 10, ttlMs: 600_000 } as const
+// The link and the password of a seller's export: few per person, so a loop that asks again and again finds a limit (each answer re-signs the link)
+export const DsrSellerExportThrottle = { limit: 20, ttlMs: 600_000 } as const
 // Confirming a request with the token of the mail: the token has 256 bits, so this is only the flood guard
 export const DsrVerifyThrottle = { limit: 20, ttlMs: 600_000 } as const
 // Trading the link of the closing mail for the file: the token has 256 bits and is spent by the first caller, so this is only the flood guard
