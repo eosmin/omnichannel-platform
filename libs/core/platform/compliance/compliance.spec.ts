@@ -15,6 +15,15 @@ describe('ComplianceConfig', () => {
   })
 })
 
+describe('the lease of an export', () => {
+  // A second sweep must not take a request whose try can still be running: the lease is longer than the longest transaction of a try
+  it('outlasts the transaction of a try', () => {
+    expect(ComplianceConfig.DSR_EXPORT_LEASE_MS).toBeGreaterThan(
+      ComplianceConfig.DSR_EXPORT_TRANSACTION_TIMEOUT_MS
+    )
+  })
+})
+
 describe('dsrExecutorAvailable', () => {
   // The sweep `dsr-erase-due` exists (Step 7.2-H2b-1): an erasure can be approved. The public form stays off until the owner turns the flag on
   it('is true now that the sweep that carries out an approved erasure ships', () => {

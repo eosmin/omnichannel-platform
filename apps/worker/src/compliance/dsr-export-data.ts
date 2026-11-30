@@ -77,7 +77,7 @@ export function dsrFileEntryName(index: number, filename: string): string {
   return `files/${String(index).padStart(4, '0')}${safe}`
 }
 
-function fiscalRecordOf(opened: Record<string, unknown>): Record<string, unknown> {
+export function fiscalRecordOf(opened: Record<string, unknown>): Record<string, unknown> {
   const record: Record<string, unknown> = {}
   for (const field of FISCAL_TEXT_FIELDS) {
     const value = opened[field]
@@ -95,7 +95,7 @@ function fiscalRecordOf(opened: Record<string, unknown>): Record<string, unknown
 }
 
 // What the snapshot says besides the lines (shipping, discount, whether the prices carry the tax), the fields named one by one
-function totalsOf(snapshot: unknown): Record<string, number | boolean | null> {
+export function totalsOf(snapshot: unknown): Record<string, number | boolean | null> {
   const parts = (typeof snapshot === 'object' && snapshot !== null ? snapshot : {}) as Record<
     string,
     unknown
@@ -112,7 +112,7 @@ function totalsOf(snapshot: unknown): Record<string, number | boolean | null> {
 }
 
 // The lines of a document as the person was invoiced them: the fields named one by one from the snapshot (it is JSON that came back as unknown)
-function linesOf(snapshot: unknown): unknown[] {
+export function linesOf(snapshot: unknown): unknown[] {
   const lines = (snapshot as { lines?: unknown } | null)?.lines
   if (!Array.isArray(lines)) return []
   return lines.map(raw => {
@@ -133,7 +133,7 @@ function linesOf(snapshot: unknown): unknown[] {
 }
 
 // A kind that has more rows than one export may hold is refused, not cut: a short export would pass for the whole of the data of the person
-function within<T>(rows: T[]): T[] {
+export function within<T>(rows: T[]): T[] {
   if (rows.length > limit()) throw new DsrExportTooLargeError()
   return rows
 }

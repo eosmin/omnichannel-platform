@@ -445,10 +445,14 @@ describe('The data requests of the seller of a purchase from an excluded subject
       api(app, actor, ctx.storeA)
         .post(ApiRoutes.compliance.dsrSellerReject(id))
         .send({ reason: REASON })
-    const close = (id: string, actor: Actor = ctx.adminA) =>
-      api(app, actor, ctx.storeA)
-        .post(ApiRoutes.compliance.dsrSellerClose(id))
-        .send({ reason: REASON })
+    const close = (id: string, actor: Actor = ctx.adminA, reason: string = REASON) =>
+      api(app, actor, ctx.storeA).post(ApiRoutes.compliance.dsrSellerClose(id)).send({ reason })
+    // The file the worker makes (its content is proved in dsr-seller-export.spec.ts): closing to hand the data over waits for it
+    const withFile = (id: string) =>
+      owner.dataSubjectRequest.update({
+        where: { id },
+        data: { resultKey: `dsr-exports/${id}.zip`, resultExpiresAt: new Date(Date.now() + DAY_MS) }
+      })
 
     it('keeps the opener from approving, takes the approval of another person, and refuses a second approval by the same one', async () => {
       const { id } = await inReview()
@@ -538,6 +542,14 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect((await approve(id, secondAdmin)).status).toBe(OK)
       // The person who opened the request does not end it
       expect((await close(id, ctx.adminA)).status).toBe(FORBIDDEN)
+      // Handing the data over needs the file: without it the closing is a 409 and the request stays open
+      const early = await close(id, secondAdmin)
+      expect(early.status).toBe(CONFLICT)
+      expect(codeOf(early.body)).toBe(ErrorCodes.DSR_SELLER_EXPORT_REQUIRED)
+      expect((await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })).status).toBe(
+        DsrStatus.IN_PROGRESS
+      )
+      await withFile(id)
       const closed = await close(id, secondAdmin)
       expect(closed.status).toBe(OK)
       const view = closed.body as RequestBody
@@ -578,11 +590,59 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(codeOf((await close(id)).body)).toBe(ErrorCodes.DSR_ALREADY_COMPLETED)
     })
 
+    it('closes without a file when the reason says nothing is handed over, and waits for the file when it says the data is', async () => {
+      const { id } = await inReview()
+      expect((await approve(id, secondAdmin)).status).toBe(OK)
+      for (const reason of [
+        DsrSellerDecisionReasons.IDENTITY_VERIFIED,
+        DsrSellerDecisionReasons.LEGAL_RETENTION
+      ]) {
+        expect(codeOf((await close(id, secondAdmin, reason)).body)).toBe(
+          ErrorCodes.DSR_SELLER_EXPORT_REQUIRED
+        )
+      }
+      expect(
+        (await close(id, secondAdmin, DsrSellerDecisionReasons.REQUEST_WITHDRAWN)).status
+      ).toBe(OK)
+    })
+
+    it('does not close on a file past its date, and a closing that hands nothing over takes an existing file out of reach', async () => {
+      const stale = await inReview()
+      expect((await approve(stale.id, secondAdmin)).status).toBe(OK)
+      await owner.dataSubjectRequest.update({
+        where: { id: stale.id },
+        data: {
+          resultKey: `dsr-exports/${stale.id}.zip`,
+          resultExpiresAt: new Date(Date.now() - 1000)
+        }
+      })
+      expect(codeOf((await close(stale.id, secondAdmin)).body)).toBe(
+        ErrorCodes.DSR_SELLER_EXPORT_REQUIRED
+      )
+      expect(
+        (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: stale.id } })).status
+      ).toBe(DsrStatus.IN_PROGRESS)
+
+      const withdrawn = await inReview()
+      expect((await approve(withdrawn.id, secondAdmin)).status).toBe(OK)
+      await withFile(withdrawn.id)
+      const closed = await close(
+        withdrawn.id,
+        secondAdmin,
+        DsrSellerDecisionReasons.REQUEST_WITHDRAWN
+      )
+      expect(closed.status).toBe(OK)
+      // The file made before the decision is out of reach at once: the date is now, so the download refuses it and the nightly purge deletes it
+      const row = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: withdrawn.id } })
+      expect(row.resultExpiresAt?.getTime()).toBeLessThanOrEqual(Date.now())
+    })
+
     it('refuses every decision on a request that ended, and settles a race between an approval and a rejection', async () => {
       const rejected = await inReview()
       expect((await reject(rejected.id)).status).toBe(OK)
       const completed = await inReview()
       expect((await approve(completed.id, secondAdmin)).status).toBe(OK)
+      await withFile(completed.id)
       expect((await close(completed.id, secondAdmin)).status).toBe(OK)
       for (const ended of [rejected.id, completed.id]) {
         for (const answer of [

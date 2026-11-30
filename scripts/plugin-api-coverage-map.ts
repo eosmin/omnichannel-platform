@@ -151,6 +151,7 @@ export const PLUGIN_API_COVERAGE: Readonly<Record<string, PluginApiCoverage>> = 
   'compliance.dsrSellerApprove': { none: COMPLIANCE },
   'compliance.dsrSellerReject': { none: COMPLIANCE },
   'compliance.dsrSellerClose': { none: COMPLIANCE },
+  'compliance.dsrSellerExportDownload': { none: COMPLIANCE },
   'compliance.dsrSellerIndex': { none: COMPLIANCE },
   'compliance.dsrSellerIndexSettle': { none: COMPLIANCE },
   'compliance.dsrForm': { none: COMPLIANCE },

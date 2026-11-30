@@ -22,6 +22,8 @@ export const DsrReviewCodes = {
   ATTEMPTS_EXHAUSTED: 'attempts_exhausted',
   EXPORT_FAILED: 'export_failed',
   EXPORT_TOO_LARGE: 'export_too_large',
+  EXPORT_INDEX_INCOMPLETE: 'export_index_incomplete',
+  EXPORT_EVIDENCE_PENDING: 'export_evidence_pending',
   MAIL_FAILED: 'mail_failed',
   MAIL_LOST: 'mail_lost',
   ADDRESS_UNREADABLE: 'address_unreadable'

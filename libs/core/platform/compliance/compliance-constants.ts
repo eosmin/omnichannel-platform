@@ -139,7 +139,11 @@ export const DsrFailureCodes = {
   // A notice that was queued and never confirmed nor failed
   MAIL_LOST: 'mail_lost',
   EXPORT_TOO_LARGE: 'export_too_large',
-  EXPORT_FAILED: 'export_failed'
+  EXPORT_FAILED: 'export_failed',
+  // The export of a seller's data found the blind index incomplete (a purchase still to index): a partial file would pass for the whole of it
+  EXPORT_INDEX_INCOMPLETE: 'export_index_incomplete',
+  // A document of the seller has no clean file of its electronic document or of its representation yet: the export waits for it (the next night looks again)
+  EXPORT_EVIDENCE_PENDING: 'export_evidence_pending'
 } as const
 
 // Platform-wide floors and ceilings. Tenant-configurable values live in RetentionSettings, and
@@ -359,7 +363,9 @@ export const DsrResourceTypes = {
   FORM_KEY: 'dsr_form_key'
 } as const
 // Who opened the file of an export, for the audit entry: the person with the link of their mail (a reviewer's own request has no such mark)
-export const DsrExportDownloadVia = { PERSON_LINK: 'person_link' } as const
+// How a file of an export reached whoever received it: the person's own link of the closing mail, or a reviewer of the organization (the data
+// request of a seller of an excluded-subject purchase has no mail: the reviewer hands the file over by another channel)
+export const DsrExportDownloadVia = { PERSON_LINK: 'person_link', REVIEWER: 'reviewer' } as const
 export const DsrSubjectTypes = {
   CUSTOMER: 'customer',
   // A person who is neither a customer nor a user: the seller of a purchase from an excluded subject

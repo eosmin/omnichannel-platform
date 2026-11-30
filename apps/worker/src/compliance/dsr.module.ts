@@ -15,6 +15,7 @@ import { DsrExportRunner } from './dsr-export.runner'
 import { DsrIntakeWorker } from './dsr-intake.worker'
 import { DsrNoticeLedger } from './dsr-notice-ledger.service'
 import { DsrNoticeSender } from './dsr-notice-sender.service'
+import { DsrSellerExportRunner } from './dsr-seller-export.runner'
 
 // The public data request flow, worker side (Step 7.2-H1): the intake of a request and the sweep that closes the ones never confirmed. The database, the logger and the audit come from the platform modules of the worker.
 @Module({
@@ -33,6 +34,7 @@ import { DsrNoticeSender } from './dsr-notice-sender.service'
     DsrNoticeLedger,
     DsrNoticeSender,
     DsrExportRunner,
+    DsrSellerExportRunner,
     DsrDeadlineChecker
   ],
   exports: [
@@ -42,6 +44,7 @@ import { DsrNoticeSender } from './dsr-notice-sender.service'
     DsrNoticeLedger,
     DsrNoticeSender,
     DsrExportRunner,
+    DsrSellerExportRunner,
     DsrDeadlineChecker
   ]
 })
