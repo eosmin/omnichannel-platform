@@ -16,6 +16,7 @@ import {
   SvAddressKeys,
   SvCodePatterns,
   SvIdentityDocuments,
+  SvSellerIdentityKinds,
   SvLimits,
   SvProblemCodes
 } from './sv-constants'
@@ -176,14 +177,35 @@ export function missingForBusiness(receiver: FiscalReceiver): FiscalReceiverFiel
   return missing
 }
 
+// The kind of document of a seller as the DTE carries it (CAT-022). The purchase keeps the code of the annex 5 of the F-07 (1 NIT, 2 DUI, 3 other
+// document), which is translated; a code of CAT-022 itself (what the generic editor of the receiver of a queued document offers when a person
+// repairs it) is taken as it is, since the two lists never share a code (the annex has no zero in front, the catalog has two characters). Any
+// other code is null: it is never guessed, because a seller read as the wrong kind is a wrong document
+export function sellerIdentityKindOf(code: string | null | undefined): string | null {
+  if (code === null || code === undefined) return null
+  if (Object.hasOwn(SvSellerIdentityKinds, code)) return SvSellerIdentityKinds[code] ?? null
+  return isIdentityDocument(code) ? code : null
+}
+
+// The identity document of the seller of an invoice of an excluded subject: the code of the purchase is translated here, at the border of the
+// provider, and the number is read by the rules of the kind (14 or 9 digits, or what a person wrote for another document)
+export function sellerIdentityOf(
+  receiver: FiscalReceiver
+): { type: string; number: string } | null {
+  const kind = sellerIdentityKindOf(receiver.documentType)
+  return kind === null ? null : identityOf(receiver.taxId, kind)
+}
+
 // The fields the invoice of an excluded subject cannot be made without, that this seller lacks or has wrong. The seller is no taxpayer:
-// no registration number and no activity are asked, and the identity document is any the catalog of the authority knows (a national id, a
-// passport, a residence card), so a person without a tax number can be bought from.
+// no registration number and no activity are asked, and the identity document is one of the annex 5 (NIT, DUI, other) or any the catalog of the
+// authority knows (a passport, a residence card), so a person without a tax number can be bought from.
 export function missingForExcludedSubject(receiver: FiscalReceiver): FiscalReceiverField[] {
   const missing: FiscalReceiverField[] = []
   const wrong = new Set(receiverProblems(receiver).map(problem => problem.field))
   if (lacks(receiver.name) || wrong.has('name')) missing.push('name')
-  if (identityOf(receiver.taxId, receiver.documentType) === null) missing.push('taxId')
+  // The kind first, so the person is told to fix the field that is wrong: a kind the annex and the catalog lack, or none, is `documentType`
+  if (sellerIdentityKindOf(receiver.documentType) === null) missing.push('documentType')
+  else if (sellerIdentityOf(receiver) === null) missing.push('taxId')
   if (receiver.address === null || addressOf(receiver.address) === null) missing.push('address')
   return missing
 }
