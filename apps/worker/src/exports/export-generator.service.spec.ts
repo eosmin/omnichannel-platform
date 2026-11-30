@@ -103,6 +103,17 @@ describe('the permissions of the requester when the file of an export is finishe
     expect(t.storage.delete).not.toHaveBeenCalled()
   })
 
+  it('keeps with the file the version of the CSV format it was written in', async () => {
+    const t = build(
+      [membershipOf(Permissions.CUSTOMERS_EXPORT), membershipOf(Permissions.CUSTOMERS_EXPORT)],
+      () => Promise.resolve({ rowCount: 3 })
+    )
+    await t.generator.generate(STORE, EXPORT, false)
+    expect(t.updateMany).toHaveBeenCalledWith(
+      like({ data: like({ status: ExportStatus.READY, formatVersion: 1 }) })
+    )
+  })
+
   it('does not turn the row ready, and deletes the file, when the permission was revoked while the file was written', async () => {
     const t = build([membershipOf(Permissions.CUSTOMERS_EXPORT), null], () =>
       Promise.resolve({ rowCount: 3 })

@@ -46,6 +46,26 @@ describe('fetchExports', () => {
     expect(new Headers(init?.headers).get(TenantHeaders.STORE_ID)).toBe('store-1')
   })
 
+  it('reads the format of a CSV and the version it was written in, and takes a row without them for none', async () => {
+    const { client } = setup(
+      json(200, {
+        data: [
+          { ...row, id: 'e3', formatId: 'export_orders', formatVersion: 2 },
+          { ...row, id: 'e4', formatId: 7, formatVersion: 'x' },
+          row
+        ],
+        nextCursor: null,
+        hasMore: false
+      })
+    )
+    const page = await fetchExports(client, 'store-1', none, null)
+    expect(page.data.map(item => [item.formatId, item.formatVersion])).toEqual([
+      ['export_orders', 2],
+      [null, null],
+      [null, null]
+    ])
+  })
+
   it('sends the kind and the state the member narrowed to', async () => {
     const { client, fetchImpl } = setup(json(200, { data: [], nextCursor: null, hasMore: false }))
     await fetchExports(client, 'store-1', { type: 'media_zip', status: 'pending' }, null)

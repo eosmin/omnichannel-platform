@@ -42,7 +42,8 @@ const IDEMPOTENT = [
   ['20270223100000_fiscal_purchase_document.rollback.sql', 'fiscal_documents', 'purchase_id'],
   ['20270316100000_finance_sweep_refund_writeoff.rollback.sql', 'order_returns', 'refunded_at'],
   ['20270316100000_finance_sweep_refund_writeoff.rollback.sql', 'shipments', 'written_off_at'],
-  ['20270317100000_orders_paid_at.rollback.sql', 'orders', 'paid_at']
+  ['20270317100000_orders_paid_at.rollback.sql', 'orders', 'paid_at'],
+  ['20270324100000_exports_format_version.rollback.sql', 'exports', 'format_version']
 ] as const
 
 // The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away
@@ -1375,6 +1376,46 @@ describe('Rollbacks that are safe to run twice', () => {
             `SELECT 1 FROM finance_posting_failures WHERE id = 'rb-f2' AND dismissed_at IS NOT NULL`
           )
         ).toBe(1)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+  })
+
+  // The version of a file is the only place that says which columns it holds once a format has a second version: the rollback refuses then
+  // and leaves the column, and drops it while every file is still version 1 (or none)
+  describe('20270324100000_exports_format_version.rollback.sql', () => {
+    const sql = body('20270324100000_exports_format_version.rollback.sql')
+    const insert = async (id: string, version: number | null): Promise<void> => {
+      await client.query(
+        `INSERT INTO exports (id, store_id, requested_by, type, format, expires_at, format_version)
+         VALUES ($1, 'rb-store', 'rb-user', 'orders', 'csv', now() + interval '1 day', $2)`,
+        [id, version]
+      )
+    }
+
+    it('refuses while a file names a version above 1, and changes nothing', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await insert('rb-x2', 2)
+        await client.query('SAVEPOINT rollback_try')
+        await expect(client.query(sql)).rejects.toThrow(/holds a version above 1/)
+        await client.query('ROLLBACK TO SAVEPOINT rollback_try')
+        expect(await hasColumn('exports', 'format_version')).toBe(true)
+      } finally {
+        await client.query('ROLLBACK')
+      }
+    })
+
+    it('drops the column while every file is version 1 or has none', async () => {
+      await client.query('BEGIN')
+      try {
+        await client.query('SET LOCAL session_replication_role = replica')
+        await insert('rb-x3', 1)
+        await insert('rb-x4', null)
+        await client.query(sql)
+        expect(await hasColumn('exports', 'format_version')).toBe(false)
       } finally {
         await client.query('ROLLBACK')
       }
