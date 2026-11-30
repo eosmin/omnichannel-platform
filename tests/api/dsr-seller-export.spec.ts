@@ -80,6 +80,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
   const deleted: string[] = []
   let puts = 0
   let failDelete = false
+  const failKeys = new Set<string>()
   // The bucket is a fake held in memory: the worker and the api (the link of the reviewer) read the same one
   const storage = {
     put: (key: string, body: Buffer) => {
@@ -103,7 +104,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
       return Promise.resolve(object === undefined ? null : { contentLength: object.length })
     },
     delete: (key: string) => {
-      if (failDelete) return Promise.reject(new Error('the bucket refused'))
+      if (failDelete || failKeys.has(key)) return Promise.reject(new Error('the bucket refused'))
       deleted.push(key)
       objects.delete(key)
       return Promise.resolve()
@@ -156,6 +157,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
     deleted.length = 0
     puts = 0
     failDelete = false
+    failKeys.clear()
     logger.error.mockClear()
     emailsOf(app).clear()
   })
@@ -583,7 +585,7 @@ describe('The export of the data of a seller of purchases from an excluded subje
       expect((await rowOf(id)).exportAttempts).toBe(0)
     })
 
-    it('leaves alone a live request with tries, one of another organization, and one of another kind', async () => {
+    it('leaves alone a live request with tries and one of another organization', async () => {
       const number = freshNumber()
       await purchaseOf(ctx.orgA.id, number)
       // Live: approved, a try recorded inside its lease, its object is the try in flight's
@@ -610,6 +612,75 @@ describe('The export of the data of a seller of purchases from an excluded subje
       expect(objects.has(foreignKey)).toBe(true)
       expect((await rowOf(live)).exportAttempts).toBe(1)
       expect((await rowOf(foreign)).exportAttempts).toBe(1)
+    })
+
+    it('does not touch the tries of a customer request that was rejected (the column is the same one)', async () => {
+      const id = randomUUID()
+      await owner.dataSubjectRequest.create({
+        data: {
+          id,
+          organizationId: ctx.orgA.id,
+          storeId: ctx.storeA.id,
+          type: DsrType.ACCESS,
+          status: DsrStatus.REJECTED,
+          subjectType: 'customer',
+          verifiedAt: new Date(),
+          deadlineAt: new Date(Date.now() + 30 * DAY_MS),
+          exportAttempts: 2
+        }
+      })
+      await sweep()
+      expect((await rowOf(id)).exportAttempts).toBe(2)
+      expect(
+        await owner.auditLog.count({
+          where: { action: AuditAction.DSR_EXPORT_PURGED, resourceId: id }
+        })
+      ).toBe(0)
+    })
+
+    it('only looks at a rejected request that tried and left nothing: the count goes to 0, one audit says nothing was found, and it is not a purge', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      const id = await approvedRequest(number)
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { exportAttempts: 2, status: DsrStatus.REJECTED, sellerDocumentHash: null }
+      })
+      expect(await sweep()).toMatchObject({ purged: 0 })
+      expect((await rowOf(id)).exportAttempts).toBe(0)
+      const [entry] = await waitForAuditEntries(owner, {
+        action: AuditAction.DSR_EXPORT_PURGED,
+        resourceId: id
+      })
+      expect(entry?.metadata).toEqual({
+        type: DsrType.EXCLUDED_SUBJECT_SELLER,
+        orphan: 'checked',
+        objects: 0
+      })
+    })
+
+    it('keeps the key of the file when the delete of ANOTHER try fails, and tries again the next night', async () => {
+      const number = freshNumber()
+      await purchaseOf(ctx.orgA.id, number)
+      const id = await approvedRequest(number)
+      expect(await sweep()).toMatchObject({ exported: 1 })
+      const kept = (await rowOf(id)).resultKey ?? ''
+      const late = StorageKeys.dsrSellerExport(id, 3)
+      objects.set(late, Buffer.from('the zip of a hung try'))
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { resultExpiresAt: new Date(Date.now() - 1000) }
+      })
+      // Only the late key is refused. The file of the request is deleted first, so for one night the row names an object that is not there: the
+      // download answers 409 for that (it asks the bucket before it hands anything over)
+      failKeys.add(late)
+      expect(await sweep()).toMatchObject({ purged: 0 })
+      expect((await rowOf(id)).resultKey).toBe(kept)
+      expect(objects.has(late)).toBe(true)
+      failKeys.clear()
+      expect(await sweep()).toMatchObject({ purged: 1 })
+      expect((await rowOf(id)).resultKey).toBeNull()
+      expect(objects.has(late)).toBe(false)
     })
 
     it('returns a request that spent every try without ending, with no approvals, and deletes the object a dead try may have left', async () => {
