@@ -218,7 +218,11 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
         expect(direct.code).toBe(INTEGRITY_VIOLATION)
         await client.query('ROLLBACK')
         await client.query('BEGIN')
-        await client.query("SELECT set_config('app.fiscal_abandon', 'on', true)")
+        // The context is local to the transaction: it is set again, so the row is visible when row level security is on
+        await client.query(
+          "SELECT set_config('app.organization_ids', $1, true), set_config('app.store_ids', $2, true), set_config('app.fiscal_abandon', 'on', true)",
+          [ctx.orgA.id, ctx.storeA.id]
+        )
         const byHand = await failure(() =>
           client.query("UPDATE fiscal_documents SET status = 'abandoned' WHERE id = $1", [id])
         )
