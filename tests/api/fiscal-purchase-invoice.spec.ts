@@ -335,6 +335,71 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
     })
   })
 
+  // The seller of the invoice is the record's: the annex 5 reads the record, so the document may never say another name, kind or number
+  describe('the seller of a queued invoice', () => {
+    const patch = (id: string, body: Record<string, unknown>) =>
+      asAdminA().patch(ApiRoutes.fiscal.documents.receiver(id)).send(body)
+    const queued = async () => {
+      const made = (await issue(ctx.adminA, ctx.storeA, await record())).body as DocumentBody
+      return made.data.id
+    }
+    const storedBytes = async (id: string) =>
+      Buffer.from(
+        (await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })).receiverEncrypted
+      )
+
+    it.each([
+      ['name', { name: 'Otra Persona' }],
+      ['taxId', { taxId: '06140101011011' }],
+      ['documentType', { documentType: '13' }],
+      [
+        'the three together with the address',
+        { name: 'X', taxId: '1', documentType: '2', address: SELLER_ADDRESS }
+      ]
+    ])(
+      'refuses to change the seller (%s) with its reason, and leaves the document as it was',
+      async (_label, body) => {
+        const id = await queued()
+        const before = await storedBytes(id)
+        const refused = await patch(id, body)
+        expect(refused.status).toBe(CONFLICT)
+        expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+        expect((await storedBytes(id)).equals(before)).toBe(true)
+        const entries = await owner.auditLog.count({
+          where: { resourceId: id, action: AuditAction.FISCAL_DOCUMENT_RECEIVER_CHANGED }
+        })
+        expect(entries).toBe(0)
+      }
+    )
+
+    it('refuses a change that sends the seller as null as well', async () => {
+      const id = await queued()
+      const refused = await patch(id, { name: null })
+      expect(refused.status).toBe(CONFLICT)
+      expect(errorOf(refused).metadata?.reason).toBe(FiscalConflictReasons.PURCHASE_SELLER_FIXED)
+    })
+
+    it('still changes what the person chose when the invoice was made: the address, the email and the phone', async () => {
+      const id = await queued()
+      const changed = await patch(id, {
+        email: 'nueva@example.com',
+        phone: '70001111',
+        address: { ...SELLER_ADDRESS, complement: 'Otra calle 9' }
+      })
+      expect(changed.status).toBe(OK)
+      const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
+      const stored = app
+        .get(CredentialCipher)
+        .open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgA.id, row.id))
+      expect(stored).toMatchObject({
+        name: SELLER.name,
+        email: 'nueva@example.com',
+        phone: '70001111',
+        address: { complement: 'Otra calle 9' }
+      })
+    })
+  })
+
   describe('who can make it and who can see it', () => {
     it('needs both permissions: the fiscal one to issue and the one that opens the record of a natural person', async () => {
       const purchaseId = await record()

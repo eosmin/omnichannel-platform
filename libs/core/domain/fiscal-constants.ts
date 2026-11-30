@@ -742,6 +742,8 @@ export const FiscalConflictReasons = {
   DELIVERY_FILES_EXIST: 'delivery_files_exist',
   // The receiver of a credit note is the one of the document it cancels: it is fixed there
   CREDIT_NOTE_RECEIVER: 'credit_note_receiver',
+  // The seller of a purchase document is the one of its record: the name, the kind and the number of the document are fixed there
+  PURCHASE_SELLER_FIXED: 'purchase_seller_fixed',
   // The sealed receiver cannot be read and the change does not carry the whole receiver: it would be merged over nothing and drop what
   // was stored (the tax id first)
   RECEIVER_UNREADABLE: 'receiver_unreadable',
