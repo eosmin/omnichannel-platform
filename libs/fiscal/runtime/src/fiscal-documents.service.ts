@@ -3270,10 +3270,13 @@ export class FiscalDocumentsService {
     const payload =
       doc.builtPayloadEncrypted === null
         ? null
-        : this.openCredentials(doc.builtPayloadEncrypted, SealedValueKind.BUILT_PAYLOAD, {
-            documentId: doc.id
-          })
-    if (credentials === null || payload === null) {
+        : this.openCredentials(
+            doc.builtPayloadEncrypted,
+            SealedValueKind.BUILT_PAYLOAD,
+            { documentId: doc.id },
+            fiscalDocumentPayloadAad(organizationId, doc.id)
+          )
+    if (credentials === null || payload === null || payload['unreadable'] === true) {
       throw conflict(
         FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
         'the invoice cannot be asked about'
