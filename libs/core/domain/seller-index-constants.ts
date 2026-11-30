@@ -30,3 +30,14 @@ export type SellerIndexOutcome = (typeof SellerIndexOutcome)[keyof typeof Seller
 // The failure codes of a row that cannot be indexed (counts and log lines name these, never a value): the seal that no key opens carries the code of
 // the cipher; the other is ours (a seal that opens to something that is no document number)
 export const SELLER_INDEX_UNREADABLE = 'seller_unreadable'
+
+// The nightly erasure of the sellers whose retention ended (DSR-seller PR 3), run by the job of the index of each organization
+export const SellerRetentionErase = {
+  // Hashes asked per page of the due list
+  PAGE_SIZE: 100,
+  // The most hashes one run of one organization decides: the next night reaches the rest (the list is ordered, the cursor starts again)
+  MAX_HASHES_PER_RUN: 2000,
+  // The limits of the context of the organization of ONE unit of work (a page, a hash)
+  CONTEXT_MAX_WAIT_MS: 10_000,
+  CONTEXT_TIMEOUT_MS: 30_000
+} as const

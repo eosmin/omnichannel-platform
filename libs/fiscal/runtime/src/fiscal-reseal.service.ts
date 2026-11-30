@@ -319,7 +319,8 @@ export class FiscalResealService {
       }
       case SealedValueKind.EXCLUDED_SELLER: {
         const rows = await client.excludedSubjectPurchase.findMany({
-          where: { organizationId, ...cursor },
+          // An erased seller has an empty value: there is nothing to re-seal
+          where: { organizationId, sellerErasedAt: null, ...cursor },
           select: { id: true, sellerEncrypted: true },
           orderBy: { id: 'asc' },
           take

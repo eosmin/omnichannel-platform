@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 
 import type { INestApplication } from '@nestjs/common'
+import pg from 'pg'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
 import { CredentialCipher, fiscalDocumentReceiverAad } from '@platform/core/crypto'
 import { DatabaseNull } from '@platform/core/database'
-import type { OwnerClient } from '@platform/core/database-testing'
+import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
   FiscalDocumentKind,
@@ -185,6 +186,35 @@ describe('The invoice of an excluded subject replaced before its invalidation', 
       expect(
         await owner.fiscalDocument.count({ where: { replacesDocumentId: other.documentId } })
       ).toBe(1)
+    })
+
+    it('refuses to replace the invoice of a purchase whose seller was erased after the retention, and makes nothing', async () => {
+      const original = await accepted()
+      // What the erasure leaves (the function of the nightly run does it for a seller of old records): done by hand, with the guard off for this alone
+      // One transaction: the guard is off inside it and on again before the commit, so no other suite ever sees the table unguarded
+      const hand = new pg.Client({ connectionString: connectionUrls().owner })
+      await hand.connect()
+      try {
+        await hand.query('BEGIN')
+        await hand.query('ALTER TABLE excluded_subject_purchases DISABLE TRIGGER USER')
+        await hand.query(
+          "UPDATE excluded_subject_purchases SET seller_encrypted = decode('', 'hex'), seller_document_hash = NULL, seller_erased_at = now() AT TIME ZONE 'UTC' WHERE id = $1",
+          [original.purchaseId]
+        )
+        await hand.query('ALTER TABLE excluded_subject_purchases ENABLE TRIGGER USER')
+        await hand.query('COMMIT')
+      } catch (error) {
+        await hand.query('ROLLBACK').catch(() => undefined)
+        throw error
+      } finally {
+        await hand.end()
+      }
+      const answer = await replaceOf(original.documentId)
+      expect(answer.status).toBe(CONFLICT)
+      expect(reasonOf(answer)).toBe(FiscalConflictReasons.PURCHASE_SELLER_ERASED)
+      expect(await owner.fiscalDocument.count({ where: { purchaseId: original.purchaseId } })).toBe(
+        1
+      )
     })
 
     it('refuses an invoice the authority does not have yet, and makes nothing', async () => {

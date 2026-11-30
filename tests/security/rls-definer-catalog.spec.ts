@@ -85,6 +85,9 @@ const DEFINER_FUNCTIONS: Readonly<Record<string, readonly string[] | typeof TRIG
   fiscal_reseal_excluded_subject: [WORKER],
   // Sets the blind index of the seller of one purchase from an excluded subject by compare-and-swap, through the same door (Step 7.2)
   fiscal_index_excluded_subject: [WORKER],
+  // The erasure of the seller when the retention of their purchases ends, and the cheap list of the due ones (DSR-seller PR 3)
+  fiscal_erase_seller_after_retention: [WORKER],
+  fiscal_seller_erase_due_hashes: [WORKER],
   // The marks of the sellers the nightly index cannot read (DSR-seller PR 2a): the worker flags and claims the alert of the day, the api settles
   fiscal_flag_unreadable_seller: [WORKER],
   fiscal_settle_unreadable_seller: [APP],

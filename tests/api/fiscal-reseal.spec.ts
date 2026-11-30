@@ -748,7 +748,12 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     // The ones that only READ, apart so the list above stays pure: `guard_excluded_subject_void_live_invoice` (a trigger on the voids of the
     // records of the purchases from an excluded subject) names `fiscal_documents` to look for an invoice `14` that is not voided, reading only
     // `kind`, `status`, `purchase_id` and `organization_id`; it never writes in it, and it holds no `UPDATE` of its own to give to the door
-    const READERS = ['guard_excluded_subject_void_live_invoice']
+    // `fiscal_erase_seller_after_retention` and `fiscal_seller_erase_due_hashes` (DSR-seller PR 3) read `status`, `issued_at`, `created_at`, `voided_at`, `void_event_code`, `void_claim_key` and `purchase_id` to decide whether the retention of a seller ended; it writes only the purchase
+    const READERS = [
+      'fiscal_erase_seller_after_retention',
+      'fiscal_seller_erase_due_hashes',
+      'guard_excluded_subject_void_live_invoice'
+    ]
     const EXPECTED = [...WRITERS, ...READERS].sort()
 
     it.each([

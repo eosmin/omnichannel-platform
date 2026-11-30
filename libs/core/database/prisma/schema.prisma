@@ -3042,24 +3042,25 @@ model PurchaseReceiptDocument {
 // excluded subject the buyer issues. Immutable (a trigger and a revoked UPDATE and DELETE, migration 20270215100000): the source of the annex of
 // the monthly return that declares it. `incomeTaxWithheldCents` has no default on purpose: the service states it every time, from the concepts.
 model ExcludedSubjectPurchase {
-  id                     String   @id @default(uuid())
-  organizationId         String   @map("organization_id")
-  clientKey              String   @map("client_key")
-  purchasedOn            DateTime @map("purchased_on") @db.Date
-  sellerDocumentType     String   @map("seller_document_type")
-  sellerEncrypted        Bytes    @map("seller_encrypted") // the number of the identity document and the name, sealed with the platform key
-  sellerDocumentHash     String?  @map("seller_document_hash") // `<key id>:<HMAC>` of the document (the blind index of SELLER_INDEX_KEY); NULL until the sweep makes it
-  documentSeries         String?  @map("document_series")
-  generationCode         String?  @map("generation_code")
-  amountCents            Int      @map("amount_cents")
-  vatWithheldCents       Int      @map("vat_withheld_cents")
-  incomeTaxWithheldCents Int      @map("income_tax_withheld_cents")
-  operationType          String   @map("operation_type")
-  expenseClass           String   @map("expense_class")
+  id                     String    @id @default(uuid())
+  organizationId         String    @map("organization_id")
+  clientKey              String    @map("client_key")
+  purchasedOn            DateTime  @map("purchased_on") @db.Date
+  sellerDocumentType     String    @map("seller_document_type")
+  sellerEncrypted        Bytes     @map("seller_encrypted") // the number of the identity document and the name, sealed with the platform key
+  sellerDocumentHash     String?   @map("seller_document_hash") // `<key id>:<HMAC>` of the document (the blind index of SELLER_INDEX_KEY); NULL until the sweep makes it
+  sellerErasedAt         DateTime? @map("seller_erased_at") // set, with an empty `sellerEncrypted` and no hash, when the retention of the seller ended and the erasure ran (DSR-seller PR 3); only the SECURITY DEFINER function sets it
+  documentSeries         String?   @map("document_series")
+  generationCode         String?   @map("generation_code")
+  amountCents            Int       @map("amount_cents")
+  vatWithheldCents       Int       @map("vat_withheld_cents")
+  incomeTaxWithheldCents Int       @map("income_tax_withheld_cents")
+  operationType          String    @map("operation_type")
+  expenseClass           String    @map("expense_class")
   sector                 String
-  costType               String   @map("cost_type")
-  createdBy              String   @map("created_by")
-  createdAt              DateTime @default(now()) @map("created_at")
+  costType               String    @map("cost_type")
+  createdBy              String    @map("created_by")
+  createdAt              DateTime  @default(now()) @map("created_at")
 
   organization Organization                    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   lines        ExcludedSubjectPurchaseLine[]

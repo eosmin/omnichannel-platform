@@ -707,6 +707,8 @@ export const FiscalConflictReasons = {
   PURCHASE_DOCUMENT_UNSUPPORTED: 'purchase_document_unsupported',
   // The seller of the record cannot be read (the key that sealed it does not open it): nothing is made from it
   PURCHASE_SELLER_UNREADABLE: 'purchase_seller_unreadable',
+  // The seller of the purchase was erased when its retention ended: no document is made for it any more (DSR-seller PR 3)
+  PURCHASE_SELLER_ERASED: 'purchase_seller_erased',
   // A document refused inside a lot of a contingency is made again only once its lot is finished (the lot is asked about with the documents it was sent with)
   BATCH_NOT_FINISHED: 'batch_not_finished',
   // An annex of the organization is being made: one at a time (the file is made in memory and its construction is not short)

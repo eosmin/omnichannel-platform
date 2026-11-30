@@ -45,6 +45,7 @@ const SELECT = {
   purchasedOn: true,
   sellerDocumentType: true,
   sellerEncrypted: true,
+  sellerErasedAt: true,
   documentSeries: true,
   generationCode: true,
   amountCents: true,
@@ -155,7 +156,10 @@ export class ExcludedSubjectPurchasesService {
     id: string
     organizationId: string
     sellerEncrypted: Uint8Array
+    sellerErasedAt: Date | null
   }): Seller | null {
+    // An erased seller (the retention ended, DSR-seller PR 3) has no mask and no error: the purchase stays, the person is gone
+    if (row.sellerErasedAt !== null) return null
     try {
       const opened = this.cipher.openRotating(
         row.sellerEncrypted,

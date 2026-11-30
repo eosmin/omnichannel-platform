@@ -594,6 +594,7 @@ export class FiscalDocumentsService {
             id: true,
             sellerDocumentType: true,
             sellerEncrypted: true,
+            sellerErasedAt: true,
             documentSeries: true,
             generationCode: true,
             amountCents: true,
@@ -643,6 +644,14 @@ export class FiscalDocumentsService {
             ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
             'the withholding of the purchase is more than its amount',
             HttpStatusCodes.CONFLICT
+          )
+        }
+        if (purchase.sellerErasedAt !== null) {
+          throw new PlatformException(
+            ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+            'the seller of the purchase was erased when its retention ended',
+            HttpStatusCodes.CONFLICT,
+            { reason: FiscalConflictReasons.PURCHASE_SELLER_ERASED }
           )
         }
         const seller = this.openedPurchaseSeller(
@@ -850,6 +859,19 @@ export class FiscalDocumentsService {
           'the record was voided: no invoice is made from it',
           HttpStatusCodes.CONFLICT,
           { reason: FiscalConflictReasons.PURCHASE_RECORD_VOIDED }
+        )
+      }
+      // A seller erased when the retention ended has nothing left to copy: the substitute would bring the sealed seller of the original back
+      const erasure = await tx.excludedSubjectPurchase.findFirst({
+        where: { id: purchaseId, organizationId },
+        select: { sellerErasedAt: true }
+      })
+      if (erasure?.sellerErasedAt != null) {
+        throw new PlatformException(
+          ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
+          'the seller of the purchase was erased when its retention ended',
+          HttpStatusCodes.CONFLICT,
+          { reason: FiscalConflictReasons.PURCHASE_SELLER_ERASED }
         )
       }
       const issuer = await tx.fiscalIssuer.findUnique({ where: { organizationId } })
