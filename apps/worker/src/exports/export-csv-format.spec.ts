@@ -13,6 +13,7 @@ import { ExportTypes } from '@platform/core/queues'
 import { AUDIT_LOG_COLUMNS } from './audit-log-export.source'
 import { CONVERSATION_COLUMNS } from './conversations-export.source'
 import { CUSTOMER_COLUMNS } from './customers-export.source'
+import { csvFormatVersionWritten } from './export-generator.service'
 import { ORDER_COLUMNS } from './orders-export.source'
 
 // The CSVs of the worker go to the bucket and are downloaded by a signed URL: their format and version are kept on the row of the export
@@ -112,6 +113,20 @@ describe('the version of the format of a CSV of the worker', () => {
       expect(CsvFormatHistory[format]).toHaveLength(1)
     }
   )
+
+  it.each(WORKER_FORMATS)('writes the current version of %s on a CSV file', format => {
+    const type = Object.entries(CsvFormatOfExportType).find(([, id]) => id === format)?.[0] ?? ''
+
+    expect(csvFormatVersionWritten(type, 'csv')).toBe(currentCsvFormatVersion(format))
+  })
+
+  it('writes no version for a file that is not a CSV, a kind with no CSV format, or a name of the prototype', () => {
+    expect(csvFormatVersionWritten(ExportTypes.ORDERS, 'excel')).toBeNull()
+    expect(csvFormatVersionWritten(ExportTypes.ORDERS, 'zip')).toBeNull()
+    expect(csvFormatVersionWritten(ExportTypes.MEDIA_ZIP, 'zip')).toBeNull()
+    expect(csvFormatVersionWritten(ExportTypes.MEDIA_ZIP, 'csv')).toBeNull()
+    expect(csvFormatVersionWritten('constructor', 'csv')).toBeNull()
+  })
 
   it.each(WORKER_FORMATS)('writes the header of %s as it did before the versions', format => {
     // The names, in their order, after the mark of a spreadsheet

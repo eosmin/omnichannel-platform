@@ -26,7 +26,14 @@ import { InjectMetric } from '@platform/core/metrics-module'
 
 export interface BooksReconcileReport {
   carrierReceivable: { connectionId: string; differenceCents: number }[]
-  counts: Record<Exclude<BooksFindingKind, BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE>, number>
+  // The paid orders with no entry are counted by their own check (`PaidOrdersReconciler`), not here
+  counts: Record<
+    Exclude<
+      BooksFindingKind,
+      BooksFindingKind.CARRIER_RECEIVABLE_DIFFERENCE | BooksFindingKind.PAID_ORDER_WITHOUT_ENTRY
+    >,
+    number
+  >
 }
 
 const NOT_COMPARABLE = Symbol('not comparable')

@@ -122,7 +122,9 @@ export enum BooksFindingKind {
   FISCAL_DOCUMENTS_QUEUED = 'fiscal_documents_queued',
   FISCAL_DOCUMENTS_REJECTED = 'fiscal_documents_rejected',
   // Credit notes of a whole order (no return row) whose order has no return at all
-  CREDIT_NOTE_WITHOUT_RETURN = 'credit_note_without_return'
+  CREDIT_NOTE_WITHOUT_RETURN = 'credit_note_without_return',
+  // Orders paid in full (not cash on delivery, not cancelled) with no `paid_at` and no entry of the advance (E1): the sweep never reads them
+  PAID_ORDER_WITHOUT_ENTRY = 'paid_order_without_entry'
 }
 
 export const FinancePostingLimits = {

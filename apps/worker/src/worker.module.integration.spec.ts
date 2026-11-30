@@ -10,6 +10,7 @@ import { BooksReconciler } from './finance/books-reconciler.service'
 import { FinanceChainChecker } from './finance/finance-chain-checker.service'
 import { FinanceReconciler } from './finance/finance-reconciler.service'
 import { FiscalReconciler } from './finance/fiscal-reconciler.service'
+import { PaidOrdersReconciler } from './finance/paid-orders-reconciler.service'
 import { InvitationEmailDelivery } from './invitations/invitation-email-delivery.service'
 import { AnalyticsProcessor } from './processors/analytics.processor'
 import { AuthEmailProcessor } from './processors/auth-email.processor'
@@ -42,6 +43,9 @@ describe('WorkerModule', () => {
     expect(moduleRef.get(FinanceReconciler, { strict: false })).toBeInstanceOf(FinanceReconciler)
     // The read-only checks of the books need the gauge of the findings: built with it, or the daily job would fail
     expect(moduleRef.get(BooksReconciler, { strict: false })).toBeInstanceOf(BooksReconciler)
+    expect(moduleRef.get(PaidOrdersReconciler, { strict: false })).toBeInstanceOf(
+      PaidOrdersReconciler
+    )
     // The weekly check of the chain needs the monitor of the books and its gauge: built with them, or the worker would not start
     expect(moduleRef.get(FinanceChainChecker, { strict: false })).toBeInstanceOf(
       FinanceChainChecker

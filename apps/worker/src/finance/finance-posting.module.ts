@@ -9,6 +9,7 @@ import { FinanceChainChecker } from './finance-chain-checker.service'
 import { FinanceReconciler } from './finance-reconciler.service'
 import { FiscalReconciler } from './fiscal-reconciler.service'
 import { FiscalResealer } from './fiscal-resealer.service'
+import { PaidOrdersReconciler } from './paid-orders-reconciler.service'
 
 // The automatic entries of the books (TDD_18 §6.1): the processor of the heavy queue posts one event of one source through the
 // posting service. The database, the event bus and the logger are the global modules of the worker.
@@ -17,6 +18,7 @@ import { FiscalResealer } from './fiscal-resealer.service'
   imports: [LedgerModule, QueuesPlatformModule, FiscalRuntimeModule],
   providers: [
     BooksReconciler,
+    PaidOrdersReconciler,
     FinanceReconciler,
     FinanceChainChecker,
     FiscalReconciler,
@@ -25,6 +27,7 @@ import { FiscalResealer } from './fiscal-resealer.service'
   exports: [
     LedgerModule,
     BooksReconciler,
+    PaidOrdersReconciler,
     FinanceReconciler,
     FinanceChainChecker,
     FiscalReconciler,

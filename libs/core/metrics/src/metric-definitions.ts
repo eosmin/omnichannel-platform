@@ -114,7 +114,7 @@ export const MetricDefinitions: Record<MetricName, MetricDefinition> = {
   },
   [MetricNames.FINANCE_BOOKS_FINDINGS]: {
     kind: 'gauge',
-    help: 'What the last daily read-only check of the books counted, by kind: carriers (not cents) whose receivable differs from their open guides, statement lines with no match, fiscal documents queued or rejected, credit notes with no return',
+    help: 'What the last daily read-only check of the books counted, by kind: carriers (not cents) whose receivable differs from their open guides, statement lines with no match, fiscal documents queued or rejected, credit notes with no return, paid orders with no entry of the advance',
     labels: ['organization_id', 'kind']
   },
   [MetricNames.FINANCE_CHAIN_BREAKS]: {

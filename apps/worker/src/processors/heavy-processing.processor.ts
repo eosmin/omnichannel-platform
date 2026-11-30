@@ -62,6 +62,7 @@ import { FinanceChainChecker } from '../finance/finance-chain-checker.service'
 import { FinanceReconciler } from '../finance/finance-reconciler.service'
 import { FiscalReconciler } from '../finance/fiscal-reconciler.service'
 import { FiscalResealer } from '../finance/fiscal-resealer.service'
+import { PaidOrdersReconciler } from '../finance/paid-orders-reconciler.service'
 import { InventoryReconciler } from '../inventory/inventory-reconciler.service'
 import { InboundMediaFetcher } from '../media/inbound-media-fetcher.service'
 import { MediaPipeline } from '../media/media-pipeline.service'
@@ -283,6 +284,7 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
     private readonly financePosting: FinancePostingService,
     private readonly financeReconciler: FinanceReconciler,
     private readonly booksReconciler: BooksReconciler,
+    private readonly paidOrdersReconciler: PaidOrdersReconciler,
     private readonly financeChain: FinanceChainChecker,
     private readonly fiscalReconciler: FiscalReconciler,
     private readonly fiscalResealer: FiscalResealer,
@@ -321,12 +323,13 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       if (!reconcile.success) {
         throw new JobRejectedError('the finance reconcile job does not fit its schema')
       }
-      // The two checks do not hide each other: each runs whatever the other did, and the first failure rejects the job so the queue asks
+      // The checks do not hide each other: each runs whatever the others did, and the first failure rejects the job so the queue asks
       // again (both are idempotent)
       const failures: Error[] = []
       for (const check of [
         this.financeReconciler,
         this.booksReconciler,
+        this.paidOrdersReconciler,
         this.fiscalReconciler,
         this.fiscalResealer
       ]) {
@@ -343,7 +346,7 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       if (failures.length > 1) {
         throw new AggregateError(
           failures,
-          'the checks of the books, of its read-only findings, of the fiscal documents and of the key failed'
+          'the checks of the books, of its read-only findings, of the paid orders, of the fiscal documents and of the key failed'
         )
       }
       return
