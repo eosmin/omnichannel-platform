@@ -37,6 +37,9 @@ export const MetricNames = {
   // 1 while the last weekly check of the hash chain found the journal altered, 0 once a check passes again (a gauge, like the one above,
   // so an alert clears itself when the books are sound again)
   FINANCE_CHAIN_BREAKS: 'platform_finance_chain_breaks',
+  // What the read-only checks of the books count now, by kind (carrier receivable against open guides, statement lines with no match, fiscal
+  // documents queued or rejected, credit notes with no return): a gauge, so it goes back to zero when a person fixes them
+  FINANCE_BOOKS_FINDINGS: 'platform_finance_books_findings',
 
   // Shipping (TDD_17 §3); labels of the carrier errors: carrier, code
   SHIPMENTS_CREATED_TOTAL: 'platform_shipments_created_total',

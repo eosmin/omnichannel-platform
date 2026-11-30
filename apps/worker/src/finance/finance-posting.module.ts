@@ -4,6 +4,7 @@ import { LedgerModule } from '@platform/core/finance-ledger'
 import { QueuesPlatformModule } from '@platform/core/http'
 import { FiscalRuntimeModule } from '@platform/fiscal/runtime'
 
+import { BooksReconciler } from './books-reconciler.service'
 import { FinanceChainChecker } from './finance-chain-checker.service'
 import { FinanceReconciler } from './finance-reconciler.service'
 import { FiscalReconciler } from './fiscal-reconciler.service'
@@ -14,7 +15,20 @@ import { FiscalResealer } from './fiscal-resealer.service'
 @Module({
   // The queues: the daily check asks the heavy queue for the posting jobs it finds
   imports: [LedgerModule, QueuesPlatformModule, FiscalRuntimeModule],
-  providers: [FinanceReconciler, FinanceChainChecker, FiscalReconciler, FiscalResealer],
-  exports: [LedgerModule, FinanceReconciler, FinanceChainChecker, FiscalReconciler, FiscalResealer]
+  providers: [
+    BooksReconciler,
+    FinanceReconciler,
+    FinanceChainChecker,
+    FiscalReconciler,
+    FiscalResealer
+  ],
+  exports: [
+    LedgerModule,
+    BooksReconciler,
+    FinanceReconciler,
+    FinanceChainChecker,
+    FiscalReconciler,
+    FiscalResealer
+  ]
 })
 export class FinancePostingWorkerModule {}

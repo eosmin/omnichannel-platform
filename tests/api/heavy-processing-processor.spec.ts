@@ -25,6 +25,7 @@ describe('HeavyProcessingProcessor', () => {
   const handleDsrIntake = jest.fn().mockResolvedValue('created')
   const postFinance = jest.fn().mockResolvedValue({ outcome: 'posted' })
   const reconcileFinance = jest.fn().mockResolvedValue(undefined)
+  const reconcileBooks = jest.fn().mockResolvedValue(undefined)
   const reconcileFiscal = jest.fn().mockResolvedValue(undefined)
   const resealFiscal = jest.fn().mockResolvedValue(undefined)
   const resealCredentials = jest.fn().mockResolvedValue(undefined)
@@ -59,6 +60,7 @@ describe('HeavyProcessingProcessor', () => {
     { handle: handleDsrIntake } as never, // the intake of a public data request: what it is handed is what is tested
     { post: postFinance } as never, // the automatic entries of the books: what it is handed is what is tested
     { reconcile: reconcileFinance } as never, // the daily check of the books: what it is handed is what is tested
+    { reconcile: reconcileBooks } as never, // the read-only checks of the books: what it is handed is what is tested
     { check: checkChain } as never, // the weekly check of the chain: what it is handed is what is tested
     { reconcile: reconcileFiscal } as never, // the daily check of the fiscal documents: what it is handed is what is tested
     { reconcile: resealFiscal } as never, // the re-seal of a rotation of the key: what it is handed is what is tested
@@ -411,6 +413,18 @@ describe('HeavyProcessingProcessor', () => {
       await expect(reconcile({ organizationId: ORG_ID })).rejects.toThrow(
         'values were not sealed again'
       )
+    })
+
+    it('hands the organization to the read-only checks of the books, and a failure of theirs does not hide the other checks', async () => {
+      reconcileBooks.mockClear()
+      reconcileFinance.mockClear()
+      reconcileFiscal.mockClear()
+      await reconcile({ organizationId: ORG_ID })
+      expect(reconcileBooks).toHaveBeenCalledWith(ORG_ID)
+      reconcileBooks.mockRejectedValueOnce(new Error('the read blinked'))
+      await expect(reconcile({ organizationId: ORG_ID })).rejects.toThrow('the read blinked')
+      expect(reconcileFinance).toHaveBeenCalledTimes(2)
+      expect(reconcileFiscal).toHaveBeenCalledTimes(2)
     })
 
     it('checks the fiscal documents even when the books failed, and rejects the job so the queue asks again', async () => {

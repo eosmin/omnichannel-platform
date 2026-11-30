@@ -111,6 +111,20 @@ export const FinanceSweepLimits = {
   JOB_BACKOFF_MS: 60_000
 } as const
 
+// What the read-only checks of the books count (4B.8b-2c, TDD_18 §5.1): the label `kind` of the gauge of findings. A check only counts; a
+// person decides.
+export enum BooksFindingKind {
+  // Carriers whose receivable in the books is not what their open cash-on-delivery guides add up to
+  CARRIER_RECEIVABLE_DIFFERENCE = 'carrier_receivable_difference',
+  // Lines of a bank statement with no confirmed match
+  CASH_UNRECONCILED_LINES = 'cash_unreconciled_lines',
+  // Fiscal documents still queued, and rejected ones, that a close would leave behind
+  FISCAL_DOCUMENTS_QUEUED = 'fiscal_documents_queued',
+  FISCAL_DOCUMENTS_REJECTED = 'fiscal_documents_rejected',
+  // Credit notes of a whole order (no return row) whose order has no return at all
+  CREDIT_NOTE_WITHOUT_RETURN = 'credit_note_without_return'
+}
+
 export const FinancePostingLimits = {
   // Attempts of the queue for an error of the INFRASTRUCTURE (the database was down); a failure of the books is never retried by the queue
   MAX_ATTEMPTS: 5,
