@@ -1,7 +1,7 @@
 import type { PinoLogger } from 'nestjs-pino'
 
 import { type CredentialCipher, failureOf } from '@platform/core/crypto'
-import { SealedOpenLog, type SealedValueKind } from '@platform/core/domain'
+import { SealedOpenLog, SealedValueKind } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
 
 // The ids a log line names to find the row (never a value of it)
@@ -13,6 +13,17 @@ export interface SealedRef {
   contingencyId?: string
   batchId?: string
 }
+
+// The kinds whose column is bound to its row (Step 7.3-S18): a reader of one of them that does not give the data is a mistake of the code, and
+// it fails at once, with the switch on or off, instead of failing at run time on the first value of format 2. A kind joins the list in the PR
+// that binds its column (3-B adds the three of the documents); `aad` stays optional for the kinds not on it.
+// The same list is the one of the sweep of the binding (`FiscalResealService`), so a kind cannot be swept and not demand its data, or the reverse.
+export const BOUND_SEALED_KINDS: ReadonlySet<SealedValueKind> = new Set([
+  SealedValueKind.CUSTOMER_DATA,
+  SealedValueKind.ISSUER_CREDENTIALS,
+  SealedValueKind.EXCLUDED_SELLER,
+  SealedValueKind.RESPONSIBLE
+])
 
 // The values already logged in this window (by what, the row and the cause): the oldest goes when the map is full. A Map keeps the order
 // of insertion, so the first key is the oldest.
@@ -50,6 +61,9 @@ export function openSealed(
   // What binds the value to its row, where its column is bound (a value stored without it opens just the same until the last step of S18)
   aad?: string
 ): Record<string, unknown> {
+  if (aad === undefined && BOUND_SEALED_KINDS.has(what)) {
+    throw new Error(`a sealed value of the kind ${what} is bound to its row: open it with its data`)
+  }
   try {
     // The rotation window: a value not sealed again yet still opens (with the previous key, when the deployment holds one)
     return cipher.openRotating(sealed, aad).credentials

@@ -1,10 +1,6 @@
 {
-  "apps/api/src/modules/purchases/excluded-subject-purchases.service.ts": {
-    "code": 1,
-    "comment": 0
-  },
   "libs/fiscal/runtime/src/fiscal-contingency.service.ts": {
-    "code": 2,
+    "code": 1,
     "comment": 0
   },
   "libs/fiscal/runtime/src/fiscal-documents.service.ts": {

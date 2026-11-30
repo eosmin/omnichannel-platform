@@ -31,7 +31,11 @@ export const SealedPurposes = {
   // The tax data of a customer of a store (CustomerFiscalData.dataEncrypted)
   CUSTOMER_FISCAL_DATA: 'customer_fiscal_data.data',
   // The credentials of the issuer of an organization (FiscalIssuer.credentialsEncrypted); the row is the issuer, which is keyed by its organization
-  FISCAL_ISSUER_CREDENTIALS: 'fiscal_issuer.credentials'
+  FISCAL_ISSUER_CREDENTIALS: 'fiscal_issuer.credentials',
+  // The seller of a purchase from an excluded subject (ExcludedSubjectPurchase.sellerEncrypted)
+  EXCLUDED_SUBJECT_PURCHASE_SELLER: 'excluded_subject_purchase.seller',
+  // The person who answers for the establishment, written when a contingency is closed (FiscalContingency.responsibleEncrypted)
+  FISCAL_CONTINGENCY_RESPONSIBLE: 'fiscal_contingency.responsible'
 } as const
 export type SealedPurpose = (typeof SealedPurposes)[keyof typeof SealedPurposes]
 
@@ -73,3 +77,11 @@ export const customerFiscalDataAad = (storeId: string, rowId: string): string =>
   sealedAad(SealedPurposes.CUSTOMER_FISCAL_DATA, storeId, rowId)
 export const fiscalIssuerCredentialsAad = (organizationId: string): string =>
   sealedAad(SealedPurposes.FISCAL_ISSUER_CREDENTIALS, organizationId, organizationId)
+
+// The two columns of the fiscal area that are scoped by their organization (PR 3-C): the row is the purchase, or the contingency
+export const excludedSubjectSellerAad = (organizationId: string, purchaseId: string): string =>
+  sealedAad(SealedPurposes.EXCLUDED_SUBJECT_PURCHASE_SELLER, organizationId, purchaseId)
+export const fiscalContingencyResponsibleAad = (
+  organizationId: string,
+  contingencyId: string
+): string => sealedAad(SealedPurposes.FISCAL_CONTINGENCY_RESPONSIBLE, organizationId, contingencyId)

@@ -9,7 +9,9 @@ import {
   CredentialCipher,
   customerFiscalDataAad,
   DecryptionError,
+  excludedSubjectSellerAad,
   failureOf,
+  fiscalContingencyResponsibleAad,
   fiscalIssuerCredentialsAad,
   isBoundSealed,
   SealedWith
@@ -27,6 +29,7 @@ import {
 import { errorName } from '@platform/core/errors'
 
 import { maskColumnsOf, receiverOf } from './fiscal-rules'
+import { BOUND_SEALED_KINDS } from './sealed-open'
 
 // The value sealed again did not open to the same content (never carries the content)
 class ResealMismatchError extends Error {
@@ -68,12 +71,7 @@ interface SealedRow {
   aad?: string
 }
 
-// The kinds whose column is bound to its row by the switch `SEALED_BINDING_ENABLED` (S18 PR 3 adds the others, one PR at a time)
-const BOUND_KINDS: ReadonlySet<SealedValueKind> = new Set([
-  SealedValueKind.CUSTOMER_DATA,
-  SealedValueKind.ISSUER_CREDENTIALS
-])
-
+// The kinds whose column is bound to its row by the switch `SEALED_BINDING_ENABLED` are the ones of `BOUND_SEALED_KINDS` (sealed-open)
 const emptyReport = (enabled: boolean): FiscalResealReport => ({
   enabled,
   scanned: 0,
@@ -125,7 +123,7 @@ export class FiscalResealService {
       SealedValueKind.VOID_EVENT,
       SealedValueKind.EXCLUDED_SELLER
     ] as const
-    const kinds = bindingOnly ? allKinds.filter(kind => BOUND_KINDS.has(kind)) : allKinds
+    const kinds = bindingOnly ? allKinds.filter(kind => BOUND_SEALED_KINDS.has(kind)) : allKinds
     for (const kind of kinds) {
       let after: string | undefined
       // Values of this kind sealed again or failed in this run (the ones already current are skipped and do not count against the cap)
@@ -304,7 +302,11 @@ export class FiscalResealService {
           orderBy: { id: 'asc' },
           take
         })
-        return rows.map(r => ({ id: r.id, sealed: r.sellerEncrypted }))
+        return rows.map(r => ({
+          id: r.id,
+          sealed: r.sellerEncrypted,
+          aad: excludedSubjectSellerAad(organizationId, r.id)
+        }))
       }
       case SealedValueKind.CUSTOMER_DATA: {
         const rows = await client.customerFiscalData.findMany({
@@ -346,7 +348,15 @@ export class FiscalResealService {
           take
         })
         return rows.flatMap(r =>
-          r.responsibleEncrypted === null ? [] : [{ id: r.id, sealed: r.responsibleEncrypted }]
+          r.responsibleEncrypted === null
+            ? []
+            : [
+                {
+                  id: r.id,
+                  sealed: r.responsibleEncrypted,
+                  aad: fiscalContingencyResponsibleAad(organizationId, r.id)
+                }
+              ]
         )
       }
       default:

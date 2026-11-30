@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
   FiscalAnnexDigestMarks,
@@ -263,7 +263,7 @@ export class FiscalAnnexService {
           })
           // A voided record is not declared: its seller is not even opened (a key that no longer opens it must not refuse the month)
           if (voided) continue
-          const seller = this.openedSeller(row.id, row.sellerEncrypted)
+          const seller = this.openedSeller(organizationId, row.id, row.sellerEncrypted)
           if (seller === null) {
             unreadable.push(row.id)
             continue
@@ -418,11 +418,15 @@ export class FiscalAnnexService {
 
   // The name and the number of the seller of a purchase, or null when no key opens it or it is not what was sealed. Nothing of the error is kept
   private openedSeller(
+    organizationId: string,
     purchaseId: string,
     sealed: Uint8Array
   ): { documentNumber: string; name: string } | null {
     try {
-      const { documentNumber, name } = this.cipher.openRotating(sealed).credentials
+      const { documentNumber, name } = this.cipher.openRotating(
+        sealed,
+        excludedSubjectSellerAad(organizationId, purchaseId)
+      ).credentials
       if (typeof documentNumber === 'string' && typeof name === 'string') {
         return { documentNumber, name }
       }

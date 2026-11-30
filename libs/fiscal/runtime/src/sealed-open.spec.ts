@@ -71,7 +71,9 @@ describe('openSealed', () => {
         log,
         cipher.seal({ a: 'b' }),
         SealedValueKind.ISSUER_CREDENTIALS,
-        { organizationId: 'o1' }
+        { organizationId: 'o1' },
+        false,
+        'aad-1'
       )
     ).toThrow()
     const calls = error.mock.calls as unknown as [{ failure: string }][]
@@ -109,6 +111,21 @@ describe('openSealed', () => {
       expect(error).toHaveBeenCalledTimes(3)
     } finally {
       now.mockRestore()
+    }
+  })
+
+  it('refuses to open a value of a bound kind without its data, and opens it with them (a reader that forgot them fails at once)', () => {
+    const { logger: log } = logger()
+    const bound = new CredentialCipher(randomBytes(32), undefined, { bindStored: true })
+    const value = bound.seal({ a: 'b' }, 'aad-1')
+    for (const kind of [
+      SealedValueKind.CUSTOMER_DATA,
+      SealedValueKind.ISSUER_CREDENTIALS,
+      SealedValueKind.EXCLUDED_SELLER,
+      SealedValueKind.RESPONSIBLE
+    ]) {
+      expect(() => openSealed(bound, log, value, kind, {})).toThrow(/open it with its data/)
+      expect(openSealed(bound, log, value, kind, {}, false, 'aad-1')).toEqual({ a: 'b' })
     }
   })
 })

@@ -8,6 +8,7 @@ import { AuditService } from '@platform/core/audit-module'
 import {
   CredentialCipher,
   customerFiscalDataAad,
+  excludedSubjectSellerAad,
   fiscalIssuerCredentialsAad
 } from '@platform/core/crypto'
 import {
@@ -632,7 +633,11 @@ export class FiscalDocumentsService {
             HttpStatusCodes.CONFLICT
           )
         }
-        const seller = this.openedPurchaseSeller(purchase.id, purchase.sellerEncrypted)
+        const seller = this.openedPurchaseSeller(
+          organizationId,
+          purchase.id,
+          purchase.sellerEncrypted
+        )
         const receiver: FiscalReceiver = {
           name: seller.name,
           taxId: seller.documentNumber,
@@ -746,11 +751,15 @@ export class FiscalDocumentsService {
 
   // The seller of a record, opened for the invoice. What cannot be opened is the person's to know (a conflict), never what was sealed
   private openedPurchaseSeller(
+    organizationId: string,
     purchaseId: string,
     sealed: Uint8Array
   ): { documentNumber: string; name: string } {
     try {
-      const { documentNumber, name } = this.cipher.openRotating(sealed).credentials
+      const { documentNumber, name } = this.cipher.openRotating(
+        sealed,
+        excludedSubjectSellerAad(organizationId, purchaseId)
+      ).credentials
       if (typeof documentNumber === 'string' && typeof name === 'string') {
         return { documentNumber, name }
       }
