@@ -128,6 +128,9 @@ CREATE FUNCTION fiscal_erase_seller_after_retention(p_organization_id text, p_ha
   LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
   AS $$
   DECLARE
+    -- `today` is the UTC date, and `purchased_on` is the local date of El Salvador (UTC-6): near the end of a year the erasure can come up to about
+    -- six hours before the local deadline. Accepted on purpose (the criterion is already the conservative one: 31 December of the year of the last
+    -- record plus ten years, not the date of each document); nothing here converts the zone.
     today date := (pg_catalog.now() AT TIME ZONE 'UTC')::date;
     last_record date;
     erased integer;
