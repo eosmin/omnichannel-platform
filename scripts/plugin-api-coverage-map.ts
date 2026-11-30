@@ -733,6 +733,9 @@ export const PLUGIN_API_COVERAGE: Readonly<Record<string, PluginApiCoverage>> = 
   'remittances.void': { proposed: 'remittances:write', step: STEP },
   // Moves money in the books (E7) and needs the permission to move it: it waits for PR E6-2 and the plugin actor, with a scope of its own
   'remittances.writeOff': { proposed: 'remittances:write', step: STEP },
+  // The decision moves money in the books (E5b) like the write-off, and the list shows what nobody decided: both wait for the plugin actor with a scope of their own
+  'remittances.surplusHolds': { proposed: 'remittances:surplus', step: STEP },
+  'remittances.surplusDecide': { proposed: 'remittances:write', step: STEP },
   // The GET is exposed; creating, changing and deleting a profile are writes
   'remittances.importProfiles': {
     proposed: ['remittances:read', 'remittances:write'],

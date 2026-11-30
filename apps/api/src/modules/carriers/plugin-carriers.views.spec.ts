@@ -35,6 +35,7 @@ const connection = (): CarrierConnectionView => ({
   minShippingFeeCents: 100,
   maxShippingFeeCents: 900,
   remittanceDeductsFee: true,
+  surplusCapCents: 0,
   chargeModel: 'prepaid',
   commissionBps: 250,
   serviceRatesCents: { standard: 777 },
@@ -61,6 +62,7 @@ describe('the carrier connections a plugin reads', () => {
       'minShippingFeeCents',
       'maxShippingFeeCents',
       'remittanceDeductsFee',
+      'surplusCapCents',
       'chargeModel',
       'commissionBps',
       'serviceRatesCents'

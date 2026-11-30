@@ -17,6 +17,8 @@
     "remittances.imports",
     "remittances.lineById",
     "remittances.lines",
+    "remittances.surplusDecide",
+    "remittances.surplusHolds",
     "remittances.void",
     "remittances.writeOff",
     "returns.approve",

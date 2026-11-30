@@ -528,4 +528,99 @@ describe('Settings → Carriers: commission and rates', () => {
       expect(row.carrierRateCents).toBe(120)
     })
   })
+
+  // The cap of the surplus (E5b) decides how much a carrier may report over a guide before it enters the books unseen: it is agreed with the fees AND by
+  // someone who may move money, and the trail says from what to what, on the edit and on the connection of a new one.
+  describe('the cap of the surplus of a remittance', () => {
+    const asWith = async (
+      name: string,
+      permissions: readonly (typeof Permissions)[keyof typeof Permissions][]
+    ) =>
+      api(
+        app,
+        await actorWithPermissions(owner, app, {
+          prefix,
+          name,
+          organizationId: ctx.orgA.id,
+          storeId: ctx.storeA.id,
+          permissions
+        }),
+        ctx.storeA
+      )
+    const cap = async (id: string): Promise<number> =>
+      (await owner.carrierConnection.findUniqueOrThrow({ where: { id } })).surplusCapCents
+
+    it('needs the permission to view carrier fees AND the one to move money, and changes nothing without both', async () => {
+      const body = made(await connect(CarrierId.FORZA))
+      expect(await cap(body.id)).toBe(0)
+      const manage = Permissions.SETTINGS_MANAGE_CARRIERS
+      for (const [name, permissions] of [
+        ['cap-manage-only', [manage]],
+        ['cap-no-money', [manage, Permissions.FINANCE_VIEW_CARRIER_FEES]],
+        ['cap-no-fees', [manage, Permissions.FINANCE_MOVE_MONEY]]
+      ] as const) {
+        const denied = await (
+          await asWith(name, permissions)
+        )
+          .patch(ApiRoutes.carriers.byId(body.id))
+          .send({ surplusCapCents: 500 })
+        expect({ name, status: denied.status }).toEqual({ name, status: FORBIDDEN })
+        expect(await cap(body.id)).toBe(0)
+      }
+      const allowed = await (
+        await asWith('cap-both', [
+          manage,
+          Permissions.FINANCE_VIEW_CARRIER_FEES,
+          Permissions.FINANCE_MOVE_MONEY
+        ])
+      )
+        .patch(ApiRoutes.carriers.byId(body.id))
+        .send({ surplusCapCents: 500 })
+      expect(allowed.status).toBe(OK)
+      expect(allowed.body).toMatchObject({ surplusCapCents: 500 })
+      expect(await cap(body.id)).toBe(500)
+    })
+
+    it('audits the change from and to, and nothing when the value is the same', async () => {
+      const body = made(await connect(CarrierId.FORZA))
+      expect((await edit(body.id, { surplusCapCents: 300 })).status).toBe(OK)
+      const [changed] = await waitForAuditEntries(owner, {
+        action: AuditAction.CARRIER_FEES_CHANGED,
+        resourceId: body.id
+      })
+      expect(changed?.metadata).toEqual({ surplusCapCents: { from: 0, to: 300 } })
+      expect((await edit(body.id, { surplusCapCents: 300 })).status).toBe(OK)
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect(
+        await owner.auditLog.count({
+          where: { action: AuditAction.CARRIER_FEES_CHANGED, resourceId: body.id }
+        })
+      ).toBe(1)
+    })
+
+    it('puts the cap of a new connection on the trail, and a new one with no cap writes nothing', async () => {
+      const withCap = made(await connect(CarrierId.FORZA, { surplusCapCents: 250 }))
+      expect(await cap(withCap.id)).toBe(250)
+      const [born] = await waitForAuditEntries(owner, {
+        action: AuditAction.CARRIER_FEES_CHANGED,
+        resourceId: withCap.id
+      })
+      expect(born?.metadata).toEqual({ surplusCapCents: { from: 0, to: 250 } })
+      const plain = made(await connect(CarrierId.FORZA))
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect(
+        await owner.auditLog.count({
+          where: { action: AuditAction.CARRIER_FEES_CHANGED, resourceId: plain.id }
+        })
+      ).toBe(0)
+    })
+
+    it('refuses a cap that is negative, fractional or above the ceiling', async () => {
+      const body = made(await connect(CarrierId.FORZA))
+      for (const surplusCapCents of [-1, 1.5, 100_000_001]) {
+        expect((await edit(body.id, { surplusCapCents })).status).toBe(BAD_REQUEST)
+      }
+      expect(await cap(body.id)).toBe(0)
+    })
+  })
 })

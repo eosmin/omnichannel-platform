@@ -42,7 +42,11 @@ import {
 } from '../tenancy'
 
 import {
+  type DecideSurplusBody,
+  decideSurplusSchema,
   type ListRemittancesQuery,
+  type ListSurplusHoldsQuery,
+  listSurplusHoldsQuerySchema,
   listRemittancesQuerySchema,
   remittanceIdSchema
 } from './remittances.schemas'
@@ -51,6 +55,7 @@ import type {
   PendingConnectionView,
   RemittanceDetailView,
   RemittanceView,
+  SurplusHoldView,
   WrittenOffDifferenceView
 } from './remittances.views'
 
@@ -84,6 +89,32 @@ export class RemittancesController {
     @Query(new ZodValidationPipe(remittancePendingQuerySchema)) query: RemittancePendingQuery
   ): Promise<PendingConnectionView[]> {
     return this.remittances.pending(store.id, query.connectionId)
+  }
+
+  // The surplus a remittance reported over what its guides were expected to bring, held out of the books until decided; before the route of one remittance
+  @NoStore()
+  @RequirePermissions(Permissions.REMITTANCES_VIEW)
+  @Get(ApiRoutes.remittances.surplusHolds)
+  surplusHolds(
+    @CurrentStore() store: Store,
+    @Query(new ZodValidationPipe(listSurplusHoldsQuerySchema)) query: ListSurplusHoldsQuery
+  ): Promise<{ data: SurplusHoldView[] }> {
+    return this.remittances.listSurplusHolds(store.id, query)
+  }
+
+  // Deciding a surplus moves money in the books (E5b): remittances:manage here, and the permission to move money in the service. The decider is the
+  // person of the request, never a value of the body.
+  @RequirePermissions(Permissions.REMITTANCES_MANAGE)
+  @Post(ApiRoutes.remittances.surplusDecide(':holdId'))
+  @HttpCode(HttpStatusCodes.OK)
+  decideSurplus(
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('holdId', id()) holdId: string,
+    @Body(new ZodValidationPipe(decideSurplusSchema)) body: DecideSurplusBody,
+    @Req() req: AuthenticatedRequest
+  ): Promise<SurplusHoldView> {
+    return this.remittances.decideSurplus(store.id, holdId, body, actorOf(user, store, req))
   }
 
   @NoStore()

@@ -117,6 +117,11 @@ export const MetricDefinitions: Record<MetricName, MetricDefinition> = {
     help: 'What the last daily read-only check of the books counted, by kind: carriers (not cents) whose receivable differs from their open guides, statement lines with no match, fiscal documents queued or rejected, credit notes with no return, paid orders with no entry of the advance',
     labels: ['organization_id', 'kind']
   },
+  [MetricNames.FINANCE_SURPLUS_HOLDS_PENDING]: {
+    kind: 'gauge',
+    help: 'Surpluses of cash on delivery that a confirmed remittance reported over what its guides were expected to bring and that nobody has decided yet: they are not in the books until a person approves them',
+    labels: ['organization_id']
+  },
   [MetricNames.FINANCE_CHAIN_BREAKS]: {
     kind: 'gauge',
     help: 'One while the last weekly check of the hash chain found the journal altered, zero when it passes: any non-zero value is an incident',

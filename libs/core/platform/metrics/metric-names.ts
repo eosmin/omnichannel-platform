@@ -40,6 +40,8 @@ export const MetricNames = {
   // What the read-only checks of the books count now, by kind (carrier receivable against open guides, statement lines with no match, fiscal
   // documents queued or rejected, credit notes with no return): a gauge, so it goes back to zero when a person fixes them
   FINANCE_BOOKS_FINDINGS: 'platform_finance_books_findings',
+  // Surpluses of cash on delivery that a remittance reported and nobody decided yet: they are NOT in the books until a person approves them (alert: > 0 for 3 days)
+  FINANCE_SURPLUS_HOLDS_PENDING: 'platform_finance_surplus_holds_pending',
 
   // Shipping (TDD_17 §3); labels of the carrier errors: carrier, code
   SHIPMENTS_CREATED_TOTAL: 'platform_shipments_created_total',

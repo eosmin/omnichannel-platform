@@ -851,6 +851,9 @@
     "REMITTANCE_INVALID_STATUS_TRANSITION": "The remittance cannot change to that status",
     "CARRIER_GUIDE_VOID_EXCEEDS_BALANCE": "Part of the guides of this purchase was already used: voiding it would leave the balance below zero. Record an adjustment instead",
     "REMITTANCE_NOTHING_TO_SETTLE": "There is nothing to settle in this remittance",
+    "SURPLUS_HOLD_ALREADY_DECIDED": "This surplus was already decided",
+    "SURPLUS_HOLD_REMITTANCE_VOIDED": "The remittance of this surplus was voided, so it cannot be approved",
+    "REMITTANCE_HAS_APPROVED_SURPLUS": "A remittance with a decided surplus cannot be voided",
     "REMITTANCE_TOO_MANY_LINES": "A remittance holds at most 5,000 lines",
     "RESOURCE_ALREADY_EXISTS": "That already exists",
     "RESOURCE_CONFLICT": "Someone changed this at the same time. Reload and try again",
@@ -6956,6 +6959,7 @@
         "supplier_payment": "A supplier payment",
         "supplier_payment_return": "A supplier payment returned",
         "carrier_guide_movement": "A purchase of carrier guides",
+        "cod_surplus_hold": "A surplus of cash on delivery",
         "finance_transaction": "An expense, income or transfer",
         "manual": "An entry written by hand"
       },
@@ -8305,6 +8309,7 @@
         "supplier_payment": "Supplier payment",
         "supplier_payment_return": "Supplier payment returned",
         "carrier_guide_movement": "Carrier guides",
+        "cod_surplus_hold": "Cash on delivery surplus",
         "finance_transaction": "Expense, income or transfer",
         "manual": "Manual entry"
       }

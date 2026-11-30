@@ -60,6 +60,7 @@ describe('The read-only checks of the books', () => {
         set: (labels: Record<string, string>, value: number) => gauge.push({ labels, value }),
         remove: (labels: Record<string, string>) => removed.push(labels)
       } as never,
+      { set: () => undefined } as never,
       logger
     )
   const reconciler = () => reconcilerWith(createGuardedWorkerPrisma())

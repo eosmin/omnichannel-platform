@@ -124,6 +124,8 @@ export const Events = {
   REMITTANCE_VOIDED: 'remittance.voided',
   // A person wrote off the difference of a guide that did not match its remittance (TDD_18 §4.2 E7): the books follow
   REMITTANCE_DIFFERENCE_WRITTEN_OFF: 'remittance.difference_written_off',
+  // A person decided the surplus of a line of a remittance (TDD_18 §4.2 E5b): the books follow
+  REMITTANCE_SURPLUS_DECIDED: 'remittance.surplus_decided',
   // A person recorded a purchase of guides of a prepaid connection, or voided one (TDD_18 §4.2 E15, E16): the books follow. Api only
   CARRIER_GUIDES_PURCHASED: 'carrier.guides_purchased',
   CARRIER_GUIDES_PURCHASE_VOIDED: 'carrier.guides_purchase_voided',
