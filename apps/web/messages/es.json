@@ -8583,7 +8583,7 @@
         "has_credit_notes": "Este documento tiene notas de crédito que no están anuladas. Anula primero las notas.",
         "already_replaced": "Esta venta ya tiene un documento que la reemplaza.",
         "credit_note_receiver": "El receptor de una nota de crédito es el del documento que cancela: corrígelo allí.",
-        "purchase_seller_fixed": "El vendedor de este documento es el de su registro de compra: el nombre, el tipo y el número de documento no se cambian aquí.",
+        "purchase_seller_fixed": "El vendedor de este documento es el de su registro de compra: el nombre, el tipo y el número de documento no se cambian aquí. Para corregir al vendedor, anula la compra y regístrala de nuevo.",
         "receiver_unreadable": "El receptor guardado de este documento no se puede leer: escribe el receptor completo (nombre, NIT, NRC, correo, teléfono y dirección).",
         "original_voided": "El documento de venta de esta nota de crédito fue anulado y aún no tiene reemplazo.",
         "return_inconsistent": "Las unidades de la devolución todavía no encajan con la venta de la que vienen.",
