@@ -506,6 +506,7 @@ export const PLUGIN_API_COVERAGE: Readonly<Record<string, PluginApiCoverage>> = 
   'fiscal.documents.byId': { none: FINANCE },
   'fiscal.documents.receiver': { none: FINANCE },
   'fiscal.documents.retry': { none: FINANCE },
+  'fiscal.documents.abandon': { none: FINANCE },
   'fiscal.documents.void': { none: FINANCE },
   'fiscal.documents.replace': { none: FINANCE },
   'fiscal.documents.evidence': { none: FINANCE },

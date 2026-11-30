@@ -84,7 +84,10 @@ export enum FiscalDocumentStatus {
   SUBMITTED = 'submitted',
   ACCEPTED = 'accepted',
   REJECTED = 'rejected',
-  VOIDED = 'voided'
+  VOIDED = 'voided',
+  // A refused invoice of an excluded subject (14) that a person gave up after the authority refused it for good (D16-B): terminal, not alive, not
+  // accepted. It frees the record to be voided or invoiced again; nothing of the document or of the seller is erased.
+  ABANDONED = 'abandoned'
 }
 
 // The families of permissions the finance area draws pages for. The api reads the organization from X-Store-Id but checks the
@@ -389,8 +392,9 @@ export const FiscalDocumentStatusTransitions: Record<
     FiscalDocumentStatus.QUEUED
   ],
   [FiscalDocumentStatus.ACCEPTED]: [FiscalDocumentStatus.VOIDED],
-  [FiscalDocumentStatus.REJECTED]: [FiscalDocumentStatus.QUEUED],
-  [FiscalDocumentStatus.VOIDED]: []
+  [FiscalDocumentStatus.REJECTED]: [FiscalDocumentStatus.QUEUED, FiscalDocumentStatus.ABANDONED],
+  [FiscalDocumentStatus.VOIDED]: [],
+  [FiscalDocumentStatus.ABANDONED]: []
 }
 
 // The only currency of the MVP (TDD_18 §2.8): a CHECK of the database pins it, the service refuses anything else

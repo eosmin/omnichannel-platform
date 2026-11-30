@@ -47,3 +47,20 @@ export function record(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {}
 }
+
+// The text of a value with the keys of every object in order, so the same answer is the same text whatever order the provider wrote its keys in
+// (a digest of it can be compared later). Arrays keep their order; what is not data (undefined, a function) is left out as `JSON.stringify` does.
+export function canonicalJson(value: unknown): string {
+  const sorted = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(sorted)
+    if (typeof node === 'object' && node !== null) {
+      return Object.fromEntries(
+        Object.entries(node as Record<string, unknown>)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, inner]) => [key, sorted(inner)])
+      )
+    }
+    return node
+  }
+  return JSON.stringify(sorted(value)) ?? 'null'
+}

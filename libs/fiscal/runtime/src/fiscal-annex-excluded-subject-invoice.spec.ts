@@ -165,7 +165,8 @@ describe('the invoice 14 behind the annex of purchases from excluded subjects', 
       organizationId: ORG,
       kind: FiscalDocumentKind.PURCHASE,
       purchaseId: { in: ['p1'] },
-      status: { not: FiscalDocumentStatus.VOIDED }
+      // A voided invoice and one a person gave up are not alive
+      status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
     })
     expect(purchase?.invoice).toEqual({
       state: FiscalAnnexInvoiceStates.ACCEPTED,

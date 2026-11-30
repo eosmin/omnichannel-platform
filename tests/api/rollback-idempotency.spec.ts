@@ -882,6 +882,102 @@ describe('Rollbacks that are safe to run twice', () => {
     }
   })
 
+  // The rollback of the give-up of a refused invoice of an excluded subject: with ONE document given up (or only its evidence) it refuses on purpose
+  // and changes nothing; with none it takes the status, the function, the table and the door away, gives the guard, the indexes and the triggers
+  // their former bodies, and runs a second time on the result. Rows are written with the triggers off for the transaction, never committed.
+  it('20270327100000_fiscal_purchase_abandon.rollback.sql refuses while a document is given up, and runs twice when none is', async () => {
+    const sql = body('20270327100000_fiscal_purchase_abandon.rollback.sql')
+    const exists = async (query: string): Promise<boolean> =>
+      (await client.query(query)).rowCount === 1
+    const functionExists = (name: string): Promise<boolean> =>
+      exists(`SELECT 1 FROM pg_proc WHERE proname = '${name}'`)
+    const allowsAbandoned = async (): Promise<boolean> =>
+      (
+        await client.query<{ allows: boolean }>(
+          `SELECT pg_get_constraintdef(oid) LIKE '%abandoned%' AS allows FROM pg_constraint WHERE conname = 'chk_fiscal_documents_status'`
+        )
+      ).rows[0]?.allows === true
+    const indexLeavesAbandoned = async (): Promise<boolean> =>
+      (
+        await client.query<{ def: string }>(
+          `SELECT indexdef AS def FROM pg_indexes WHERE indexname = 'uq_fiscal_documents_live_purchase'`
+        )
+      ).rows[0]?.def.includes('abandoned') === true
+    const indexDefOf = async (name: string): Promise<string> =>
+      (
+        await client.query<{ def: string }>(
+          'SELECT indexdef AS def FROM pg_indexes WHERE indexname = $1',
+          [name]
+        )
+      ).rows[0]?.def ?? ''
+    const routineSource = async (name: string): Promise<string> =>
+      (
+        await client.query<{ prosrc: string }>(
+          `SELECT prosrc FROM pg_proc WHERE proname = '${name}'`
+        )
+      ).rows[0]?.prosrc ?? ''
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      expect(await allowsAbandoned()).toBe(true)
+      expect(await indexLeavesAbandoned()).toBe(true)
+      expect(await functionExists('fiscal_abandon_purchase_document')).toBe(true)
+      await client.query('SAVEPOINT with_abandoned')
+      await client.query(
+        `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, kind, sequence_number, document_type, status,
+           provider_id, environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
+         VALUES ('rb-doc-ab', 'o', 's', NULL, 'rb-purchase', 'purchase', 987654330, 'pending', 'abandoned', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+      )
+      await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
+      await client.query('ROLLBACK TO SAVEPOINT with_abandoned')
+      // Only the evidence, with no document in that status, refuses too
+      await client.query(
+        `INSERT INTO fiscal_document_abandonments (id, organization_id, document_id, purchase_id, consult_state, rejected_at, decided_by, decided_at)
+         VALUES ('rb-ev', 'o', 'rb-doc-ab', 'rb-purchase', 'rejected', now(), 'u', now())`
+      )
+      await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
+      await client.query('ROLLBACK TO SAVEPOINT with_abandoned')
+      // Nothing was touched by the refusals
+      expect(await allowsAbandoned()).toBe(true)
+      await client.query(sql)
+      expect(await allowsAbandoned()).toBe(false)
+      expect(await indexLeavesAbandoned()).toBe(false)
+      expect(await functionExists('fiscal_abandon_purchase_document')).toBe(false)
+      expect(await functionExists('fiscal_abandon_door_open')).toBe(false)
+      expect(
+        await exists(`SELECT 1 FROM pg_tables WHERE tablename = 'fiscal_document_abandonments'`)
+      ).toBe(false)
+      expect(await routineSource('fiscal_document_guard')).not.toContain('abandon')
+      expect(await routineSource('guard_excluded_subject_void_live_invoice')).not.toContain(
+        'abandoned'
+      )
+      expect(await routineSource('check_fiscal_document_scope')).not.toContain('abandoned')
+      // The two indexes and the trigger of the void have the bodies they had: a refused invoice is alive again for them
+      expect(await indexDefOf('uq_fiscal_documents_live_purchase_replacement')).not.toContain(
+        'abandoned'
+      )
+      expect(await indexDefOf('uq_fiscal_documents_live_purchase_replacement')).toContain(
+        'replaces_document_id IS NOT NULL'
+      )
+      expect(await indexDefOf('uq_fiscal_documents_live_purchase')).toContain("'voided'")
+      expect(await indexDefOf('uq_fiscal_documents_replaces')).not.toContain('abandoned')
+      expect(await indexDefOf('uq_fiscal_documents_replaces')).toContain(
+        'replaces_document_id IS NOT NULL'
+      )
+      expect(await routineSource('guard_excluded_subject_void_live_invoice')).toContain(
+        "status <> 'voided'"
+      )
+      expect(
+        await exists(
+          `SELECT 1 FROM pg_trigger WHERE tgname = 'trg_fiscal_documents_not_born_abandoned'`
+        )
+      ).toBe(false)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+
   // The rollback of the lots given up: with a lot that was only held, the first run takes the two columns away and the second finds it done; with
   // a lot that a person gave up, it FAILS and nothing changes (the record of that decision is never dropped). Rows are written with the foreign
   // keys and the triggers off for the transaction, never committed.

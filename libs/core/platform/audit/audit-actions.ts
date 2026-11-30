@@ -249,6 +249,8 @@ export const AuditAction = {
   // Fiscal documents (TDD_18 §8): the issuer's settings (field names only, never the credentials), a retry and an invalidation
   FISCAL_ISSUER_CHANGED: 'fiscal.issuer_changed',
   FISCAL_DOCUMENT_RETRIED: 'fiscal.document_retried',
+  // A person gave up a refused invoice of an excluded subject (D16-B); the audit row names the document, never the seller or a free text
+  FISCAL_DOCUMENT_ABANDONED: 'fiscal.document_abandoned',
   FISCAL_DOCUMENT_RECEIVER_CHANGED: 'fiscal.document_receiver_changed',
   FISCAL_DOCUMENT_VOIDED: 'fiscal.document_voided',
   FISCAL_DOCUMENT_REPLACED: 'fiscal.document_replaced',

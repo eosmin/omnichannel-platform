@@ -202,6 +202,7 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'fiscal.documents.byId': { step: '4B.9' },
   'fiscal.documents.receiver': { step: '4B.9' },
   'fiscal.documents.retry': { step: '4B.9' },
+  'fiscal.documents.abandon': { step: '4B.9' },
   'fiscal.documents.void': { step: '4B.9' },
   'fiscal.documents.replace': { step: '4B.9' },
   'fiscal.documents.evidence': { step: '4B.9' },

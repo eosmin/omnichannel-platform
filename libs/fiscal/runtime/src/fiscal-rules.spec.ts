@@ -90,6 +90,7 @@ describe('the transitions of a fiscal document', () => {
     expect(canTransition(S.SUBMITTED, S.REJECTED)).toBe(true)
     expect(canTransition(S.REJECTED, S.QUEUED)).toBe(true)
     expect(canTransition(S.ACCEPTED, S.VOIDED)).toBe(true)
+    expect(canTransition(S.REJECTED, S.ABANDONED)).toBe(true)
   })
 
   it('is exactly the table: every edge, in both directions', () => {
@@ -99,8 +100,10 @@ describe('the transitions of a fiscal document', () => {
       // QUEUED again when the provider could not answer: the contingency path
       [S.SUBMITTED]: [S.ACCEPTED, S.REJECTED, S.QUEUED],
       [S.ACCEPTED]: [S.VOIDED],
-      [S.REJECTED]: [S.QUEUED],
-      [S.VOIDED]: []
+      // ABANDONED: a person gave up a refused invoice of an excluded subject (D16-B), through the function of the database
+      [S.REJECTED]: [S.QUEUED, S.ABANDONED],
+      [S.VOIDED]: [],
+      [S.ABANDONED]: []
     }
     for (const from of Object.values(S)) {
       for (const to of Object.values(S)) {

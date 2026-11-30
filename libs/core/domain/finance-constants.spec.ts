@@ -83,8 +83,10 @@ describe('the transition tables', () => {
       PurchaseOrderStatus.CANCELLED
     )
     expect(FiscalDocumentStatusTransitions[FiscalDocumentStatus.REJECTED]).toEqual([
-      FiscalDocumentStatus.QUEUED
+      FiscalDocumentStatus.QUEUED,
+      FiscalDocumentStatus.ABANDONED
     ])
+    expect(FiscalDocumentStatusTransitions[FiscalDocumentStatus.ABANDONED]).toEqual([])
   })
 })
 

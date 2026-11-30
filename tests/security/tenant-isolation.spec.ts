@@ -2249,6 +2249,59 @@ const resources: IsolationResource[] = [
       return row?.status === 'queued' && row.attempts === 0 && row.rejectionReason === null
     }
   },
+  // A refused invoice of an excluded subject that a person may give up (D16-B): the evidence belongs to the document, which belongs to a store.
+  // Another organization (or a store where the person holds no permission) gets its refusal, and the document stays refused with its one row.
+  {
+    name: 'fiscalDocumentAbandonment',
+    create: async (owner, { storeId }) => {
+      const organizationId = await organizationOfStore(owner, storeId)
+      await ensureFiscalIssuer(owner, organizationId)
+      const purchase = await createExcludedPurchaseOf(owner, storeId)
+      const document = await owner.fiscalDocument.create({
+        data: {
+          organizationId,
+          storeId,
+          orderId: null,
+          purchaseId: purchase.id,
+          kind: 'purchase',
+          sequenceNumber: randomInt(1_000_000, 2_000_000_000),
+          documentType: 'pending',
+          status: 'rejected',
+          attempts: 1,
+          rejectedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+          providerId: 'simulator',
+          environment: 'sandbox',
+          issuerSnapshot: {},
+          linesSnapshot: { lines: [] },
+          receiverEncrypted: Buffer.from('isolation-fixture'),
+          totalCents: 1000,
+          taxCents: 0
+        },
+        select: { id: true }
+      })
+      // The evidence row is what the case reads: the database function writes it, so the fixture is the owner's
+      await owner.$executeRaw`
+        INSERT INTO fiscal_document_abandonments (id, organization_id, document_id, purchase_id, consult_state, rejected_at, decided_by, decided_at)
+        SELECT gen_random_uuid()::text, organization_id, id, purchase_id, 'rejected', rejected_at, 'fixture-user', now() AT TIME ZONE 'UTC'
+          FROM fiscal_documents WHERE id = ${document.id}`
+      return document
+    },
+    // Read through the document it belongs to, which is the store's
+    readPath: ApiRoutes.fiscal.documents.byId,
+    listPath: ApiRoutes.fiscal.documents.list,
+    modify: {
+      path: ApiRoutes.fiscal.documents.abandon,
+      method: 'post',
+      body: {}
+    },
+    untouched: async (owner, id) => {
+      const row = await owner.fiscalDocument.findUnique({ where: { id }, select: { status: true } })
+      return (
+        row?.status === 'rejected' &&
+        (await owner.fiscalDocumentAbandonment.count({ where: { documentId: id } })) === 1
+      )
+    }
+  },
   // The delivery of the files of a fiscal document to its receiver (Step 4B.7d): a row of the store of its document, read and recorded by hand
   // through the route of the document. A person who does not reach the document (another organization, or a store where they hold no
   // permission) gets a 404 on both, and the row stays as it was (still not sent, nobody recorded as having handed it over).
