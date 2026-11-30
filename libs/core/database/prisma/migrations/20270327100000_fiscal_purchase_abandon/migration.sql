@@ -159,6 +159,16 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- A document is never MADE abandoned: the status is reached only by the move of a refused row, through the door above (the guard fires on UPDATE)
+CREATE FUNCTION forbid_fiscal_document_born_abandoned() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'a fiscal document is not made abandoned: it is given up from a refused one' USING ERRCODE = 'integrity_constraint_violation';
+END $$;
+CREATE TRIGGER trg_fiscal_documents_not_born_abandoned BEFORE INSERT ON fiscal_documents
+  FOR EACH ROW WHEN (NEW.status = 'abandoned') EXECUTE FUNCTION forbid_fiscal_document_born_abandoned();
+
 -- The only writer. p_window_seconds is the time a refusal can still be corrected and sent again (the caller passes the rule of its provider; the
 -- database refuses a window under its minimum and an abandonment before the window ends). p_consult_state is what the authority answered when asked now.
 CREATE FUNCTION fiscal_abandon_purchase_document(
@@ -190,14 +200,14 @@ CREATE FUNCTION fiscal_abandon_purchase_document(
     SELECT d.id, d.purchase_id, d.rejected_at INTO doc
       FROM public.fiscal_documents d
      WHERE d.id = p_id AND d.organization_id = p_organization_id AND d.kind = 'purchase' AND d.status = 'rejected'
-       AND d.claim_token IS NULL AND d.rejected_at IS NOT NULL
+       AND d.claim_token IS NULL AND d.contingency_id IS NULL AND d.rejected_at IS NOT NULL
        AND d.rejected_at <= (now() AT TIME ZONE 'UTC') - pg_catalog.make_interval(secs => p_window_seconds)
      FOR UPDATE;
     IF NOT FOUND THEN
       RETURN false;
     END IF;
     PERFORM pg_catalog.set_config('app.fiscal_abandon', 'on', true);
-    UPDATE public.fiscal_documents SET status = 'abandoned' WHERE id = doc.id AND status = 'rejected';
+    UPDATE public.fiscal_documents SET status = 'abandoned', updated_at = now() AT TIME ZONE 'UTC' WHERE id = doc.id AND status = 'rejected';
     GET DIAGNOSTICS changed = ROW_COUNT;
     PERFORM pg_catalog.set_config('app.fiscal_abandon', 'off', true);
     IF changed = 1 THEN

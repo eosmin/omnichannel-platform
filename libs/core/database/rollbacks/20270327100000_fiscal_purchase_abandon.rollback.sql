@@ -111,6 +111,8 @@ BEGIN
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_fiscal_documents_not_born_abandoned ON fiscal_documents;
+DROP FUNCTION IF EXISTS forbid_fiscal_document_born_abandoned();
 DROP FUNCTION IF EXISTS fiscal_abandon_purchase_document(text, text, text, bigint, text);
 DROP FUNCTION IF EXISTS fiscal_abandon_door_open();
 DROP TABLE IF EXISTS "fiscal_document_abandonments";

@@ -284,6 +284,35 @@ describe('Giving up a refused invoice of an excluded subject (the database)', ()
       expect(await statusOf(id)).toBe('rejected')
     })
 
+    it('is never the status of a document that is made: an INSERT with it is refused', async () => {
+      const purchaseId = await record()
+      await expect(
+        owner.fiscalDocument.create({
+          data: invoiceData(purchaseId, { status: FiscalDocumentStatus.ABANDONED })
+        })
+      ).rejects.toThrow(/not made abandoned/u)
+    })
+
+    it('moves the moment of the last change with the status', async () => {
+      const { id } = await refused()
+      const before = await owner.fiscalDocument.findUniqueOrThrow({
+        where: { id },
+        select: { updatedAt: true }
+      })
+      const client = await asApp()
+      try {
+        expect(await abandon(client, id)).toBe(true)
+        await client.query('COMMIT')
+      } finally {
+        await client.end()
+      }
+      const after = await owner.fiscalDocument.findUniqueOrThrow({
+        where: { id },
+        select: { updatedAt: true }
+      })
+      expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime())
+    })
+
     it('is for a refused invoice only: a queued one is refused, and a row of another kind cannot hold the status', async () => {
       const queued = await refused({ status: FiscalDocumentStatus.QUEUED, rejectedAt: null })
       await expect(

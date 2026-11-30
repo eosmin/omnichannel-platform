@@ -3034,13 +3034,22 @@ export class FiscalDocumentsService {
       )
     const checked = await this.inTx(organizationId, async tx => {
       await guard()
+      // The order of the void and the replace: the constancy of the annexes, the record, then the document
+      await this.lockConstancy(tx, organizationId)
+      const known = await tx.fiscalDocument.findFirst({
+        where: { id, organizationId },
+        select: { purchaseId: true, kind: true }
+      })
+      if (known === null) throw resourceNotFound('fiscal document')
+      if (known.kind !== (FiscalDocumentKind.PURCHASE as string) || known.purchaseId === null) {
+        throw this.invalid(FiscalDocumentStatus.REJECTED)
+      }
+      await this.lockPurchaseRecord(tx, organizationId, known.purchaseId)
       const doc = await this.lock(tx, organizationId, id)
       const status = doc.status as FiscalDocumentStatus
-      if (doc.kind !== (FiscalDocumentKind.PURCHASE as string) || doc.purchaseId === null) {
+      if (status !== FiscalDocumentStatus.REJECTED || doc.purchaseId === null) {
         throw this.invalid(status)
       }
-      if (status !== FiscalDocumentStatus.REJECTED) throw this.invalid(status)
-      await this.lockPurchaseRecord(tx, organizationId, doc.purchaseId)
       await this.assertBatchFinished(tx, organizationId, doc)
       // A refusal that the authority did not make (core refused it before sending: no `rejectedAt`) has no window and is fixed and retried
       // (the refusal of the authority resets the attempts to 0, so the moment of the refusal is the only mark of it)
@@ -3135,19 +3144,37 @@ export class FiscalDocumentsService {
     }
     // Only the state is kept (a digest of it): the answer of the authority may carry the seller's data
     const digest = createHash('sha256')
-      .update(`${consulted.state}:${doc.id}:${doc.submission}`)
+      .update(JSON.stringify({ state: consulted.state, answer: consulted }))
       .digest('hex')
-    const changed = await this.prisma.tenantTransaction(
+    const outcome = await this.prisma.tenantTransaction(
       { storeIds: [], organizationIds: [organizationId], userId: actor.userId },
       () =>
         this.prisma.transaction(async tx => {
+          // The same order as the first unit, and the same checks again: the person may have lost the store, and the invoice may have been
+          // sent again (a new submission) while the authority was asked
+          await this.lockConstancy(tx, organizationId)
           await this.lockPurchaseRecord(tx, organizationId, doc.purchaseId as string)
+          await guard()
+          const now = await this.lock(tx, organizationId, id)
+          if (
+            now.status !== (FiscalDocumentStatus.REJECTED as string) ||
+            now.submission !== doc.submission
+          ) {
+            return 'changed' as const
+          }
           const answer = await tx.$queryRaw<{ changed: boolean }[]>`
             SELECT fiscal_abandon_purchase_document(${organizationId}, ${doc.id}, ${consulted.state}, ${FiscalRejectionRetry.WINDOW_MS / 1000}::bigint, ${digest}) AS changed`
-          return answer[0]?.changed === true
+          // Still refused and not given up: the clock of the database says the window is not over yet
+          return answer[0]?.changed === true ? ('done' as const) : ('early' as const)
         })
     )
-    if (!changed) {
+    if (outcome === 'early') {
+      throw conflict(
+        FiscalConflictReasons.ABANDON_WINDOW_OPEN,
+        'the time to correct the invoice has not ended'
+      )
+    }
+    if (outcome === 'changed') {
       throw conflict(
         FiscalConflictReasons.ABANDON_NOT_DEFINITIVE,
         'the invoice changed while it was asked about'
