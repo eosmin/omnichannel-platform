@@ -28,6 +28,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { eraseSellerByHand } from '../helpers/seller-erase'
 
 const OK = 200
 const CREATED = 201
@@ -422,6 +423,27 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
         }
       } finally {
         spy.mockRestore()
+      }
+    })
+
+    it('a seller erased after its retention: the month is refused as unreadable, and the empty seal is never opened', async () => {
+      const erased = await record('A', { purchasedOn: monthBack(11).day })
+      await eraseSellerByHand(erased)
+      const cipher = app.get(CredentialCipher)
+      const opened = jest.spyOn(cipher, 'openRotating')
+      try {
+        const { actor } = await reader('annex5-erased')
+        const refused = await api(app, actor, ctx.storeA).get(monthUrl(11))
+        expect(refused.status).toBe(CONFLICT)
+        expect(errorOf(refused).metadata).toMatchObject({
+          reason: FiscalConflictReasons.ANNEX_REFUSED,
+          code: FiscalAnnexRefusals.EXCLUDED_SUBJECT_SELLER_UNREADABLE,
+          ids: [erased]
+        })
+        // An empty seal is not a damaged one: it is told as unreadable with no try and no error in the log
+        expect(opened).not.toHaveBeenCalled()
+      } finally {
+        opened.mockRestore()
       }
     })
 

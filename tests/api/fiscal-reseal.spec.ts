@@ -20,6 +20,7 @@ import { createCustomer, createOrder } from '../builders'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { eraseSellerByHand } from '../helpers/seller-erase'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 // The re-seal of the fiscal values after a rotation of CREDENTIALS_ENCRYPTION_KEY (Step 7.3-S11b-1). Keys are made on the fly (never a real
@@ -301,6 +302,21 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
       expect(again.conflicts).toBe(0)
     } finally {
       await removeExcludedPurchase(lostId)
+    }
+  })
+
+  it('leaves an erased seller out of the re-seal: an empty value is not a seal that no key opens', async () => {
+    const id = await makeExcludedPurchase(newCipher, { documentNumber: '5', name: 'Erased Later' })
+    try {
+      // Sealed with the current key: a run counts nothing of it
+      const before = await service(rotated()).run(ctx.orgA.id, unit)
+      await eraseSellerByHand(id)
+      const after = await service(rotated()).run(ctx.orgA.id, unit)
+      expect(after.failed).toEqual(before.failed)
+      expect(after.resealed).toBe(0)
+      expect(after.conflicts).toBe(before.conflicts)
+    } finally {
+      await removeExcludedPurchase(id)
     }
   })
 

@@ -7,12 +7,15 @@ import pg from 'pg'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import { sellerIndexKeyOf } from '@platform/core/compliance'
+import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
-import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
+import { connectionUrls, ensureStore, type OwnerClient } from '@platform/core/database-testing'
 import { FiscalDocumentKind, FiscalDocumentStatus } from '@platform/core/domain'
+import { DomainEvents } from '@platform/core/event-bus'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
 import { SIMULATOR_PROVIDER_ID } from '@platform/fiscal/simulator'
 
+import { SellerIndexSweeper } from '../../apps/worker/src/credentials/seller-index.sweeper'
 import { SellerRetentionEraser } from '../../apps/worker/src/credentials/seller-retention.eraser'
 import { createDsrSellerRequest } from '../builders/dsr'
 import { createTestApp } from '../helpers/app'
@@ -75,6 +78,19 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     const { id } = await owner.organization.create({ data: { name, slug: name } })
     freshOrganizations.push(id)
     return id
+  }
+  // The same with a store, for the cases that make a document (a document belongs to a store of the organization of its purchase)
+  const freshOrganizationWithStore = async (): Promise<{
+    organizationId: string
+    storeId: string
+  }> => {
+    const organizationId = await freshOrganization()
+    const store = await ensureStore(
+      owner,
+      organizationId,
+      `${prefix}-fresh-store-${randomUUID().slice(0, 8)}`
+    )
+    return { organizationId, storeId: store.id }
   }
   const eraser = (): SellerRetentionEraser =>
     new SellerRetentionEraser(
@@ -438,6 +454,108 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     expect(listed.rows.map(entry => entry.fiscal_seller_erase_due_hashes)).toEqual([allOld])
   })
 
+  it('does not list a hash held by an open request (by hash or by the purchases it names) or by a document that is not final', async () => {
+    const { organizationId, storeId } = await freshOrganizationWithStore()
+    const free = hashOf()
+    await makeRow(free, { organizationId })
+    const byHash = hashOf()
+    await makeRow(byHash, { organizationId })
+    const request = await createDsrSellerRequest(owner, { organizationId, status: 'in_progress' })
+    await owner.dataSubjectRequest.update({
+      where: { id: request.id },
+      data: { sellerDocumentHash: byHash }
+    })
+    const byPurchase = hashOf()
+    const namedId = await makeRow(byPurchase, { organizationId })
+    await createDsrSellerRequest(owner, {
+      organizationId,
+      status: 'manual_review',
+      purchaseIds: [namedId]
+    })
+    const withDocument = hashOf()
+    const documentedId = await makeRow(withDocument, { organizationId })
+    await makeDocument(
+      documentedId,
+      { organizationId, storeId, status: FiscalDocumentStatus.QUEUED },
+      {}
+    )
+    const listed = await as('worker', organizationId, client =>
+      client.query<{ fiscal_seller_erase_due_hashes: string }>(
+        'SELECT * FROM fiscal_seller_erase_due_hashes($1, NULL, 10)',
+        [organizationId]
+      )
+    )
+    expect(listed.rows.map(entry => entry.fiscal_seller_erase_due_hashes)).toEqual([free])
+  })
+
+  it('holds a seller whose purchase is recent even when it was entered long ago', async () => {
+    const hash = hashOf()
+    const id = await makeRow(hash, { on: RECENT, enteredOn: OLD })
+    expect(await erase(ctx.orgA.id, hash)).toBe(0)
+    expect((await row(id)).sellerErasedAt).toBeNull()
+  })
+
+  // The guard with its door OPEN and the triggers ON: each condition of the one change it lets through is what refuses the others
+  it('lets the open door through for the exact change only: not in the future, not from an erased row, not with a hash, not with a seal, not from a row with no hash', async () => {
+    const organizationId = await freshOrganization()
+    const live = await makeRow(hashOf())
+    const noHash = await makeRow(null, { organizationId })
+    const erasedHash = hashOf()
+    const erasedId = await makeRow(erasedHash)
+    expect(await erase(ctx.orgA.id, erasedHash)).toBe(1)
+    const now = "(now() AT TIME ZONE 'UTC')"
+    const empty = "decode('', 'hex')"
+    const refused = async (set: string, id: string): Promise<void> => {
+      await raw.query('BEGIN')
+      try {
+        await raw.query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
+        await expect(
+          raw.query(`UPDATE excluded_subject_purchases SET ${set} WHERE id = $1`, [id])
+        ).rejects.toThrow(/EXCLUDED_SUBJECT_IMMUTABLE/u)
+      } finally {
+        await raw.query('ROLLBACK')
+      }
+    }
+    await refused(
+      `seller_encrypted = ${empty}, seller_document_hash = NULL, seller_erased_at = ${now} + interval '1 day'`,
+      live
+    )
+    await refused(`seller_document_hash = NULL, seller_erased_at = ${now}`, live)
+    await refused(`seller_encrypted = ${empty}, seller_erased_at = ${now}`, live)
+    await refused(`seller_encrypted = ${empty}, seller_erased_at = ${now}`, noHash)
+    await refused(`seller_erased_at = ${now} - interval '1 hour'`, erasedId)
+    // The control: the same door lets the exact change through (rolled back here)
+    await raw.query('BEGIN')
+    try {
+      await raw.query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
+      const done = await raw.query(
+        `UPDATE excluded_subject_purchases SET seller_encrypted = ${empty}, seller_document_hash = NULL, seller_erased_at = ${now} WHERE id = $1`,
+        [live]
+      )
+      expect(done.rowCount).toBe(1)
+    } finally {
+      await raw.query('ROLLBACK')
+    }
+  })
+
+  it('opens the door only for the owner of the erasure function, never for a role that sets the name of the door by hand', async () => {
+    const asked = (client: pg.Client): Promise<boolean> =>
+      client
+        .query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
+        .then(() =>
+          client.query<{ open: boolean }>('SELECT fiscal_seller_erase_door_open() AS open')
+        )
+        .then(answer => answer.rows[0]?.open ?? false)
+    expect(await as('worker', ctx.orgA.id, asked)).toBe(false)
+    expect(await as('app', ctx.orgA.id, asked)).toBe(false)
+    await raw.query('BEGIN')
+    try {
+      expect(await asked(raw)).toBe(true)
+    } finally {
+      await raw.query('ROLLBACK')
+    }
+  })
+
   it('holds the seller for the creation date of a document alone, the other dates being old', async () => {
     const hash = hashOf()
     const id = await makeRow(hash)
@@ -645,38 +763,80 @@ describe('The erasure of a seller after the retention of their purchases', () =>
   })
 
   it('the nightly run lists the due sellers, erases them, counts what is held, audits counts only and leaves an erased row out of the gaps of the index', async () => {
+    const { organizationId, storeId } = await freshOrganizationWithStore()
     const due = hashOf()
     const held = hashOf()
-    await makeRow(due)
-    const heldId = await makeRow(held)
-    await makeDocument(heldId, { status: FiscalDocumentStatus.QUEUED }, {})
+    const dueId = await makeRow(due, { organizationId })
+    // An old purchase with a recent document: the list (the purchases alone) names the hash, the function holds it by the date of the document
+    const heldId = await makeRow(held, { organizationId })
+    await makeDocument(
+      heldId,
+      { organizationId, storeId },
+      { issuedAt: new Date(`${RECENT}T12:00:00Z`) }
+    )
     const gapsBefore = await owner.excludedSubjectPurchase.count({
-      where: sellerIndexPendingWhere(ctx.orgA.id, indexKey.id)
+      where: sellerIndexPendingWhere(organizationId, indexKey.id)
     })
 
-    const report = await eraser().run(ctx.orgA.id, { pageSize: 1 })
+    const report = await eraser().run(organizationId, { pageSize: 1 })
 
-    expect(report.erasedSellers).toBeGreaterThanOrEqual(1)
-    expect(report.held).toBeGreaterThanOrEqual(1)
-    expect(report.failed).toBe(0)
+    expect(report).toEqual({
+      considered: 2,
+      erasedSellers: 1,
+      erasedRows: 1,
+      held: 1,
+      failed: 0,
+      truncated: false
+    })
+    expect((await row(dueId)).sellerErasedAt).not.toBeNull()
     expect((await row(heldId)).sellerErasedAt).toBeNull()
     // Erased rows have no hash and never will: they leave the list of what the index still has to do (they were pending, with the hash of no key)
     expect(
       await owner.excludedSubjectPurchase.count({
-        where: sellerIndexPendingWhere(ctx.orgA.id, indexKey.id)
+        where: sellerIndexPendingWhere(organizationId, indexKey.id)
       })
     ).toBe(gapsBefore - report.erasedRows)
     // The entry names the organization and counts: never a seller, never a hash
     const [entry] = await waitForAuditEntries(owner, {
       action: AuditAction.DSR_SELLER_ERASED,
-      resourceId: ctx.orgA.id
+      resourceId: organizationId
     })
-    expect(entry?.metadata).toEqual({
-      sellers: report.erasedSellers,
-      purchases: report.erasedRows
-    })
+    expect(entry?.metadata).toEqual({ sellers: 1, purchases: 1 })
     expect(JSON.stringify([logged, report])).not.toMatch(/s[0-9a-f]{8}:[0-9a-f]{64}/u)
-    // A second run erases nothing more
-    expect((await eraser().run(ctx.orgA.id)).erasedRows).toBe(0)
+    // A second run erases nothing more, and the held one is still held
+    expect(await eraser().run(organizationId)).toMatchObject({ erasedRows: 0, held: 1 })
+  })
+
+  // The job of one organization (the reconcile of the index) is what runs the erasure in production: without the call nothing would be erased
+  describe('the reconcile of the index runs the erasure', () => {
+    const sweeper = (erasing: SellerRetentionEraser): SellerIndexSweeper =>
+      new SellerIndexSweeper(
+        app.get(PrismaService),
+        app.get(JobContext),
+        new CredentialCipher(randomBytes(32)),
+        app.get(DomainEvents),
+        erasing,
+        indexKey,
+        logger
+      )
+
+    it('erases a seller whose retention ended', async () => {
+      const organizationId = await freshOrganization()
+      const id = await makeRow(hashOf(indexKey.id), { organizationId })
+      await sweeper(eraser()).reconcile(organizationId)
+      expect((await row(id)).sellerErasedAt).not.toBeNull()
+    })
+
+    it('runs even when the erasure fails, and says so at the end (neither job hides the other)', async () => {
+      const organizationId = await freshOrganization()
+      const id = await makeRow(hashOf(indexKey.id), { organizationId })
+      const failing = {
+        run: () => Promise.reject(new Error('the erasure is down'))
+      } as unknown as SellerRetentionEraser
+      await expect(sweeper(failing).reconcile(organizationId)).rejects.toThrow(
+        /erasures of sellers failed/u
+      )
+      expect((await row(id)).sellerErasedAt).toBeNull()
+    })
   })
 })
