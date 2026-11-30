@@ -417,7 +417,7 @@ export class ExportGenerator {
 // The filters of an export as the audit entry keeps them. The entry is immutable and the erasure of a customer cannot reach it, so
 // the text a person typed to search (a name, an e-mail, a phone) is never copied into it: only that there was one.
 // The version of the CSV format the file of this kind is written in by this code; null for a kind the history of the formats does not cover
-function csvFormatVersionWritten(type: string, format: string): number | null {
+export function csvFormatVersionWritten(type: string, format: string): number | null {
   const id = Object.hasOwn(CsvFormatOfExportType, type) ? CsvFormatOfExportType[type] : undefined
   return id === undefined || format !== ExportFormats.CSV ? null : currentCsvFormatVersion(id)
 }

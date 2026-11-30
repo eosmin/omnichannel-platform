@@ -26,6 +26,7 @@ describe('HeavyProcessingProcessor', () => {
   const postFinance = jest.fn().mockResolvedValue({ outcome: 'posted' })
   const reconcileFinance = jest.fn().mockResolvedValue(undefined)
   const reconcileBooks = jest.fn().mockResolvedValue(undefined)
+  const reconcilePaidOrders = jest.fn().mockResolvedValue(undefined)
   const reconcileFiscal = jest.fn().mockResolvedValue(undefined)
   const resealFiscal = jest.fn().mockResolvedValue(undefined)
   const resealCredentials = jest.fn().mockResolvedValue(undefined)
@@ -61,6 +62,7 @@ describe('HeavyProcessingProcessor', () => {
     { post: postFinance } as never, // the automatic entries of the books: what it is handed is what is tested
     { reconcile: reconcileFinance } as never, // the daily check of the books: what it is handed is what is tested
     { reconcile: reconcileBooks } as never, // the read-only checks of the books: what it is handed is what is tested
+    { reconcile: reconcilePaidOrders } as never, // the check of the orders paid with no entry: what it is handed is what is tested
     { check: checkChain } as never, // the weekly check of the chain: what it is handed is what is tested
     { reconcile: reconcileFiscal } as never, // the daily check of the fiscal documents: what it is handed is what is tested
     { reconcile: resealFiscal } as never, // the re-seal of a rotation of the key: what it is handed is what is tested
@@ -424,6 +426,16 @@ describe('HeavyProcessingProcessor', () => {
       reconcileBooks.mockRejectedValueOnce(new Error('the read blinked'))
       await expect(reconcile({ organizationId: ORG_ID })).rejects.toThrow('the read blinked')
       expect(reconcileFinance).toHaveBeenCalledTimes(2)
+      expect(reconcileFiscal).toHaveBeenCalledTimes(2)
+    })
+
+    it('hands the organization to the check of the paid orders with no entry, and a failure of it does not hide the others', async () => {
+      reconcilePaidOrders.mockClear()
+      reconcileFiscal.mockClear()
+      await reconcile({ organizationId: ORG_ID })
+      expect(reconcilePaidOrders).toHaveBeenCalledWith(ORG_ID)
+      reconcilePaidOrders.mockRejectedValueOnce(new Error('the paid orders blinked'))
+      await expect(reconcile({ organizationId: ORG_ID })).rejects.toThrow('the paid orders blinked')
       expect(reconcileFiscal).toHaveBeenCalledTimes(2)
     })
 
