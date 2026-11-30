@@ -734,6 +734,8 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
        ORDER BY p.proname`
     // The closed list of the ones that WRITE: a new one is read by a person before it is added here
     const WRITERS = [
+      // Gives up a refused invoice of an excluded subject through its own door (D16-B): status only, the evidence row in the same statement
+      'fiscal_abandon_purchase_document',
       'fiscal_mask_document',
       'fiscal_reseal_contingency',
       'fiscal_reseal_document',
