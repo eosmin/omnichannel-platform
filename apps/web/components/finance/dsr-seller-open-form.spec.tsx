@@ -11,6 +11,8 @@ import { DsrSellerOpenForm } from './dsr-seller-open-form'
 
 const mockCreate = jest.fn<Promise<unknown>, unknown[]>()
 let mockProvider: unknown
+// What decides from which store the list of kinds comes (tenancy): the form must ask for the store it was given
+const mockUse = jest.fn((_storeId: string): unknown => mockProvider)
 
 jest.mock('@platform/api-client', () => ({
   ...jest.requireActual<object>('@platform/api-client'),
@@ -18,7 +20,7 @@ jest.mock('@platform/api-client', () => ({
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../lib/finance/use-purchase-provider', () => ({
-  usePurchaseProvider: (): unknown => mockProvider
+  usePurchaseProvider: (storeId: string): unknown => mockUse(storeId)
 }))
 jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
@@ -269,6 +271,8 @@ describe('the kind of document, chosen from the list of the provider when it has
     renderForm()
     const select = screen.getByLabelText<HTMLSelectElement>('documentType.label')
     expect(select.tagName).toBe('SELECT')
+    expect(mockUse).toHaveBeenCalledWith('s1')
+    expect(mockUse).not.toHaveBeenCalledWith('s2')
     expect(Array.from(select.options).map(option => option.textContent)).toEqual([
       'documentType.choose',
       'One',
@@ -328,6 +332,19 @@ describe('the kind of document, chosen from the list of the provider when it has
     await waitFor(() =>
       expect(screen.getByLabelText<HTMLSelectElement>('documentType.label').value).toBe('')
     )
+  })
+
+  it('wipes the chosen kind when the page is left (pagehide), as it does the typed one', () => {
+    mockProvider = provider
+    renderForm()
+    fireEvent.change(screen.getByLabelText('documentType.label'), { target: { value: '1' } })
+    type('documentNumber.label', NUMBER)
+    expect(screen.getByLabelText<HTMLSelectElement>('documentType.label').value).toBe('1')
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    expect(screen.getByLabelText<HTMLSelectElement>('documentType.label').value).toBe('')
+    expect(screen.getByLabelText<HTMLInputElement>('documentNumber.label').value).toBe('')
   })
 
   it('types the code when the provider declares no list for it', () => {
