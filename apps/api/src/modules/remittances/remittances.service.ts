@@ -36,7 +36,11 @@ import { StorageService } from '@platform/core/storage-module'
 import { encodeCursor } from '../customers/list-cursor'
 import type { Actor } from '../tenancy'
 
-import type { ListRemittancesQuery } from './remittances.schemas'
+import type {
+  DecideSurplusBody,
+  ListRemittancesQuery,
+  ListSurplusHoldsQuery
+} from './remittances.schemas'
 import {
   type PendingConnectionView,
   type PendingShipmentView,
@@ -47,6 +51,9 @@ import {
   type RemittanceTotalsView,
   type RemittanceView,
   remittanceViewOf,
+  SURPLUS_HOLD_SELECT,
+  type SurplusHoldView,
+  surplusHoldViewOf,
   type WrittenOffDifferenceView
 } from './remittances.views'
 
@@ -354,6 +361,49 @@ export class RemittancesApiService {
       userAgent: actor.userAgent
     })
     return { shipmentId, codStatus: CodStatus.WRITTEN_OFF }
+  }
+
+  async listSurplusHolds(
+    storeId: string,
+    query: ListSurplusHoldsQuery
+  ): Promise<{ data: SurplusHoldView[] }> {
+    const rows = await this.prisma.client.codSurplusHold.findMany({
+      where: { storeId, status: query.status },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: query.limit,
+      select: SURPLUS_HOLD_SELECT
+    })
+    return { data: rows.map(surplusHoldViewOf) }
+  }
+
+  // Deciding a surplus moves money in the books (E5b): it asks for remittances:manage (the controller) and, here, for the permission to move money. The
+  // decider is the person of the request.
+  async decideSurplus(
+    storeId: string,
+    holdId: string,
+    body: DecideSurplusBody,
+    actor: Actor
+  ): Promise<SurplusHoldView> {
+    await this.assertMayMoveMoney(storeId, actor, 'deciding a surplus')
+    const done = await this.writes.decideSurplus(
+      storeId,
+      holdId,
+      body.decision,
+      body.reason,
+      refOf(actor)
+    )
+    this.record(storeId, AuditAction.REMITTANCE_SURPLUS_DECIDED, done.remittanceId, actor, {
+      holdId,
+      decision: body.decision,
+      reason: body.reason,
+      surplusCents: done.surplusCents
+    })
+    const row = await this.prisma.client.codSurplusHold.findFirst({
+      where: { id: holdId, storeId },
+      select: SURPLUS_HOLD_SELECT
+    })
+    if (row === null) throw resourceNotFound('surplus hold')
+    return surplusHoldViewOf(row)
   }
 
   async void(

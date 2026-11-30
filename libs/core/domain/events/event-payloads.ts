@@ -167,6 +167,16 @@ export interface RemittanceDifferenceWrittenOffPayload {
   actor: ActorRef
 }
 
+// The hold of a surplus that a person decided, and who did it. The decision and the reason are in the hold itself (the books read them there)
+export interface RemittanceSurplusDecidedPayload {
+  storeId: string
+  holdId: string
+  // The line the hold is of: the source of its entry in the books
+  lineId: string
+  remittanceId: string
+  actor: ActorRef
+}
+
 // A data request the reviewers must look at (Step 7.2-H2b-2): ids and a code only, never an address or a name. `reason` says why it came back
 // (a name of `DsrErasureReturnReasons` or of `DsrFailureCodes`)
 export interface DsrAttentionPayload {
@@ -766,6 +776,7 @@ export interface DomainEventPayloads {
   [Events.REMITTANCE_CONFIRMED]: RemittanceEventPayload
   [Events.REMITTANCE_VOIDED]: RemittanceEventPayload
   [Events.REMITTANCE_DIFFERENCE_WRITTEN_OFF]: RemittanceDifferenceWrittenOffPayload
+  [Events.REMITTANCE_SURPLUS_DECIDED]: RemittanceSurplusDecidedPayload
   [Events.CARRIER_GUIDES_PURCHASED]: CarrierGuidesMovementPayload
   [Events.CARRIER_GUIDES_PURCHASE_VOIDED]: CarrierGuidesMovementPayload
   [Events.REMITTANCE_OVERDUE]: RemittanceOverduePayload

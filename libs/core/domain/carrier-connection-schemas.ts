@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { CarrierFeeLimits } from './carrier-fee-rules'
 import { CarrierChargeModel } from './carrier-guide-constants'
+import { SurplusLimits } from './cod-surplus'
 import { CLOCK_TIME_PATTERN } from './settings-constants'
 import { CarrierConnectionLimits, CarrierId, LabelFormat } from './shipping-constants'
 import { ShippingPayer } from './status-enums'
@@ -90,6 +91,9 @@ const settings = {
   minShippingFeeCents: feeCents.nullable().optional(),
   maxShippingFeeCents: feeCents.nullable().optional(),
   remittanceDeductsFee: z.boolean().optional(),
+  // What a line of a remittance may report over what its guide was expected to bring before the surplus is held out of the books until a person decides it
+  // (TDD_18 §4.2 E5b). 0 holds any surplus. Moves money in the books: it is agreed with the fees and needs the permission to move money
+  surplusCapCents: z.number().int().min(0).max(SurplusLimits.MAX_CAP_CENTS).optional(),
   // How the carrier charges the business for its guides: it decides the entry of the books (TDD_18 §4.2, E4). Needs the permission to agree fees
   chargeModel: z.enum(Object.values(CarrierChargeModel) as [string, ...string[]]).optional(),
   // What the carrier keeps of the cash it collects (TDD_17 §4.15). Null clears it. Which of them a carrier takes is the plugin's declaration

@@ -22,6 +22,7 @@ export function assertMayAgreeFees(
     commissionBps?: number | null | undefined
     serviceRatesCents?: unknown
     chargeModel?: string | undefined
+    surplusCapCents?: number | undefined
   },
   permissions: readonly Permission[]
 ): void {
@@ -30,6 +31,17 @@ export function assertMayAgreeFees(
     body.commissionBps !== undefined ||
     body.serviceRatesCents !== undefined ||
     body.chargeModel !== undefined
+  // The cap of the surplus decides what enters the books unseen: it is agreed with the fees AND by someone who may move money (E5b)
+  if (
+    body.surplusCapCents !== undefined &&
+    !(mayViewCarrierFees(permissions) && permissions.includes(Permissions.FINANCE_MOVE_MONEY))
+  ) {
+    throw new PlatformException(
+      ErrorCodes.PERMISSION_DENIED,
+      'changing the cap of the surplus of a carrier needs the permissions to view carrier fees and to move money',
+      HttpStatusCodes.FORBIDDEN
+    )
+  }
   if (touches && !mayViewCarrierFees(permissions)) {
     throw new PlatformException(
       ErrorCodes.PERMISSION_DENIED,

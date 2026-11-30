@@ -59,6 +59,7 @@ const connection = {
   minShippingFeeCents: null,
   maxShippingFeeCents: null,
   remittanceDeductsFee: false,
+  surplusCapCents: 0,
   chargeModel: 'invoiced',
   commissionBps: null,
   serviceRatesCents: {},

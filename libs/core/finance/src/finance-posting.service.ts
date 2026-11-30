@@ -31,6 +31,8 @@ import {
   RemittanceStatus,
   SaleRecognition,
   SettlingOutcomes,
+  SurplusDecisionReason,
+  SurplusHoldStatus,
   TRANSFER_WRITE_OFF_POSTING_START,
   ShipmentInactiveStatuses,
   ShipmentKind,
@@ -65,7 +67,8 @@ import {
   type PriorLine,
   type RemittanceLineSettlement,
   settledBefore,
-  settleRemittanceLine
+  settleRemittanceLine,
+  surplusDecisionLines
 } from './carrier-entry-rules'
 import type { DraftLine } from './entry-rules'
 import { grossExchangeView } from './exchange-gross'
@@ -120,6 +123,16 @@ type Candidate =
 // What the posting reads of the settings of the books
 type PostingSettings = { accountingStartDate: Date; recognizeSaleOn: string }
 
+// What a line reported that is NOT in the books: the surplus held over the cap of its connection (E5b), kept out until a person decides it. The entry of the
+// remittance, and what later entries read of it, work with what is left. The figure is the hold's, fixed when the remittance was confirmed.
+const heldOf = (row: { surplusHold: { surplusCents: number } | null }): number =>
+  row.surplusHold?.surplusCents ?? 0
+const bookedOf = <
+  T extends { reportedCents: number; surplusHold: { surplusCents: number } | null }
+>(
+  row: T
+): T => ({ ...row, reportedCents: row.reportedCents - heldOf(row) })
+
 const NOTHING: Candidate = { kind: 'nothing' }
 const failed = (reason: FinancePostingFailureReason): Extract<Candidate, { kind: 'failed' }> => ({
   kind: 'failed',
@@ -157,6 +170,9 @@ const keyOf = (input: PostSourceInput): string => {
       return FinancePostingKey.GUIDE_PURCHASE_VOID(input.sourceId)
     case FinanceEventKind.TRANSFER_WRITE_OFF:
       return FinancePostingKey.TRANSFER_LINE_WRITE_OFF(input.sourceId)
+    case FinanceEventKind.SURPLUS_DECISION:
+      // The source of a decision is the LINE the hold is of (one hold per line, one decision per hold): whatever races ends with one entry
+      return FinancePostingKey.LINE_SURPLUS(input.sourceId)
   }
 }
 
@@ -519,6 +535,8 @@ export class FinancePostingService {
           dateToDay(settings.accountingStartDate),
           recognizeSaleOn
         )
+      case FinanceEventKind.SURPLUS_DECISION:
+        return this.loadSurplusDecision(tx, input)
       case FinanceEventKind.COD_WRITE_OFF:
         return this.loadWriteOff(
           tx,
@@ -955,6 +973,7 @@ export class FinancePostingService {
         remittanceId: true,
         reportedCents: true,
         reportedFeeCents: true,
+        surplusHold: { select: { surplusCents: true } },
         settlement: { select: { reportedCents: true, deductedCents: true, keptFee: true } }
       }
     })
@@ -963,6 +982,7 @@ export class FinancePostingService {
     const wanted = [
       ...new Set(
         lines
+          .map(bookedOf)
           .filter(line => !lineSettlesNothing(line, shipment.connection.remittanceDeductsFee))
           .map(line => FinancePostingKey.REMITTANCE_CONFIRM(line.remittanceId))
       )
@@ -984,7 +1004,7 @@ export class FinancePostingService {
     if (estimate === null) return failed(FinancePostingFailureReason.SOURCE_NOT_READY)
     const deducts = shipment.connection.remittanceDeductsFee
     // What each remittance cleared is what its entry posted (the stored figure), never rebuilt from rows that may have changed since (A12)
-    const settled: SettledLine[] = settledBefore(lines, {
+    const settled: SettledLine[] = settledBefore(lines.map(bookedOf), {
       estimateCents: estimate,
       deductsFee: deducts,
       grossCents: shipment.codAmountCents
@@ -1678,6 +1698,7 @@ export class FinancePostingService {
         shipmentId: true,
         reportedCents: true,
         reportedFeeCents: true,
+        surplusHold: { select: { surplusCents: true } },
         shipment: {
           select: {
             orderId: true,
@@ -1738,18 +1759,21 @@ export class FinancePostingService {
         remittanceId: true,
         reportedCents: true,
         reportedFeeCents: true,
+        surplusHold: { select: { surplusCents: true } },
         remittance: { select: { confirmedAt: true } },
         settlement: { select: { reportedCents: true, deductedCents: true, keptFee: true } }
       }
     })
     // What an earlier remittance of a guide cleared is its entry's figure: one that is not posted yet makes this wait, or this one would be settled as if it
     // were first and its figure written down as a fact (one confirmed before the books began has no entry and is never waited for)
-    const needed = earlier.filter(
-      row =>
-        row.remittance.confirmedAt !== null &&
-        dayInZone(row.remittance.confirmedAt, remittance.store.timezone) >= accountingStartDate &&
-        !lineSettlesNothing(row, remittance.connection.remittanceDeductsFee)
-    )
+    const needed = earlier
+      .map(bookedOf)
+      .filter(
+        row =>
+          row.remittance.confirmedAt !== null &&
+          dayInZone(row.remittance.confirmedAt, remittance.store.timezone) >= accountingStartDate &&
+          !lineSettlesNothing(row, remittance.connection.remittanceDeductsFee)
+      )
     if (needed.length > 0) {
       const wanted = [
         ...new Set(needed.map(row => FinancePostingKey.REMITTANCE_CONFIRM(row.remittanceId)))
@@ -1761,7 +1785,7 @@ export class FinancePostingService {
     }
     // Each guide's earlier lines, grouped once: a file can carry thousands of guides and this runs under the lock of the books
     const earlierOf = new Map<string, PriorLine[]>()
-    for (const row of earlier) {
+    for (const row of earlier.map(bookedOf)) {
       if (row.shipmentId === null) continue
       const rows = earlierOf.get(row.shipmentId) ?? []
       rows.push({
@@ -1798,7 +1822,8 @@ export class FinancePostingService {
         grossCents: line.shipment.codAmountCents
       })
       const settlement = settleRemittanceLine({
-        reportedCents: line.reportedCents,
+        // What is held is not cleared: the receivable stays open for it until the surplus is decided (the hold carries its own entry)
+        reportedCents: line.reportedCents - heldOf(line),
         reportedFeeCents: line.reportedFeeCents,
         estimateCents: estimate,
         deductsFee: deducts,
@@ -1846,6 +1871,78 @@ export class FinancePostingService {
           }))
         })
       }
+    }
+  }
+
+  // E5b: the surplus of a line, decided by a person (the source is the line). Pending holds, and the ones the void of their remittance closed, post nothing.
+  // The money went to the account of the remittance (or the default bank): the same destination its entry used, if it is still one the books can post to.
+  private async loadSurplusDecision(
+    tx: PrismaTransaction,
+    input: PostSourceInput
+  ): Promise<Candidate> {
+    const hold = await tx.codSurplusHold.findFirst({
+      where: { lineId: input.sourceId, organizationId: input.organizationId },
+      select: {
+        id: true,
+        storeId: true,
+        status: true,
+        surplusCents: true,
+        reasonCode: true,
+        decidedAt: true,
+        line: {
+          select: {
+            remittance: {
+              select: {
+                connectionId: true,
+                destinationAccountId: true,
+                store: { select: { timezone: true } }
+              }
+            }
+          }
+        }
+      }
+    })
+    if (
+      hold === null ||
+      hold.decidedAt === null ||
+      hold.status === (SurplusHoldStatus.PENDING as string) ||
+      hold.reasonCode === (SurplusDecisionReason.REMITTANCE_VOIDED as string)
+    ) {
+      return NOTHING
+    }
+    const { remittance } = hold.line
+    let destinationAccountId: string | null = null
+    if (remittance.destinationAccountId !== null) {
+      const account = await tx.ledgerAccount.findFirst({
+        where: { id: remittance.destinationAccountId, organizationId: input.organizationId },
+        select: { id: true, cashKind: true, active: true, isPostable: true }
+      })
+      const problem = account === null ? null : remittanceDestinationProblem(account)
+      if (account === null || problem === RemittanceDestinationProblem.INACTIVE) {
+        return failed(FinancePostingFailureReason.ACCOUNT_INACTIVE)
+      }
+      if (problem === RemittanceDestinationProblem.NOT_CASH) {
+        return failed(FinancePostingFailureReason.ACCOUNT_NOT_POSTABLE)
+      }
+      destinationAccountId = account.id
+    }
+    const approved = hold.status === (SurplusHoldStatus.APPROVED as string)
+    const accounts = await this.accountsOf(tx, input.organizationId)
+    return {
+      kind: 'entry',
+      sourceDay: dayInZone(hold.decidedAt, remittance.store.timezone),
+      type: JournalEntryType.COD_REMITTANCE,
+      sourceType: FinanceSourceType.COD_SURPLUS_HOLD,
+      key: FinancePostingKey.LINE_SURPLUS(input.sourceId),
+      memo: approved ? FinanceAutoMemo.SURPLUS_APPROVED : FinanceAutoMemo.SURPLUS_REJECTED,
+      result: surplusDecisionLines({
+        accounts,
+        destinationAccountId,
+        carrierConnectionId: remittance.connectionId,
+        storeId: hold.storeId,
+        cents: hold.surplusCents,
+        approved
+      })
     }
   }
 

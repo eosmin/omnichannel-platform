@@ -15,7 +15,8 @@ import {
   PartyType,
   ReconciliationMatchStatus,
   RemittanceStatus,
-  SaleRecognition
+  SaleRecognition,
+  SurplusHoldStatus
 } from '@platform/core/domain'
 import {
   type CarrierReceivableDifference,
@@ -36,6 +37,8 @@ export interface BooksReconcileReport {
   >
 }
 
+// The label of the log of the count of pending surpluses (a gauge of its own, not a series of the findings gauge)
+const SURPLUS_CHECK = 'surplus_holds_pending'
 const NOT_COMPARABLE = Symbol('not comparable')
 
 interface CarrierRow {
@@ -57,6 +60,8 @@ export class BooksReconciler {
     private readonly prisma: PrismaService,
     private readonly jobContext: JobContext,
     @InjectMetric(MetricNames.FINANCE_BOOKS_FINDINGS) private readonly findings: Gauge<string>,
+    @InjectMetric(MetricNames.FINANCE_SURPLUS_HOLDS_PENDING)
+    private readonly surplusPending: Gauge<string>,
     private readonly logger: PinoLogger
   ) {
     this.logger.setContext(BooksReconciler.name)
@@ -72,7 +77,8 @@ export class BooksReconciler {
   async reconcile(organizationId: string): Promise<BooksReconcileReport> {
     const failures: Error[] = []
     const attempt = async <T>(
-      kind: BooksFindingKind,
+      // The name of the check in the log: a kind of the findings gauge, or the label of a check that has a gauge of its own
+      kind: BooksFindingKind | typeof SURPLUS_CHECK,
       read: () => Promise<T>
     ): Promise<T | null> => {
       try {
@@ -151,6 +157,10 @@ export class BooksReconciler {
         set(kind, value)
       }
     }
+    // The surpluses nobody decided: they are NOT in the books until a person approves them (E5b). A gauge of its own, so its alert (more than zero for
+    // three days) does not depend on the kinds above
+    const pending = await attempt(SURPLUS_CHECK, () => this.pendingSurplusHolds(organizationId))
+    if (pending !== null) this.surplusPending.set({ organization_id: organizationId }, pending)
     this.logger.info(
       { organizationId, counts, carriers: carrierReceivable.length },
       'the books were read'
@@ -229,6 +239,12 @@ export class BooksReconciler {
   }
 
   // The lines of the statements of the cash accounts (cash, bank, wallet) that no person confirmed against the journal
+  private async pendingSurplusHolds(organizationId: string): Promise<number> {
+    return this.prisma.client.codSurplusHold.count({
+      where: { organizationId, status: SurplusHoldStatus.PENDING }
+    })
+  }
+
   private async unmatchedStatementLines(organizationId: string): Promise<number> {
     const rows = await this.prisma.client.$queryRaw<CountRow[]>`
       SELECT COUNT(*)::bigint AS n

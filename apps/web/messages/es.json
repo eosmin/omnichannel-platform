@@ -851,6 +851,9 @@
     "REMITTANCE_INVALID_STATUS_TRANSITION": "La remesa no puede pasar a ese estado",
     "CARRIER_GUIDE_VOID_EXCEEDS_BALANCE": "Parte de las guías de esta compra ya se usó: anularla dejaría el saldo bajo cero. Registra un ajuste en su lugar",
     "REMITTANCE_NOTHING_TO_SETTLE": "Esta remesa no tiene nada que liquidar",
+    "SURPLUS_HOLD_ALREADY_DECIDED": "Este excedente ya fue decidido",
+    "SURPLUS_HOLD_REMITTANCE_VOIDED": "La remesa de este excedente fue anulada, por lo que no se puede aprobar",
+    "REMITTANCE_HAS_APPROVED_SURPLUS": "Una remesa con un excedente decidido no se puede anular",
     "REMITTANCE_TOO_MANY_LINES": "Una remesa admite como máximo 5.000 líneas",
     "RESOURCE_ALREADY_EXISTS": "Ya hay un elemento con ese nombre.",
     "RESOURCE_CONFLICT": "Alguien lo cambió al mismo tiempo. Recarga e inténtalo de nuevo",
@@ -6956,6 +6959,7 @@
         "supplier_payment": "Un pago a proveedor",
         "supplier_payment_return": "Una devolución de un pago a proveedor",
         "carrier_guide_movement": "Una compra de guías de transportista",
+        "cod_surplus_hold": "Un excedente de contra entrega",
         "finance_transaction": "Un gasto, ingreso o transferencia",
         "manual": "Un asiento escrito a mano"
       },
@@ -8305,6 +8309,7 @@
         "supplier_payment": "Pago a proveedor",
         "supplier_payment_return": "Devolución de pago a proveedor",
         "carrier_guide_movement": "Guías de transportista",
+        "cod_surplus_hold": "Excedente de contra entrega",
         "finance_transaction": "Gasto, ingreso o transferencia",
         "manual": "Asiento manual"
       }

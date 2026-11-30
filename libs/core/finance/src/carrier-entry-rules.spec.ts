@@ -11,7 +11,8 @@ import {
   replaySettlements,
   type RoleAccounts,
   settledBefore,
-  settleRemittanceLine
+  settleRemittanceLine,
+  surplusDecisionLines
 } from './index'
 
 const accounts: RoleAccounts = role => `acc-${role}`
@@ -893,5 +894,60 @@ describe('guidePurchaseLines (E15, E16)', () => {
         reversal: false
       })
     ).toMatchObject({ ok: false, role: AccountRole.BANK_DEFAULT })
+  })
+})
+
+describe('surplusDecisionLines (E5b)', () => {
+  const base = {
+    accounts,
+    destinationAccountId: null,
+    carrierConnectionId: CARRIER,
+    storeId: STORE,
+    cents: 498
+  }
+
+  it('an approved surplus brings the cash in against the gain of the cash on delivery', () => {
+    const result = surplusDecisionLines({ ...base, approved: true })
+    if (!result.ok) throw new Error('not ok')
+    expect(lineOf(result.lines, `acc-${AccountRole.BANK_DEFAULT}`)).toMatchObject({
+      debitCents: 498,
+      creditCents: 0
+    })
+    expect(lineOf(result.lines, `acc-${AccountRole.COD_DIFFERENCES}`)).toMatchObject({
+      debitCents: 0,
+      creditCents: 498
+    })
+    expect(sum(result.lines, 'debitCents')).toBe(sum(result.lines, 'creditCents'))
+  })
+
+  it('a rejected surplus is owed back to the carrier, on its own party', () => {
+    const result = surplusDecisionLines({ ...base, approved: false })
+    if (!result.ok) throw new Error('not ok')
+    expect(lineOf(result.lines, `acc-${AccountRole.PAYABLE_CARRIERS}`)).toMatchObject({
+      creditCents: 498,
+      partyType: PartyType.CARRIER_CONNECTION,
+      partyId: CARRIER
+    })
+    expect(lineOf(result.lines, `acc-${AccountRole.COD_DIFFERENCES}`)).toBeUndefined()
+  })
+
+  it('goes to the account the remittance chose, not to the default bank', () => {
+    const result = surplusDecisionLines({ ...base, approved: true, destinationAccountId: 'cash-2' })
+    if (!result.ok) throw new Error('not ok')
+    expect(lineOf(result.lines, 'cash-2')?.debitCents).toBe(498)
+    expect(lineOf(result.lines, `acc-${AccountRole.BANK_DEFAULT}`)).toBeUndefined()
+  })
+
+  it('a surplus of nothing posts nothing, and a missing role fails visibly', () => {
+    expect(surplusDecisionLines({ ...base, cents: 0, approved: true })).toEqual({
+      ok: true,
+      lines: []
+    })
+    const noBank: RoleAccounts = role => (role === AccountRole.BANK_DEFAULT ? null : `acc-${role}`)
+    expect(surplusDecisionLines({ ...base, approved: true, accounts: noBank })).toEqual({
+      ok: false,
+      reason: FinancePostingFailureReason.ROLE_NOT_MAPPED,
+      role: AccountRole.BANK_DEFAULT
+    })
   })
 })

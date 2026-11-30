@@ -27,6 +27,11 @@ const DEFINER_FUNCTIONS: Readonly<Record<string, readonly string[] | typeof TRIG
   apply_journal_line_to_balance: TRIGGER,
   // binds the row of what a remittance cleared to its line and to the entry of its confirmation (4B.8b-2c): reads, writes nothing
   check_cod_remittance_line_settlement: TRIGGER,
+  // binds a surplus hold to the confirmed line it is of, to the cap of the connection and to the store (4B.8b-2c PR5): reads, writes nothing
+  check_cod_surplus_hold_bound: TRIGGER,
+  // THE decision of a surplus hold, the one change the application roles cannot make with a statement of their own: the api decides, and the worker closes (the void
+  // of a remittance runs in the api; the worker holds it for the sweep that may close what a lost job left)
+  decide_cod_surplus_hold: [APP, WORKER],
   // the purge of the audit trail: the worker only
   purge_audit_logs: [WORKER],
   // resolvers that find their store before any context exists

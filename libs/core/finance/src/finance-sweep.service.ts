@@ -20,6 +20,8 @@ import {
   SaleRecognition,
   ShipmentKind,
   ShipmentStatus,
+  SurplusDecisionReason,
+  SurplusHoldStatus,
   TRANSFER_WRITE_OFF_POSTING_START,
   TransferShortageAction,
   TransferStatus
@@ -760,6 +762,37 @@ export class FinanceSweepService {
             FinancePostingKey.SHIPMENT_WRITE_OFF(shipment.id),
             shipment.writtenOffAt ?? since,
             shipment.writtenOffAt ?? undefined
+          )
+        ]
+      },
+      out
+    )
+    // E5b: the surplus of a line, decided by a person, by the day it was decided. A pending hold has no entry, and one the void of its remittance closed
+    // posts nothing, so neither is a candidate.
+    await this.collect(
+      {
+        ...common,
+        page: (after, take) =>
+          this.prisma.client.codSurplusHold.findMany({
+            where: {
+              organizationId,
+              status: { in: [SurplusHoldStatus.APPROVED, SurplusHoldStatus.REJECTED] },
+              reasonCode: { not: SurplusDecisionReason.REMITTANCE_VOIDED },
+              decidedAt: { gte: since }
+            },
+            select: { id: true, lineId: true, decidedAt: true },
+            orderBy: { id: 'asc' },
+            take,
+            ...cursor(after)
+          }),
+        of: hold => [
+          make(
+            FinanceSourceType.COD_SURPLUS_HOLD,
+            hold.lineId,
+            FinanceEventKind.SURPLUS_DECISION,
+            FinancePostingKey.LINE_SURPLUS(hold.lineId),
+            hold.decidedAt ?? since,
+            hold.decidedAt ?? undefined
           )
         ]
       },

@@ -96,6 +96,15 @@ export async function cleanUp(owner: OwnerClient, prefix: string): Promise<void>
     })
     await tx.$executeRawUnsafe('ALTER TABLE cod_remittance_line_settlements ENABLE TRIGGER USER')
   })
+  // The surplus holds of a line restrict it too, and are append-only for everyone: the same way
+  // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
+  await owner.$transaction(async tx => {
+    await tx.$executeRawUnsafe('ALTER TABLE cod_surplus_holds DISABLE TRIGGER USER')
+    await tx.codSurplusHold.deleteMany({
+      where: { organization: { slug: { startsWith: prefix } } }
+    })
+    await tx.$executeRawUnsafe('ALTER TABLE cod_surplus_holds ENABLE TRIGGER USER')
+  })
   // The lines of a remittance restrict their shipment, and the shipments they settled restrict the remittance
   await owner.codRemittanceLine.deleteMany({ where: ofRun })
   // The ledger of guides restricts the shipment a consume or a refund is about, and is append-only even for the owner

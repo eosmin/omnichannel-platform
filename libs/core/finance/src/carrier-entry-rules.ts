@@ -362,3 +362,46 @@ export function remittanceLines(input: {
   }
   return result
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// E5b: the surplus of a line of a remittance that a person decided (TDD_18 §4.2). The entry of the remittance did not take it: the cash was received and
+// is not in the books until now. **[ACCOUNTANT]** both accounts below are the proposal of the system, to confirm with the accountant before the first real one:
+//   approved:  Dr the account the money went to ... the surplus
+//              Cr COD_DIFFERENCES ................. the surplus (the carrier's figure is right: a gain of the cash on delivery, the account E7 uses for a loss)
+//   rejected:  Dr the account the money went to ... the surplus
+//              Cr PAYABLE_CARRIERS ................ the surplus (it is the carrier's money: owed back to it)
+export function surplusDecisionLines(input: {
+  accounts: RoleAccounts
+  // The account the money of the remittance went to (already checked), or null for the role BANK_DEFAULT
+  destinationAccountId: string | null
+  carrierConnectionId: string
+  storeId: string
+  cents: number
+  approved: boolean
+}): AutoEntry {
+  if (input.cents === 0) return { ok: true, lines: [] }
+  const destination = input.destinationAccountId ?? input.accounts(AccountRole.BANK_DEFAULT)
+  if (destination === null) return missing(AccountRole.BANK_DEFAULT)
+  const credit = linesOf(
+    input.accounts,
+    [],
+    [
+      input.approved
+        ? { role: AccountRole.COD_DIFFERENCES, cents: input.cents }
+        : {
+            role: AccountRole.PAYABLE_CARRIERS,
+            cents: input.cents,
+            party: { partyType: PartyType.CARRIER_CONNECTION, partyId: input.carrierConnectionId }
+          }
+    ],
+    { storeId: input.storeId }
+  )
+  if (!credit.ok) return credit
+  return {
+    ok: true,
+    lines: [
+      { accountId: destination, debitCents: input.cents, creditCents: 0, storeId: input.storeId },
+      ...credit.lines
+    ]
+  }
+}

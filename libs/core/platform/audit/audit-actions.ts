@@ -182,6 +182,8 @@ export const AuditAction = {
   REMITTANCE_CONFIRMED: 'remittance.confirmed',
   REMITTANCE_VOIDED: 'remittance.voided',
   REMITTANCE_DIFFERENCE_WRITTEN_OFF: 'remittance.difference_written_off',
+  // A person decided the surplus of a line of a remittance: the decision (approve or reject) and its reason code are in the metadata
+  REMITTANCE_SURPLUS_DECIDED: 'remittance.surplus_decided',
   STORE_PREFERENCES_UPDATED: 'store_preferences.updated',
 
   // Security configuration

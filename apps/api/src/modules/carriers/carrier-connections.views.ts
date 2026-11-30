@@ -47,6 +47,8 @@ export interface CarrierConnectionView {
   minShippingFeeCents: number | null
   maxShippingFeeCents: number | null
   remittanceDeductsFee: boolean
+  // What a line may report over its guide before the surplus is held out of the books (E5b)
+  surplusCapCents: number
   // CarrierChargeModel: how the carrier charges the business for its guides (the books read it)
   chargeModel: string
   // What the owner agreed with the carrier (§4.15): its commission over the cash it collects in basis points, and the cost of a guide in
@@ -145,6 +147,7 @@ export const CONNECTION_SELECT = {
   minShippingFeeCents: true,
   maxShippingFeeCents: true,
   remittanceDeductsFee: true,
+  surplusCapCents: true,
   chargeModel: true,
   commissionBps: true,
   serviceRatesCents: true,
@@ -186,6 +189,7 @@ export interface ConnectionRow {
   minShippingFeeCents: number | null
   maxShippingFeeCents: number | null
   remittanceDeductsFee: boolean
+  surplusCapCents: number
   chargeModel: string
   commissionBps: number | null
   serviceRatesCents: unknown
