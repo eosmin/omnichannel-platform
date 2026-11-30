@@ -9132,7 +9132,10 @@
         "documentType": {
           "label": "Document type",
           "hint": "The two-digit code the fiscal provider uses for the document.",
-          "invalid": "Enter the code of one or two digits."
+          "invalid": "Enter the code of one or two digits.",
+          "choose": "Choose the kind of document",
+          "required": "Choose the kind of document from the list.",
+          "listHint": "Choose the kind from the list of your fiscal provider, the one the purchase was recorded with."
         },
         "documentNumber": {
           "label": "Document number",
