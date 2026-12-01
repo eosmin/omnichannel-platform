@@ -76,7 +76,15 @@ function PostingRow({
   const [dismissing, setDismissing] = useState(false)
   // The reason is a code the server sends: its key is computed, so it is read through the loose translator
   const loose = t as unknown as Translate
-  const event = t('event', { source: posting.sourceType, kind: posting.eventKind })
+  // The kind of event and its source are said in words (a code of the books is never shown); the first characters of the source tell
+  // two failures of one kind apart, for the eye and for a reader of the screen
+  const words = (group: 'kinds' | 'sources', code: string): string =>
+    loose.has(`${group}.${code}`) ? loose(`${group}.${code}`) : loose(`${group}.unknown`)
+  const event = t('event', {
+    kind: words('kinds', posting.eventKind),
+    source: words('sources', posting.sourceType),
+    ref: posting.sourceId.slice(0, 8)
+  })
   // Only the failure of a refunded payment can be left as it is, and only by whoever books by hand (the api checks both); trying it
   // again can never post it, so it has no retry
   const refunded = posting.reason === (FinancePostingFailureReason.PAYMENT_REFUNDED as string)

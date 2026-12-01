@@ -93,6 +93,8 @@ export function DsrSellerList({ storeId }: { storeId: string }): ReactElement {
                   deadlineDay={day(row.deadlineAt)}
                   statusText={statusText(row.status)}
                   reasonText={reasonTextOf(row.notes, tReasons)}
+                  fileText={fileTextOf(row, t, day)}
+                  canDownload={fileStateOf(row) === FileStates.READY}
                   retainedDay={
                     row.retainedRecordsSummary === null
                       ? null
@@ -160,12 +162,48 @@ function reasonTextOf(
   return known === undefined ? code : t(known)
 }
 
+const FileStates = {
+  NONE: 'none',
+  PREPARING: 'preparing',
+  READY: 'ready',
+  EXPIRED: 'expired'
+} as const
+type FileState = (typeof FileStates)[keyof typeof FileStates]
+
+// What there is of the file of a request. The file is made once a day (a scheduled job) after the request is approved, so an approved request
+// has none for up to a day; it stands for some days; after its date it is gone. Any other request has no file: a closed one that handed
+// nothing over (its date is the day it closed) shows the expiry like any other.
+function fileStateOf(row: DsrSellerRequestView): FileState {
+  const stands =
+    row.status === String(DsrStatus.IN_PROGRESS) || row.status === String(DsrStatus.COMPLETED)
+  if (!stands) return FileStates.NONE
+  if (row.fileExpiresAt === null) {
+    return row.status === String(DsrStatus.IN_PROGRESS) ? FileStates.PREPARING : FileStates.NONE
+  }
+  return new Date(row.fileExpiresAt).getTime() > Date.now() ? FileStates.READY : FileStates.EXPIRED
+}
+
+function fileTextOf(
+  row: DsrSellerRequestView,
+  t: (key: 'file.preparing' | 'file.ready' | 'file.expired', values?: { day: string }) => string,
+  day: (iso: string) => string
+): string | null {
+  const state = fileStateOf(row)
+  if (state === FileStates.PREPARING) return t('file.preparing')
+  if (state === FileStates.NONE || row.fileExpiresAt === null) return null
+  return t(state === FileStates.READY ? 'file.ready' : 'file.expired', {
+    day: day(row.fileExpiresAt)
+  })
+}
+
 function Row({
   row,
   requestedDay,
   deadlineDay,
   statusText,
   reasonText,
+  fileText,
+  canDownload,
   retainedDay,
   onDecide,
   onDownload
@@ -175,6 +213,8 @@ function Row({
   deadlineDay: string
   statusText: string
   reasonText: string | null
+  fileText: string | null
+  canDownload: boolean
   retainedDay: string | null
   onDecide: (kind: DsrSellerDecisionKind) => void
   onDownload: () => void
@@ -184,8 +224,6 @@ function Row({
   const label = `${requestedDay} (${row.id.slice(0, 8)})`
   const review = row.status === String(DsrStatus.MANUAL_REVIEW)
   const inProgress = row.status === String(DsrStatus.IN_PROGRESS)
-  // The file stands while the request is approved or closed (the api answers 409 once it expired or is not made yet)
-  const hasFile = inProgress || row.status === String(DsrStatus.COMPLETED)
   const retained = row.retainedRecordsSummary
   return (
     <tr className="border-t align-top">
@@ -202,6 +240,7 @@ function Row({
             {t('decisionReason', { reason: reasonText })}
           </span>
         )}
+        {fileText === null ? null : <span className="text-muted-foreground block">{fileText}</span>}
         {retained === null || retainedDay === null ? null : (
           <span className="text-muted-foreground block">
             {t('retained', {
@@ -229,7 +268,7 @@ function Row({
               <span className="sr-only"> {label}</span>
             </Button>
           ) : null}
-          {hasFile ? (
+          {canDownload ? (
             <Button size="sm" variant="outline" onClick={onDownload}>
               {t('actions.download')}
               <span className="sr-only"> {label}</span>

@@ -64,7 +64,7 @@ export function DsrSellerDownloadDialog({
     setRefusal(null)
     ask.mutate(requestId, {
       onSuccess: answer => setFile(answer),
-      onError: error => setRefusal(errorText(error)),
+      onError: error => setRefusal(errorText(error, { allOf: true })),
       onSettled: () => {
         guard.leave()
         // The answer lives in the state now: the mutation keeps nothing of it

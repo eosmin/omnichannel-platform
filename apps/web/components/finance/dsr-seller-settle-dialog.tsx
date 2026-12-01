@@ -146,7 +146,7 @@ function SettleForm({
           setRefusal(
             errorCodeOf(error) === ClientErrorCodes.RESOURCE_CONFLICT
               ? t('outOfDate')
-              : errorText(error)
+              : errorText(error, { allOf: true })
           ),
         onSettled: guard.leave
       }

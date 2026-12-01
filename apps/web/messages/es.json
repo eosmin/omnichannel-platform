@@ -714,7 +714,7 @@
     "DSR_SELLER_REQUEST_OPEN": "Ya hay una solicitud de datos abierta para ese vendedor",
     "DSR_SELLER_EXPORT_REQUIRED": "Los datos del vendedor aún no se han exportado: espera el archivo antes de cerrar, o cierra indicando que no se entrega nada",
     "DSR_SELLER_SAME_PERSON": "Quien abrió la solicitud no puede aprobarla ni cerrarla: debe hacerlo otra persona",
-    "DSR_SELLER_EXPORT_NOT_READY": "El archivo de esta solicitud no está listo o ya expiró",
+    "DSR_SELLER_EXPORT_NOT_READY": "El archivo de esta solicitud ya no está disponible: puede que haya expirado o que aún no se haya generado. Revisa su estado en la lista.",
     "SELLER_INDEX_INCOMPLETE": "El índice de vendedores aún no está completo. Algunos vendedores se están indexando o no se pueden leer: decide esos casos primero y vuelve a intentarlo",
     "EXPORT_EMPTY": "No hay archivos para descargar",
     "REPORT_LIMIT_REACHED": "Esta tienda ya tiene el máximo de reportes programados",
@@ -2220,6 +2220,8 @@
   },
   "shell": {
     "switchStore": "Cambiar de tienda",
+    "switchStoreNamed": "{store}: cambiar de tienda",
+    "switchStoreNone": "Elige una tienda: cambiar de tienda",
     "selectStore": "Elige una tienda",
     "stores": "Tiendas",
     "manageStores": "Administrar tiendas",
@@ -5556,7 +5558,8 @@
   },
   "permissionDenied": {
     "named": "No tienes el permiso «{permission}» para esto. Pide a un administrador que te lo dé.",
-    "oneOf": "Necesitas uno de estos permisos para esto: {permissions}. Pide a un administrador que te dé uno."
+    "oneOf": "Necesitas uno de estos permisos para esto: {permissions}. Pide a un administrador que te dé uno.",
+    "allOf": "Necesitas todos estos permisos para esto: {permissions}. Pide a un administrador que te dé los que falten."
   },
   "validation": {
     "check": "Revisa {field}.",
@@ -6751,7 +6754,41 @@
       "empty": "Todo se registró.",
       "failed": "No se pudieron leer los asientos que no se registraron.",
       "more": "Hay más. Corrige estos y se mostrarán los siguientes.",
-      "event": "{kind} de {source}",
+      "event": "{kind} ({source} {ref})",
+      "kinds": {
+        "payment": "Cobro de un pedido",
+        "sent": "Salida de mercadería de un pedido",
+        "sale": "Venta",
+        "charges": "Cargos del transportista",
+        "remittance_confirm": "Remesa confirmada",
+        "remittance_void": "Remesa anulada",
+        "cod_write_off": "Diferencia de contra entrega dada de baja",
+        "return_restock": "Devolución recibida",
+        "order_return": "Pedido devuelto",
+        "return_refund": "Reembolso de una devolución",
+        "adjust": "Ajuste de inventario",
+        "guide_purchase": "Compra de guías",
+        "guide_purchase_void": "Compra de guías anulada",
+        "transfer_write_off": "Baja de una transferencia",
+        "surplus_decision": "Decisión sobre el excedente de una remesa",
+        "unknown": "Evento contable"
+      },
+      "sources": {
+        "order": "pedido",
+        "shipment": "envío",
+        "remittance": "remesa",
+        "return": "devolución",
+        "inventory_movement": "movimiento de inventario",
+        "transfer_line": "línea de transferencia",
+        "purchase_receipt": "recepción de compra",
+        "supplier_payment": "pago a proveedor",
+        "supplier_payment_return": "devolución de pago a proveedor",
+        "carrier_guide_movement": "movimiento de guías",
+        "cod_surplus_hold": "excedente retenido",
+        "finance_transaction": "transacción",
+        "manual": "asiento manual",
+        "unknown": "origen desconocido"
+      },
       "attempts": "{count, plural, one {# intento} other {# intentos}}",
       "retry": "Reintentar",
       "queued": "Se volverá a registrar en un momento.",
@@ -8756,6 +8793,9 @@
         "provider": "Proveedor",
         "providerOption": "{id} ({country})",
         "contingency": "Mientras la autoridad no responde: {text}",
+        "contingencyByProvider": {
+          "simulator": "El simulador deja el documento en cola y responde en un intento posterior."
+        },
         "environment": "Ambiente",
         "environments": {
           "sandbox": "Pruebas",
@@ -9217,6 +9257,11 @@
         },
         "moreFailed": "No se pudo cargar más.",
         "retry": "Reintentar",
+        "file": {
+          "preparing": "Se prepara una vez al día: el archivo aparecerá aquí cuando esté listo.",
+          "ready": "Archivo disponible hasta el {day}.",
+          "expired": "El archivo expiró el {day}."
+        },
         "decisionReason": "Motivo: {reason}"
       },
       "decision": {

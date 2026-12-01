@@ -23,7 +23,13 @@ jest.mock('@platform/api-client', () => ({
   settleDsrSellerIndexMark: (...args: unknown[]): unknown => mockSettle(...args)
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
-jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
+const mockErrorText = jest.fn((_error: unknown, _options?: unknown): string => 'generic-error')
+jest.mock('../../lib/use-error-text', () => ({
+  useErrorText:
+    () =>
+    (error: unknown, options?: unknown): string =>
+      mockErrorText(error, options)
+}))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 jest.mock('../providers/store-context', () => ({
   useStore: () => ({ can: (permission: string): boolean => mockCan(permission) })
@@ -173,6 +179,22 @@ describe('the settle dialog', () => {
       target: { value: SellerIndexSettleReasons.KEY_LOST }
     })
   }
+
+  it('says that ALL the permissions are needed when the api refuses the settling for lack of them', async () => {
+    serve(1, mark('aaaaaaaa-1111'))
+    mockSettle.mockRejectedValue(
+      new ApiError(403, 'PERMISSION_DENIED', 'x', null, { required: ['a:b', 'c:d'] })
+    )
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: /^actions\.settle/ }))
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: SellerIndexSettleReasons.KEY_LOST }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'submit' }))
+    await waitFor(() =>
+      expect(mockErrorText).toHaveBeenCalledWith(expect.any(ApiError), { allOf: true })
+    )
+  })
 
   it('lets the person leave a request that never answers, after a while', async () => {
     jest.useFakeTimers()

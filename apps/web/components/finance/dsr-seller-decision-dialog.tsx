@@ -114,7 +114,7 @@ function DecisionForm({
           toast.success(t(`${kind}.done`))
           onDone()
         },
-        onError: error => setRefusal(errorText(error)),
+        onError: error => setRefusal(errorText(error, { allOf: true })),
         onSettled: guard.leave
       }
     )

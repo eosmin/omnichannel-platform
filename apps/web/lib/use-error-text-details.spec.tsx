@@ -14,13 +14,17 @@ import { useErrorText } from './use-error-text'
 
 const catalogs = { es, en } as const
 
-function textOf(locale: 'es' | 'en', error: unknown): string {
+function textOf(
+  locale: 'es' | 'en',
+  error: unknown,
+  options?: Parameters<ReturnType<typeof useErrorText>>[1]
+): string {
   const wrapper = ({ children }: { children: ReactNode }): ReactElement => (
     <NextIntlClientProvider locale={locale} messages={catalogs[locale]}>
       {children}
     </NextIntlClientProvider>
   )
-  return renderHook(() => useErrorText(), { wrapper }).result.current(error)
+  return renderHook(() => useErrorText(), { wrapper }).result.current(error, options)
 }
 
 describe('the words of an error that carries a number or a kind', () => {
@@ -70,5 +74,27 @@ describe('the words of an error that carries a number or a kind', () => {
     const error = new ApiError(409, 'DSR_EXECUTOR_UNAVAILABLE', 'x')
     expect(textOf('es', error)).not.toMatch(/borrado/)
     expect(textOf('en', error)).not.toMatch(/rasure/)
+  })
+})
+
+describe('the words of a refusal for lack of permission', () => {
+  const refusal = (...required: string[]): ApiError =>
+    new ApiError(403, 'PERMISSION_DENIED', 'x', null, { required })
+  const both = ['finance:manage_purchases', 'customers:dsr_review']
+
+  it('names the one that is missing', () => {
+    expect(textOf('es', refusal(both[0] as string))).toContain('«')
+  })
+
+  it('says that ALL of them are needed when the route asks for all, and never reads as one permission with commas', () => {
+    const es = textOf('es', refusal(...both), { allOf: true })
+    const en = textOf('en', refusal(...both), { allOf: true })
+    expect(es).toMatch(/^Necesitas todos estos permisos para esto: .+, .+\./)
+    expect(en).toMatch(/^You need all of these permissions for this: .+, .+\./)
+    expect(es).not.toContain('«')
+  })
+
+  it('keeps the plain sentence for a route that does not say', () => {
+    expect(textOf('es', refusal(...both))).toContain('No tienes el permiso «')
   })
 })

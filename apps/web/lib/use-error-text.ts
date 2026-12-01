@@ -35,10 +35,16 @@ export function useCodeText(): (code: string) => string {
 // The words to show for an error: the text of its code, and for a refusal for lack of permission the
 // permission that is missing, by the name the team settings give it, so the person knows what to ask
 // an administrator for. The api already says which one (`metadata.required`).
-export function useErrorText(): (error: unknown) => string {
+// The api lists the missing permissions without saying whether the route asks for all of them or for any one, so the caller that knows
+// (a route that asks for several, all required) says it with `allOf`: the list then reads as what it is, not as one name with commas.
+export interface ErrorTextOptions {
+  allOf?: boolean
+}
+
+export function useErrorText(): (error: unknown, options?: ErrorTextOptions) => string {
   const t = useTranslations()
   return useCallback(
-    (error: unknown): string => {
+    (error: unknown, options?: ErrorTextOptions): string => {
       const missing = missingPermissionsOf(error)
       if (missing.length > 0) {
         const names = missing.map(permission => {
@@ -47,7 +53,9 @@ export function useErrorText(): (error: unknown) => string {
             ? t(key as 'errors.INTERNAL_ERROR')
             : permission
         })
-        return t('permissionDenied.named', { permission: names.join(', ') })
+        return options?.allOf === true && names.length > 1
+          ? t('permissionDenied.allOf', { permissions: names.join(', ') })
+          : t('permissionDenied.named', { permission: names.join(', ') })
       }
       const issue = firstIssueOf(error)
       if (issue !== null) {
