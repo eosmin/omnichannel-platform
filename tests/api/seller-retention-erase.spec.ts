@@ -455,6 +455,57 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     expect(listed.rows.map(entry => entry.fiscal_seller_erase_due_hashes)).toEqual([allOld])
   })
 
+  // The list is the function of the worker, and the context of the caller is what says which organization it may ask about: a name outside it, or no
+  // name at all, is refused by the function itself (the message says so: a lost EXECUTE grant would also answer 42501), and the organization that is in
+  // the context is answered (a hash is the blind index of a seller, never to be listed for another organization)
+  it.each([
+    ['an organization that is not in the context', (other: string) => other],
+    ['no organization at all', () => null]
+  ] as const)('refuses to list the due hashes of %s', async (_label, pick) => {
+    await makeRow(hashOf(), { organizationId: ctx.orgB.id })
+    const refused = await as('worker', ctx.orgA.id, client =>
+      client.query('SELECT * FROM fiscal_seller_erase_due_hashes($1::text, NULL, 10)', [
+        pick(ctx.orgB.id)
+      ])
+    ).then(
+      () => null,
+      (error: unknown) => error as { code?: string; message?: string }
+    )
+    expect(refused?.code).toBe(INSUFFICIENT_PRIVILEGE)
+    expect(refused?.message).toMatch(/not in the context of the caller/u)
+    const own = await as('worker', ctx.orgA.id, client =>
+      client.query('SELECT * FROM fiscal_seller_erase_due_hashes($1, NULL, 10)', [ctx.orgA.id])
+    )
+    expect(own.rows).toBeDefined()
+  })
+
+  // A page is 1 to 1000 hashes: any other size is refused with its own code, so a caller that asks for everything cannot read the whole index at once
+  it.each([[1], [1000]] as const)(
+    'answers a page of %s hashes, the edge of the range',
+    async limit => {
+      const listed = await as('worker', ctx.orgA.id, client =>
+        client.query('SELECT * FROM fiscal_seller_erase_due_hashes($1, NULL, $2::integer)', [
+          ctx.orgA.id,
+          limit
+        ])
+      )
+      expect(listed.rows.length).toBeLessThanOrEqual(limit)
+    }
+  )
+  it.each([[0], [-1], [1001], [null]] as const)(
+    'refuses a page of %s hashes (invalid_parameter_value)',
+    async limit => {
+      await expect(
+        as('worker', ctx.orgA.id, client =>
+          client.query('SELECT * FROM fiscal_seller_erase_due_hashes($1, NULL, $2::integer)', [
+            ctx.orgA.id,
+            limit
+          ])
+        )
+      ).rejects.toMatchObject({ code: '22023' })
+    }
+  )
+
   it('does not list a hash held by an open request (by hash or by the purchases it names) or by a document that is not final', async () => {
     const { organizationId, storeId } = await freshOrganizationWithStore()
     const free = hashOf()
@@ -539,6 +590,81 @@ describe('The erasure of a seller after the retention of their purchases', () =>
       await raw.query('ROLLBACK')
     }
   })
+
+  // The erasure is the three changes TOGETHER and nothing else: any other column of the row that moves in the same statement, with the door open, is
+  // refused. Without this the tuple that surrounds the two doors could stop comparing a column and an erasure could carry a change of the amount or the date
+  it('lets the same erasure through when no other column moves (the control of the cases below)', async () => {
+    const live = await makeRow(hashOf())
+    const now = "date_trunc('milliseconds', now() AT TIME ZONE 'UTC')"
+    await raw.query('BEGIN')
+    try {
+      await raw.query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
+      const done = await raw.query(
+        `UPDATE excluded_subject_purchases SET seller_encrypted = decode('', 'hex'), seller_document_hash = NULL, seller_erased_at = ${now} WHERE id = $1`,
+        [live]
+      )
+      expect(done.rowCount).toBe(1)
+    } finally {
+      await raw.query('ROLLBACK')
+    }
+  })
+
+  const refusedWithTheErasure = async (change: string): Promise<void> => {
+    const live = await makeRow(hashOf())
+    const now = "date_trunc('milliseconds', now() AT TIME ZONE 'UTC')"
+    await raw.query('BEGIN')
+    try {
+      await raw.query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
+      await expect(
+        raw.query(
+          `UPDATE excluded_subject_purchases SET seller_encrypted = decode('', 'hex'), seller_document_hash = NULL, seller_erased_at = ${now}, ${change} WHERE id = $1`,
+          [live]
+        )
+      ).rejects.toThrow(/EXCLUDED_SUBJECT_IMMUTABLE/u)
+    } finally {
+      await raw.query('ROLLBACK')
+    }
+    const kept = await row(live)
+    expect(kept.sellerErasedAt).toBeNull()
+    expect(kept.sellerDocumentHash).not.toBeNull()
+  }
+
+  it.each([
+    ['client_key', "client_key = 'moved'"],
+    ['purchased_on', 'purchased_on = purchased_on + 1'],
+    ['seller_document_type', "seller_document_type = '99'"],
+    ['document_series', "document_series = 'moved'"],
+    ['generation_code', "generation_code = 'moved'"],
+    ['amount_cents', 'amount_cents = amount_cents + 1'],
+    ['vat_withheld_cents', 'vat_withheld_cents = vat_withheld_cents + 1'],
+    ['income_tax_withheld_cents', 'income_tax_withheld_cents = income_tax_withheld_cents + 1'],
+    ['operation_type', "operation_type = '99'"],
+    ['expense_class', "expense_class = '99'"],
+    ['sector', "sector = 'moved'"],
+    ['cost_type', "cost_type = 'moved'"],
+    ['created_by', "created_by = 'moved'"],
+    ['created_at', "created_at = created_at + interval '1 second'"]
+  ] as const)(
+    'refuses an erasure that also changes %s in the same statement',
+    async (_column, change) => {
+      await refusedWithTheErasure(change)
+    }
+  )
+
+  // The two columns that tie the purchase to its concepts are refused twice: by the tuple of the guard of the purchase and, if that tuple stopped
+  // comparing them, by the guard of the concepts (trg_excluded_subject_purchase_lines_immutable, the function forbid_excluded_subject_purchase_change):
+  // the foreign keys that cascade a new id or organization into the lines update them, and that update is refused with the same message. A mutant that
+  // makes the tuple blind (comparing NEW with itself) therefore survives on these two and falls on the other fourteen. The same trigger of the
+  // concepts is proved for the delete of a concept in excluded-subject-purchases.spec.ts ('never changes or deletes a purchase or its concepts').
+  it.each([
+    ['id', "id = 'moved'"],
+    ['organization_id', "organization_id = 'moved'"]
+  ] as const)(
+    'refuses an erasure that also changes %s in the same statement (the purchase and its concepts both refuse)',
+    async (_column, change) => {
+      await refusedWithTheErasure(change)
+    }
+  )
 
   it('opens the door only for the owner of the erasure function, never for a role that sets the name of the door by hand', async () => {
     const asked = (client: pg.Client): Promise<boolean> =>
