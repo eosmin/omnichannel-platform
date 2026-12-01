@@ -15,7 +15,15 @@ import {
   dsrNoticeStatusOf,
   openDsrExportPassword
 } from '@platform/core/compliance'
-import { CredentialCipher, encrypt, hashToken, parseEncryptionKey } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  customerFiscalDataAad,
+  encrypt,
+  fiscalDocumentPayloadAad,
+  fiscalDocumentReceiverAad,
+  hashToken,
+  parseEncryptionKey
+} from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -55,8 +63,7 @@ import { createGuardedWorkerPrisma } from '../helpers/worker-db'
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64),
-  bindSealed: false
+  encryptionKeyHex: 'a'.repeat(64)
 }
 const HOUR_MS = 60 * 60 * 1000
 
@@ -517,8 +524,10 @@ describe('the export of the data requests of access and portability', () => {
     orderId: string,
     receiver: Record<string, unknown>
   ): Promise<void> {
+    const id = randomUUID()
     await owner.fiscalDocument.create({
       data: {
+        id,
         organizationId: ctx.orgA.id,
         storeId,
         orderId,
@@ -529,8 +538,12 @@ describe('the export of the data requests of access and portability', () => {
         environment: 'sandbox',
         issuerSnapshot: { legalName: 'SECRET issuer' },
         linesSnapshot: { lines: [{ description: 'Blue shirt', quantity: 1, totalCents: 1130 }] },
-        receiverEncrypted: new Uint8Array(cipher.seal(receiver)),
-        builtPayloadEncrypted: new Uint8Array(cipher.seal({ payload: 'SECRET payload' })),
+        receiverEncrypted: new Uint8Array(
+          cipher.seal(receiver, fiscalDocumentReceiverAad(ctx.orgA.id, id))
+        ),
+        builtPayloadEncrypted: new Uint8Array(
+          cipher.seal({ payload: 'SECRET payload' }, fiscalDocumentPayloadAad(ctx.orgA.id, id))
+        ),
         providerData: { token: 'SECRET provider data' },
         response: { sello: 'SECRET authority answer' },
         voidReason: 'SECRET internal reason',
@@ -570,20 +583,32 @@ describe('the export of the data requests of access and portability', () => {
     )
     await fileOf(ctx.storeA.id, bystander.customerId, 'theirs.png', Buffer.from('BYSTANDER-BYTES'))
     await fileOf(ctx.storeA2.id, sibling, 'sibling.png', Buffer.from('SIBLING-BYTES'))
+    const mineFiscalId = randomUUID()
     await owner.customerFiscalData.create({
       data: {
+        id: mineFiscalId,
         storeId: ctx.storeA.id,
         customerId: mine.customerId,
         dataEncrypted: new Uint8Array(
-          cipher.seal({ name: 'Ana Fiscal SA', taxId: 'NIT-ANA-1', internalFlag: 'SECRET-flag' })
+          cipher.seal(
+            { name: 'Ana Fiscal SA', taxId: 'NIT-ANA-1', internalFlag: 'SECRET-flag' },
+            customerFiscalDataAad(ctx.storeA.id, mineFiscalId)
+          )
         )
       }
     })
+    const bystanderFiscalId = randomUUID()
     await owner.customerFiscalData.create({
       data: {
+        id: bystanderFiscalId,
         storeId: ctx.storeA.id,
         customerId: bystander.customerId,
-        dataEncrypted: new Uint8Array(cipher.seal({ name: 'Bystander SA', taxId: 'NIT-BYSTANDER' }))
+        dataEncrypted: new Uint8Array(
+          cipher.seal(
+            { name: 'Bystander SA', taxId: 'NIT-BYSTANDER' },
+            customerFiscalDataAad(ctx.storeA.id, bystanderFiscalId)
+          )
+        )
       }
     })
     await fiscalDocumentOf(ctx.storeA.id, mine.orderId, {

@@ -172,11 +172,33 @@ one) and the job that the public form of the data requests queues, the tax data 
 the other fiscal values).
 
 **One switch.** `SEALED_BINDING_ENABLED` (env of the api AND of the worker; `false` by default everywhere; it was called
-`SEALED_BINDING_SWEEP_ENABLED` in the first PR of the step, which nobody had deployed: a deployment that has the old name in its secrets must replace it, the old one is ignored and reads as off). While it is OFF nothing is written bound: the columns
-are written as they always were, and the nightly sweep queues nothing. Turned ON, the api and the worker write those columns bound to their rows,
-and the worker's sweep (05:15 UTC) binds what is stored already.
+`SEALED_BINDING_SWEEP_ENABLED` in the first PR of the step, which nobody had deployed: a deployment that has the old name in its secrets must replace it, the old one is ignored and reads as off). **Before PR 4 of the step** (the builds that exist up to the one before it): while it is OFF nothing is written bound (the columns are written as they
+always were) and the nightly sweep queues nothing; turned ON, the api and the worker write those columns bound to their rows, and the worker's
+sweep (05:15 UTC) binds what is stored already. **From PR 4 on** it no longer decides a write: every bound column is always written bound (the
+readers refuse format 1 and the database refuses it), and the switch only turns the nightly sweep on (ON: the sweep runs; OFF: it queues nothing).
+Steps 1-6 below are the procedure of the builds BEFORE PR 4; the order of the deploy of PR 4 itself is in its own block below.
 
-**What to know first.** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
+**PR 4 of the step: the columns refuse format 1. Order of the deploy, exact.** From the build of PR 4 on, `SEALED_BINDING_ENABLED` no longer decides
+what is WRITTEN (every bound column is written with its data), it only turns the nightly sweep on; the readers pass `REFUSE_FORMAT_1`; and the
+migration `20270328100000_sealed_refuse_format_1` adds a `CHECK` (format byte 2) to 15 columns and narrows `fiscal_reseal_shape_ok`. The migration
+REFUSES TO RUN while one value of those columns is not format 2 (it names the table, the column and the count, never a value), so:
+1. With the build BEFORE PR 4 running everywhere: turn `SEALED_BINDING_ENABLED` on (api AND worker; only when no replica from before the binding is left),
+   let the sweep run until the count is zero. Read it with the `pendingBinding` of the sweep log line, or with
+   `SELECT count(*) FROM <table> WHERE <column> IS NOT NULL AND get_byte(<column>, 0) <> 2` on each column of the migration (the owner's task, on
+   real data: `platform_dev` of the owner too, before the migration runs on it).
+2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build). Do not deploy it with a pod of the
+   build before still running and writing format 1: its write fails against the CHECK. A rolling deploy of the build of PR 4 over the previous one
+   is fine only because the previous build, with the switch on, already writes format 2.
+3. Never turn the switch on in an environment that still has the build before the binding (it cannot open format 2).
+A value left in format 1 in a column of the list is also what the DO block of the migration tells: fix it with the sweep, count again, run again
+(the migration is one transaction; it can be run again). `invitations.email_outbox` and `data_subject_requests.notify_to_encrypted` are outside the
+list on purpose (owners in the plan). **Maintenance window.** The migration takes SHARE ROW EXCLUSIVE on the 10 tables first and then, for each `ADD CONSTRAINT`, ACCESS EXCLUSIVE, and keeps
+them until its COMMIT: it blocks reads too, and it gives up after 5 seconds (`lock_timeout`) if a reader holds a table, with nothing changed (run it again).
+Run it with the traffic of the api and the worker stopped, as a maintenance window.
+Rollback: `libs/core/database/rollbacks/20270328100000_sealed_refuse_format_1.rollback.sql` (touches no data,
+safe to run twice); roll the code back BEFORE it, because the readers of PR 4 refuse format 1.
+
+**What to know first (builds before PR 4).** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
 worker would read the secret of a webhook as unreadable and lose the delivery without a retry (a webhook that fails often turns itself off), and
 would fail the sends and the health checks of a channel (messages lost, the connection can be marked in error); an old api replica would not open a
 session of the login. **There is no way back to an older build once values were bound**; the way out is forward. Before turning the switch on there
@@ -199,7 +221,7 @@ is: the build with the switch off writes exactly what the old build wrote.
    token was being checked" (the sweep sealed the row again): repeat the update.
 5. Leave it ON. Turning it off again only stops the binding of NEW writes and the sweep: it is NOT a way back to an older build, the values
    already bound stay bound.
-   **With the switch OFF**, the writes of the application (a rotated secret of a webhook, a token update, a reconnection, a disconnect or a
+   **With the switch OFF, in the builds before PR 4**, the writes of the application (a rotated secret of a webhook, a token update, a reconnection, a disconnect or a
    reactivation) write format 1 even over a row that was bound: nothing is lost (it opens just the same, with or without the data) but that row is
    UNBOUND while the switch stays off, and the sweep binds it again when the switch is turned on. So turn it off only knowing that.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
@@ -213,8 +235,8 @@ The guard of the repository (`pnpm validate:sealed-aad`) is a brake, not a borde
 cipher, a call that passes `undefined` as the data and a direct `encrypt()` are not seen. Until the last step (below) a value of format 1 copied from
 another row still opens in any column: the window stays open, and it is the constraint of the database plus the refusal of format 1 by the readers that close it.
 
-The last step of the binding (the columns that refuse a value stored without the data, with a constraint in the database) is a later change and
-needs a count of zero unbound values in every environment first; it is not part of this procedure.
+The last step of the binding (the columns that refuse a value stored without the data, with a constraint in the database) is PR 4 of the step,
+described above ("PR 4 of the step"); it needs a count of zero unbound values in every environment first.
 
 ## The check of the key at start (Step 7.3, owner only)
 

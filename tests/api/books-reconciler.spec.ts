@@ -32,6 +32,7 @@ import { createRemittance } from '../builders/remittance'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { createGuardedWorkerPrisma } from '../helpers/worker-db'
 
 // The read-only checks of the books (4B.8b-2c PR4, TDD_18 §5.1): they count and set a gauge, and never write to the books.
@@ -574,7 +575,7 @@ describe('The read-only checks of the books', () => {
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('x'),
+          receiverEncrypted: unopenableSealed('x'),
           totalCents: 1,
           taxCents: 0
         },

@@ -24,6 +24,11 @@ describe('the password of a data export', () => {
     expect(() => openDsrExportPassword(cipher, 'req-2', sealed)).toThrow()
   })
 
+  it('does not open a password sealed without the data of its request (format 1): the column holds none any more', () => {
+    const cipher = new CredentialCipher(keyA)
+    expect(() => openDsrExportPassword(cipher, 'req-1', cipher.sealText('pw'))).toThrow()
+  })
+
   it('uses a new nonce each time it is sealed', () => {
     const cipher = new CredentialCipher(keyA)
     const first = sealDsrExportPassword(cipher, 'req-1', 'same')

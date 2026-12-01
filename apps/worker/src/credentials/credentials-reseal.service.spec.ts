@@ -331,7 +331,7 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
       expect(rows.slice(-3).every(r => r.secret[0] === 2)).toBe(true)
     })
 
-    it('with the switch off the sweep reads nothing, and the re-seal of a rotation keeps a stored value unbound and a bound one bound', async () => {
+    it('with the switch off the sweep reads nothing, and the re-seal of a rotation seals every value bound (the switch no longer decides the format)', async () => {
       const cipher = new CredentialCipher(newKey, oldKey)
       const rows = [
         { id: 'w-1', secret: plain('s-1', oldKey) },
@@ -350,9 +350,11 @@ describe('CredentialsResealService (what the database run cannot show)', () => {
 
       const rotation = await off.run('org-1', unit)
       expect(rotation.resealed).toBe(2)
-      // Sealed again with the new key, and as it was: no data for the one stored without them, its data for the other
-      expect(rows[0]?.secret[0]).toBe(1)
-      expect(cipher.open(rows[0]?.secret ?? new Uint8Array())).toEqual({ secret: 's-1' })
+      // Sealed again with the new key and bound: the one stored without data gets its data, the other keeps them
+      expect(rows[0]?.secret[0]).toBe(2)
+      expect(cipher.open(rows[0]?.secret ?? new Uint8Array(), aadOf('w-1'))).toEqual({
+        secret: 's-1'
+      })
       expect(rows[1]?.secret[0]).toBe(2)
       expect(cipher.open(rows[1]?.secret ?? new Uint8Array(), aadOf('w-2'))).toEqual({
         secret: 's-2'

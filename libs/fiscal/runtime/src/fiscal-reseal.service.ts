@@ -16,7 +16,9 @@ import {
   fiscalDocumentReceiverAad,
   fiscalDocumentVoidEventAad,
   fiscalIssuerCredentialsAad,
+  ACCEPT_FORMAT_1,
   isBoundSealed,
+  REFUSE_FORMAT_1,
   SealedWith
 } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
@@ -234,7 +236,8 @@ export class FiscalResealService {
               receiverOf(
                 this.cipher.open(
                   row.receiverEncrypted,
-                  fiscalDocumentReceiverAad(organizationId, row.id)
+                  fiscalDocumentReceiverAad(organizationId, row.id),
+                  REFUSE_FORMAT_1
                 )
               )
             )
@@ -396,22 +399,20 @@ export class FiscalResealService {
   ): Promise<FiscalResealOutcome> {
     // What opens the value: its data, where its column has them (a value stored without them opens with them given)
     const stored = row.aad
-    // What it is sealed with again: the same data while the switch of the binding is on or the value is bound already; a value stored without
-    // them stays so while the switch is off (a worker of the build before could not open a bound one)
-    const bindsNow = this.cipher.bindingEnabled
-    const aad = bindsNow || isBoundSealed(row.sealed) ? stored : undefined
-    // The second value of a document has its own data (another purpose) and is bound or not on its own
+    // What it is sealed with again: always its data (PR 4: the column refuses format 1, so a re-seal of a rotation never writes it)
+    const aad = stored
+    // The second value of a document has its own data (another purpose)
     const storedPayload = row.payloadAad
     const payloadBound = row.payload == null || isBoundSealed(row.payload)
-    const payloadAad = bindsNow || payloadBound ? storedPayload : undefined
-    // Current means: sealed with the current key AND, where its column is bound and the switch is on, with its data (both values of a document)
-    const bound = stored === undefined || !bindsNow || (isBoundSealed(row.sealed) && payloadBound)
+    const payloadAad = storedPayload
+    // Current means: sealed with the current key AND with its data (both values of a document)
+    const bound = stored === undefined || (isBoundSealed(row.sealed) && payloadBound)
     // The sweep of the binding does not even open a value that is bound already
     if (bindingOnly && bound) return FiscalResealOutcome.CURRENT
-    const first = this.cipher.openRotating(row.sealed, stored)
+    const first = this.cipher.openRotating(row.sealed, stored, ACCEPT_FORMAT_1)
     const second =
       kind === SealedValueKind.RECEIVER && row.payload != null
-        ? this.cipher.openRotating(row.payload, storedPayload)
+        ? this.cipher.openRotating(row.payload, storedPayload, ACCEPT_FORMAT_1)
         : null
     // Both values of a document must be read before anything is written: a document with one value that opens with neither key is left whole
     if (
@@ -425,13 +426,16 @@ export class FiscalResealService {
     const nextPayload =
       second === null ? null : new Uint8Array(this.cipher.seal(second.credentials, payloadAad))
     // What was sealed again must open, with the current key alone, to the very same content (the same transaction, before the write)
-    if (!isDeepStrictEqual(this.cipher.open(next, aad), first.credentials)) {
+    if (!isDeepStrictEqual(this.cipher.open(next, aad, ACCEPT_FORMAT_1), first.credentials)) {
       throw new ResealMismatchError()
     }
     if (
       second !== null &&
       nextPayload !== null &&
-      !isDeepStrictEqual(this.cipher.open(nextPayload, payloadAad), second.credentials)
+      !isDeepStrictEqual(
+        this.cipher.open(nextPayload, payloadAad, ACCEPT_FORMAT_1),
+        second.credentials
+      )
     ) {
       throw new ResealMismatchError()
     }

@@ -25,6 +25,7 @@ import { createOrder } from '../builders'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 // What the database itself guarantees about the shipping tables (TDD_17 §2, §4.17) before any service writes to them
 // (Step 4.8 PR B1): the rules the tenancy of shipments stands on, so that a bug of a service cannot break them. The
@@ -189,10 +190,13 @@ describe('The shipping tables', () => {
       await connect(ctx.storeA2.id, { displayName: 'twin' })
       await refused(connect(ctx.storeA.id, { status: 'paused' }), /chk_carrier_connections_status/)
       await refused(
-        connect(ctx.storeA.id, { credentials: Buffer.from('x') }),
+        connect(ctx.storeA.id, { credentials: unopenableSealed('x') }),
         /chk_carrier_connections_local_credentials/
       )
-      await connect(ctx.storeA.id, { carrierId: CarrierId.FORZA, credentials: Buffer.from('x') })
+      await connect(ctx.storeA.id, {
+        carrierId: CarrierId.FORZA,
+        credentials: unopenableSealed('x')
+      })
       const fee = (
         minShippingFeeCents: number | null,
         defaultShippingFeeCents: number | null,

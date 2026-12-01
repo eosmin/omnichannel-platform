@@ -4,6 +4,8 @@ import { ConsentPurposes, ConsentSources, LegalBases } from '@platform/core/comp
 import type { OwnerClient } from '@platform/core/database-testing'
 import { ChannelIds } from '@platform/core/domain'
 
+import { unopenableSealed } from '../helpers/sealed-fixture'
+
 export interface CustomerInput {
   storeId: string
   name?: string
@@ -75,7 +77,7 @@ export async function createCustomerFiscalData(
     data: {
       storeId: input.storeId,
       customerId,
-      dataEncrypted: Buffer.from('isolation-fixture'),
+      dataEncrypted: unopenableSealed('isolation-fixture'),
       updatedBy: 'isolation-fixture'
     },
     select: { id: true }

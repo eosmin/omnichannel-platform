@@ -101,7 +101,7 @@ describe('the erasure of a seller waits for the opening of a request for that se
         purchaseId,
         organizationId,
         `key-${purchaseId}`,
-        Buffer.concat([Buffer.from([1]), randomBytes(48)]),
+        Buffer.concat([Buffer.from([2]), randomBytes(48)]),
         hash,
         lineId
       ]

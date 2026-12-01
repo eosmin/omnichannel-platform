@@ -6,7 +6,13 @@ import {
   connectReasonOfError,
   withTimeout
 } from '@platform/channels/connections'
-import { CredentialCipher, generateToken, SealedPurposes, sealedAad } from '@platform/core/crypto'
+import {
+  CredentialCipher,
+  generateToken,
+  REFUSE_FORMAT_1,
+  SealedPurposes,
+  sealedAad
+} from '@platform/core/crypto'
 import {
   AppPaths,
   ASSET_ID_MAX_LENGTH,
@@ -373,7 +379,8 @@ export class ChannelOAuthService {
     try {
       const opened = this.cipher.openRotating(
         Buffer.from(session.sealed, 'base64'),
-        sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, storeId, sessionId)
+        sealedAad(SealedPurposes.CHANNEL_OAUTH_SESSION, storeId, sessionId),
+        REFUSE_FORMAT_1
       ).credentials
       if (typeof opened['userToken'] === 'string' && opened['userToken'] !== '') {
         return opened['userToken']

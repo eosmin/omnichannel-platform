@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { PrismaService, RLS_CONTEXT_ENABLED } from '@platform/core/database'
 import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import { DeliveryStatus, OrderMessageKind, TemplateStatuses } from '@platform/core/domain'
@@ -76,7 +76,11 @@ describe('RLS phase 6: the templates of the order messages ask the provider with
     })
     await owner.channelConnection.update({
       where: { id: connection.id },
-      data: { credentials: app.get(CredentialCipher, { strict: false }).seal({ token: 'test' }) }
+      data: {
+        credentials: app
+          .get(CredentialCipher, { strict: false })
+          .seal({ token: 'test' }, channelCredentialsAad(ctx.storeA.id, connection.id))
+      }
     })
   })
   afterAll(async () => {

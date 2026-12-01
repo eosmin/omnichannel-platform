@@ -8,7 +8,8 @@ import {
   fiscalDocumentPayloadAad,
   fiscalDocumentReceiverAad,
   fiscalDocumentVoidEventAad,
-  isBoundSealed
+  isBoundSealed,
+  type OpenOptions
 } from '@platform/core/crypto'
 import { FiscalReseal } from '@platform/core/domain'
 
@@ -58,8 +59,12 @@ describe('FiscalResealService (what the database run cannot show)', () => {
     const sealedOld = new CredentialCipher(oldKey).seal({ taxId: 'T-1' })
     const prisma = prismaWith(new Uint8Array(sealedOld), 1)
     class Faulty extends CredentialCipher {
-      override open(sealed: Uint8Array): Record<string, unknown> {
-        const real = super.open(sealed)
+      override open(
+        sealed: Uint8Array,
+        aad?: string,
+        options?: OpenOptions
+      ): Record<string, unknown> {
+        const real = super.open(sealed, aad, options)
         return { ...real, taxId: 'changed' }
       }
     }
@@ -167,11 +172,54 @@ describe('FiscalResealService (what the database run cannot show)', () => {
     expect(JSON.stringify(errors)).not.toMatch(/Receptora|0614/)
   })
 
+  it('does not mask a receiver sealed without the data of its document (format 1): it is counted unreadable and no mask is written', async () => {
+    const queryRaw = jest.fn()
+    const unbound = new Uint8Array(new CredentialCipher(newKey).seal({ name: 'Ana', taxId: 'T-1' }))
+    const documents = {
+      findMany: jest
+        .fn()
+        .mockImplementation((args: { where: { receiverMaskedAt?: null } }) =>
+          Promise.resolve(
+            args.where.receiverMaskedAt === null
+              ? [{ id: 'doc-1', receiverEncrypted: unbound }]
+              : []
+          )
+        ),
+      updateMany: jest.fn()
+    }
+    const empty = { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() }
+    const prisma = {
+      client: {
+        customerFiscalData: empty,
+        fiscalDocument: documents,
+        fiscalIssuer: empty,
+        fiscalContingency: empty,
+        excludedSubjectPurchase: empty,
+        $queryRaw: queryRaw
+      }
+    }
+    const service = new FiscalResealService(
+      prisma as never,
+      new CredentialCipher(newKey),
+      audit as never,
+      logger
+    )
+
+    const report = await service.run('org-1', unit)
+
+    expect(queryRaw).not.toHaveBeenCalled()
+    expect(report.masked).toBe(0)
+    expect(report.maskFailed).toEqual({ key_mismatch: 1 })
+  })
+
   it('masks the healthy receiver behind more unreadable ones than the cap of masks written, and counts each unreadable by code', async () => {
     const stranger = new CredentialCipher(randomBytes(32))
     const lost = new Uint8Array(stranger.seal({ name: 'Nobody', taxId: '0614-010101-101-1' }))
     const healthy = new Uint8Array(
-      new CredentialCipher(newKey).seal({ name: 'Ana', taxId: '0614-010101-101-1' })
+      new CredentialCipher(newKey).seal(
+        { name: 'Ana', taxId: '0614-010101-101-1' },
+        fiscalDocumentReceiverAad('org-1', 'z-healthy')
+      )
     )
     const unreadable = FiscalReseal.MAX_VALUES_PER_KIND + 150
     // Ids in order: the unreadable ones first, the healthy one last (the cursor of the run is the id)
@@ -321,7 +369,7 @@ describe('FiscalResealService (what the database run cannot show)', () => {
       expect(prisma.updateMany).not.toHaveBeenCalled()
     })
 
-    it('with the switch off reads nothing without a previous key, and keeps format 1 when it seals again with one', async () => {
+    it('with the switch off reads nothing without a previous key, and seals bound when it seals again with one (the switch no longer decides the format)', async () => {
       const old = new Uint8Array(new CredentialCipher(oldKey).seal({ taxId: 'T-1' }))
       const off = prismaWith(old, 1)
       const idle = await new FiscalResealService(
@@ -341,7 +389,7 @@ describe('FiscalResealService (what the database run cannot show)', () => {
         logger
       ).run('org-1', unit)
       expect(prisma.updateMany).toHaveBeenCalledTimes(1)
-      expect(isBoundSealed(written(prisma))).toBe(false)
+      expect(isBoundSealed(written(prisma))).toBe(true)
     })
 
     it('with the switch on, a rotation seals what the previous key held in format 2, and a value of the current key in format 1 is not current', async () => {
@@ -510,7 +558,7 @@ describe('FiscalResealService (what the database run cannot show)', () => {
       expect(prisma.queryRaw).not.toHaveBeenCalled()
     })
 
-    it('binds the signed event of a void to its document, and with the switch off keeps format 1', async () => {
+    it('binds the signed event of a void to its document, and with the switch off binds it all the same', async () => {
       const plain = new CredentialCipher(newKey)
       const on = prismaWithDocument({
         receiver: new Uint8Array(bound(newKey).seal({ name: 'A' }, receiverAad)),
@@ -542,7 +590,7 @@ describe('FiscalResealService (what the database run cannot show)', () => {
       ).run('org-1', unit)
       for (let i = 0; i < off.queryRaw.mock.calls.length; i += 1) {
         const [, , , , next] = call(off, i)
-        expect(isBoundSealed(next as Uint8Array)).toBe(false)
+        expect(isBoundSealed(next as Uint8Array)).toBe(true)
       }
       expect(off.queryRaw).toHaveBeenCalledTimes(2)
     })

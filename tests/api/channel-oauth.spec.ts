@@ -379,6 +379,24 @@ describe('"Connect with Facebook": the login of a channel', () => {
       expect(own.status).toBe(OK)
     })
 
+    it('does not open a token sealed without the data of its session (format 1): the session is as good as gone', async () => {
+      const { id } = await register(login().oauth)
+      const session = await sessionOf(id)
+      const key = CacheKeys.channel.oauthSession(hashToken(session))
+      const record = JSON.parse((await redis.get(key)) ?? '{}') as { sealed: string }
+      const unbound = app.get(CredentialCipher, { strict: false }).seal({ userToken: USER_TOKEN })
+      expect(unbound[0]).toBe(1)
+      await redis.set(
+        key,
+        JSON.stringify({ ...record, sealed: Buffer.from(unbound).toString('base64') }),
+        'KEEPTTL'
+      )
+
+      const response = await asAdmin().get(ApiRoutes.channels.oauthAssets(session))
+
+      expect(response.status).toBe(NOT_FOUND)
+    })
+
     it('keeps the token of the person sealed, under the digest of the session id', async () => {
       const { id } = await register(login().oauth)
       const session = await sessionOf(id)
@@ -1174,8 +1192,8 @@ describe('"Connect with Facebook": the login of a channel', () => {
     })
   })
 
-  // The switch of the binding OFF (SEALED_BINDING_ENABLED, Step 7.3-S18): the session is sealed as it always was (format 1), so a replica of the
-  // build before can open it. This app has a cipher of its own with the switch off.
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED, Step 7.3-S18): since PR 4 the switch does not decide it: the session is sealed bound (format 2).
+  // This app has a cipher of its own with the switch off.
   describe('with the switch of the binding off', () => {
     let onApp: INestApplication
     let onRegistry: PluginRegistry
@@ -1205,13 +1223,13 @@ describe('"Connect with Facebook": the login of a channel', () => {
       redis = onRedis
     })
 
-    it('seals the token of the session without data (format 1), and the session works', async () => {
+    it('seals the token of the session bound (format 2) whatever the switch, and the session works', async () => {
       const { id } = await register(login().oauth)
       const session = await sessionOf(id)
       const record = JSON.parse(
         (await redis.get(CacheKeys.channel.oauthSession(hashToken(session)))) ?? '{}'
       ) as { sealed: string }
-      expect(Buffer.from(record.sealed, 'base64')[0]).toBe(1)
+      expect(Buffer.from(record.sealed, 'base64')[0]).toBe(2)
       const assets = await asAdmin().get(ApiRoutes.channels.oauthAssets(session))
       expect(assets.status).toBe(OK)
     })

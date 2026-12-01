@@ -144,7 +144,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
            issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, void_reason, voided_by, voided_at, void_event_code, void_event_at, updated_at)
-         VALUES ('rb-vc', 'o', 's', 'od', 987654330, 'pending', 'accepted', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, NULL, NULL, NULL, 'RB-EVENT-CODE', now(), now())`
+         VALUES ('rb-vc', 'o', 's', 'od', 987654330, 'pending', 'accepted', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, NULL, NULL, NULL, 'RB-EVENT-CODE', now(), now())`
       )
       await refuses(sql, /invalidation event code of 1 fiscal document\(s\) exists/u)
       expect(await hasColumn('fiscal_documents', 'void_event_code')).toBe(true)
@@ -197,7 +197,7 @@ describe('Rollbacks that are safe to run twice', () => {
         await client.query(
           `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
              issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
-           VALUES ('rb-fd-' || $1, 'o', 's', $1, 987654400 + length($1), 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`,
+           VALUES ('rb-fd-' || $1, 'o', 's', $1, 987654400 + length($1), 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, now())`,
           [id]
         )
       }
@@ -859,7 +859,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
            issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, void_reason, voided_by, voided_at, void_event_encrypted, updated_at)
-         VALUES ('rb-doc', 'o', 's', 'od', 987654321, 'pending', 'voided', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, 'r', 'u', now(), '\\x0102', now())`
+         VALUES ('rb-doc', 'o', 's', 'od', 987654321, 'pending', 'voided', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, 'r', 'u', now(), '\\x0202', now())`
       )
       expect(await hasFunction()).toBe(true)
       expect(await guardNamesColumn()).toBe(true)
@@ -919,7 +919,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
            issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, contingency_id, batch_id, updated_at)
-         VALUES ('rb-doc-b', 'o', 's', 'od', 987654322, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, 'rb-c', 'rb-b', now())`
+         VALUES ('rb-doc-b', 'o', 's', 'od', 987654322, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, 'rb-c', 'rb-b', now())`
       )
       expect(await hasTable()).toBe(true)
       expect(await guardNamesColumn()).toBe(true)
@@ -982,7 +982,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, kind, sequence_number, document_type, status, provider_id,
            environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
-         VALUES ('rb-doc-p', 'o', 's', NULL, 'rb-purchase', 'purchase', 987654323, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+         VALUES ('rb-doc-p', 'o', 's', NULL, 'rb-purchase', 'purchase', 987654323, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, now())`
       )
       await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
       await client.query('ROLLBACK TO SAVEPOINT with_invoice')
@@ -1036,7 +1036,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, replaces_document_id, kind, sequence_number, document_type, status,
            provider_id, environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
-         VALUES ('rb-doc-s', 'o', 's', NULL, 'rb-purchase', 'rb-doc-o', 'purchase', 987654324, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+         VALUES ('rb-doc-s', 'o', 's', NULL, 'rb-purchase', 'rb-doc-o', 'purchase', 987654324, 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, now())`
       )
       await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
       await client.query('ROLLBACK TO SAVEPOINT with_substitute')
@@ -1101,7 +1101,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(
         `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, purchase_id, kind, sequence_number, document_type, status,
            provider_id, environment, issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
-         VALUES ('rb-doc-ab', 'o', 's', NULL, 'rb-purchase', 'purchase', 987654330, 'pending', 'abandoned', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`
+         VALUES ('rb-doc-ab', 'o', 's', NULL, 'rb-purchase', 'purchase', 987654330, 'pending', 'abandoned', 'simulator', 'sandbox', '{}', '{}', '\\x02', 1, 0, now())`
       )
       await expect(client.query(sql)).rejects.toThrow(/legal evidence/)
       await client.query('ROLLBACK TO SAVEPOINT with_abandoned')
@@ -1217,7 +1217,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('SET LOCAL session_replication_role = replica')
       await client.query(
         `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-         VALUES ('rb-esp1', 'o', 'rb-key-1', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 5000, 0, 500, '1', '2', '2', '1', 'u')`
+         VALUES ('rb-esp1', 'o', 'rb-key-1', '2026-11-01', '2', decode('02' || repeat('00', 40), 'hex'), 5000, 0, 500, '1', '2', '2', '1', 'u')`
       )
       await client.query(
         `INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
@@ -1296,7 +1296,7 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query('SET LOCAL session_replication_role = replica')
       await client.query(
         `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-         VALUES ('rb-esh1', 'o', 'rb-hash-1', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 's12345678:' || repeat('a', 64), 5000, 0, 500, '1', '2', '2', '1', 'u')`
+         VALUES ('rb-esh1', 'o', 'rb-hash-1', '2026-11-01', '2', decode('02' || repeat('00', 40), 'hex'), 's12345678:' || repeat('a', 64), 5000, 0, 500, '1', '2', '2', '1', 'u')`
       )
       expect(await column()).toBe(1)
       expect(await indexer()).toBe(1)

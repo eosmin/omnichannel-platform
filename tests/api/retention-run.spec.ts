@@ -46,6 +46,7 @@ import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 const DAY_MS = 86_400_000
 const daysAgo = (days: number, from: Date = new Date()): Date =>
@@ -671,7 +672,7 @@ describe('The retention run of the worker', () => {
             organizationId: ctx.orgA.id,
             storeId: ctx.storeA.id,
             orderId: document.orderId,
-            receiverEncrypted: Buffer.from('x'),
+            receiverEncrypted: unopenableSealed('x'),
             providerId: 'test-provider',
             environment: 'sandbox',
             issuerSnapshot: {},
@@ -702,7 +703,7 @@ describe('The retention run of the worker', () => {
             organizationId: ctx.orgA.id,
             storeId: ctx.storeA.id,
             orderId: other.orderId,
-            receiverEncrypted: Buffer.from('x'),
+            receiverEncrypted: unopenableSealed('x'),
             providerId: 'test-provider',
             environment: 'sandbox',
             issuerSnapshot: {},
@@ -1108,7 +1109,7 @@ describe('The retention run of the worker', () => {
 
     describe('the secrets of a revoked plugin installation', () => {
       const pluginIds: string[] = []
-      const SEALED = Buffer.from('sealed-secret-of-the-suite')
+      const SEALED = unopenableSealed('sealed-secret-of-the-suite')
       afterAll(async () => {
         await owner.pluginInstallation.deleteMany({ where: { pluginId: { in: pluginIds } } })
         await owner.plugin.deleteMany({ where: { id: { in: pluginIds } } })
@@ -1223,7 +1224,7 @@ describe('The retention run of the worker', () => {
           status: PluginInstallationStatus.REVOKED,
           revokedAt: daysAgo(2, now)
         })
-        const fresh = Buffer.from('new-secret-of-the-new-install')
+        const fresh = unopenableSealed('new-secret-of-the-new-install')
         let run: Promise<unknown> = Promise.resolve()
         // The installation is installed again in a transaction that is still open when the cleanup runs: the cleanup reads the revoked row it
         // sees, its UPDATE waits for the lock of that row, and when it gets it the row is no longer revoked, so it must not touch it

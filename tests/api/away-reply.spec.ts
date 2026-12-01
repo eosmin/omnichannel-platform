@@ -34,6 +34,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { CapturedQueue, queueOf } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 // El Salvador is UTC-6 all year. The store opens Monday to Friday, 09:00 to 18:00.
@@ -150,7 +151,7 @@ describe('The reply of a store that is closed', () => {
         connectionId,
         displayName: 'test connection',
         status: 'active',
-        credentials: Buffer.from('not a secret')
+        credentials: unopenableSealed('not a secret')
       }
     })
     return connectionId

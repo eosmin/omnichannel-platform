@@ -26,6 +26,7 @@ import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { TEST_IDENTITY_KINDS } from '../helpers/identity-kinds'
 import { CapturedQueue, queueOf } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { createGuardedWorkerPrisma } from '../helpers/worker-db'
 import { workerMessaging, workerServices } from '../helpers/worker-services'
 
@@ -121,7 +122,7 @@ describe('Several pictures that a customer sends in a row', () => {
         connectionId,
         displayName: 'test connection',
         status: 'active',
-        credentials: Buffer.from('not a secret')
+        credentials: unopenableSealed('not a secret')
       }
     })
     return connectionId

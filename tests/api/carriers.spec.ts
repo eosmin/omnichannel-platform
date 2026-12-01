@@ -6,7 +6,8 @@ import { Permissions } from '@platform/core/auth'
 import {
   carrierCredentialsAad,
   carrierWebhookSecretAad,
-  CredentialCipher
+  CredentialCipher,
+  REFUSE_FORMAT_1
 } from '@platform/core/crypto'
 import { PrismaService, type PrismaTransaction } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
@@ -44,6 +45,7 @@ import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { standalone } from '../helpers/leaks'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { transactionInContext } from '../helpers/tenant-context'
 
 const OK = 200
@@ -755,7 +757,7 @@ describe('Settings → Carriers: the connections of a store', () => {
       const body = made(await external())
       await owner.carrierConnection.update({
         where: { id: body.id },
-        data: { credentials: Buffer.from('not what the key sealed') }
+        data: { credentials: unopenableSealed('not what the key sealed') }
       })
       const response = await asAdmin().post(ApiRoutes.carriers.test(body.id))
       expect(response.body).toMatchObject({
@@ -1217,8 +1219,8 @@ describe('Settings → Carriers: the connections of a store', () => {
     })
   })
 
-  // The switch of the binding OFF (SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1 with no data to check, so a
-  // replica of the build before can still open it. This app has a cipher of its own with the switch off.
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED): since PR 4 it does not decide what the api writes (always bound, format 2: the readers refuse
+  // format 1 and the column refuses it). This app has a cipher of its own with the switch off and must open what it wrote.
   describe('with the switch of the binding off', () => {
     let onApp: INestApplication
     let onFake: FakeCarrier
@@ -1239,14 +1241,19 @@ describe('Settings → Carriers: the connections of a store', () => {
       fake = onFake
     })
 
-    it('writes the credentials and the secret without data (format 1) on a connect, an update and a new secret, and they open with the data or without it', async () => {
+    it('writes the credentials and the secret bound (format 2) on a connect, an update and a new secret, and they open with the data and the refusal on, and not without it', async () => {
       const body = made(await external())
       const rowOf = () => owner.carrierConnection.findUniqueOrThrow({ where: { id: body.id } })
       let row = await rowOf()
-      expect([row.credentials?.[0], row.webhookSecret?.[0]]).toEqual([1, 1])
-      expect(offCipher.open(row.webhookSecret ?? new Uint8Array())).toEqual({
-        secret: body.webhookSecret
-      })
+      expect([row.credentials?.[0], row.webhookSecret?.[0]]).toEqual([2, 2])
+      expect(
+        offCipher.open(
+          row.webhookSecret ?? new Uint8Array(),
+          carrierWebhookSecretAad(row.storeId, row.id),
+          REFUSE_FORMAT_1
+        )
+      ).toEqual({ secret: body.webhookSecret })
+      expect(() => offCipher.open(row.webhookSecret ?? new Uint8Array())).toThrow()
       expect(buildCarrierContext(row, offCipher).credentials).toEqual({
         apiKey: FAKE_CARRIER_API_KEY
       })
@@ -1259,11 +1266,11 @@ describe('Settings → Carriers: the connections of a store', () => {
         ).status
       ).toBe(OK)
       row = await rowOf()
-      expect(row.credentials?.[0]).toBe(1)
+      expect(row.credentials?.[0]).toBe(2)
 
       expect((await asAdmin().post(ApiRoutes.carriers.webhookSecret(body.id))).status).toBe(OK)
       row = await rowOf()
-      expect(row.webhookSecret?.[0]).toBe(1)
+      expect(row.webhookSecret?.[0]).toBe(2)
     })
   })
 })

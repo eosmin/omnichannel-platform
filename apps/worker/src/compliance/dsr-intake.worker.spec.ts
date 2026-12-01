@@ -21,8 +21,7 @@ const warn = jest.fn()
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64),
-  bindSealed: false
+  encryptionKeyHex: 'a'.repeat(64)
 }
 const cipher = new CredentialCipher(parseEncryptionKey('b'.repeat(64)))
 const LINKS: DigestLinks = { frontendUrl: 'https://app.example.com' }
@@ -78,7 +77,7 @@ function build(options: {
   return { worker, tx, create, createToken, log, add, updateMany }
 }
 
-const sealed = (): string => sealDsrIntake(intake, CONFIG.encryptionKeyHex, false)
+const sealed = (): string => sealDsrIntake(intake, CONFIG.encryptionKeyHex)
 
 describe('DsrIntakeWorker', () => {
   it('writes the request with the address hashed and sealed, a token with only its hash, and queues the mail once', async () => {

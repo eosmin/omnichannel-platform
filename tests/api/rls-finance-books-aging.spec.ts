@@ -25,6 +25,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 const OK = 200
 const CREATED = 201
@@ -121,7 +122,7 @@ describe('RLS phase 6: the books and the aging read the whole organization under
         externalNumber: external,
         issuerSnapshot: {},
         linesSnapshot: { lines: [] },
-        receiverEncrypted: Buffer.from('suite'),
+        receiverEncrypted: unopenableSealed('suite'),
         totalCents: 1999,
         taxCents: 230,
         issuedAt: new Date('2026-01-10T12:00:00Z')

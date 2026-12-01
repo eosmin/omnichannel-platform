@@ -1,6 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-import { DecryptionError, DecryptionFailure, encrypt, failureOf, LegacySeal } from './aes-gcm'
+import {
+  DecryptionError,
+  DecryptionFailure,
+  encrypt,
+  failureOf,
+  LegacySeal,
+  REFUSE_FORMAT_1
+} from './aes-gcm'
 import { CredentialCipher, SealedWith } from './credential-cipher'
 
 describe('CredentialCipher', () => {
@@ -269,27 +276,32 @@ describe('CredentialCipher with the refusal of unbound values', () => {
   })
 })
 
-describe('CredentialCipher, the columns bound by the switch (Step 7.3-S18)', () => {
+describe('CredentialCipher, the columns bound by the switch (Step 7.3-S18, PR 4)', () => {
   const key = randomBytes(32)
   const aad = 'webhook.secret:store-1:row-1'
 
-  it('is off by default', () => {
+  it('is off by default (the switch only turns the nightly sweep on)', () => {
     expect(new CredentialCipher(key).bindingEnabled).toBe(false)
     expect(new CredentialCipher(key, undefined, { bindStored: false }).bindingEnabled).toBe(false)
     expect(new CredentialCipher(key, undefined, { bindStored: true }).bindingEnabled).toBe(true)
   })
 
-  it('seals with the data only when the switch is on, and a value of either kind opens with the data given', () => {
-    const on = new CredentialCipher(key, undefined, { bindStored: true })
-    const off = new CredentialCipher(key)
-    expect(on.sealBindable({ a: 1 }, aad)[0]).toBe(2)
-    expect(off.sealBindable({ a: 1 }, aad)[0]).toBe(1)
-    expect(on.sealTextBindable('t', aad)[0]).toBe(2)
-    expect(off.sealTextBindable('t', aad)[0]).toBe(1)
-    expect(off.open(on.sealBindable({ a: 1 }, aad), aad)).toEqual({ a: 1 })
-    expect(on.open(off.sealBindable({ a: 1 }, aad), aad)).toEqual({ a: 1 })
-    expect(off.openText(on.sealTextBindable('t', aad), aad)).toBe('t')
-  })
+  it.each([false, true])(
+    'seals bound whatever the switch (%s): a new write opens with REFUSE and format 1 does not',
+    bindStored => {
+      const cipher = new CredentialCipher(key, undefined, { bindStored })
+      const sealed = cipher.sealBindable({ a: 1 }, aad)
+      expect(sealed[0]).toBe(2)
+      expect(cipher.openRotating(sealed, aad, REFUSE_FORMAT_1).credentials).toEqual({ a: 1 })
+      const text = cipher.sealTextBindable('t', aad)
+      expect(text[0]).toBe(2)
+      expect(cipher.openTextRotating(text, aad, REFUSE_FORMAT_1).text).toBe('t')
+      // What was written before (format 1) is the very thing the refusal exists for
+      expect(() => cipher.openRotating(cipher.seal({ a: 1 }), aad, REFUSE_FORMAT_1)).toThrow(
+        DecryptionError
+      )
+    }
+  )
 
   it('does not change the seals that are always bound', () => {
     expect(new CredentialCipher(key).seal({ a: 1 }, aad)[0]).toBe(2)

@@ -330,8 +330,8 @@ describe('The command secret of a remote channel plugin', () => {
     expect(app.get(PluginRegistry).isRemote(id)).toBe(false)
   })
 
-  // The switch of the binding OFF (SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1, so a replica of the build before can
-  // still open it. This app has a cipher of its own with the switch off.
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED): since PR 4 the switch does not decide it: the api writes the secrets bound (format 2)
+  // and the process reads them. This app has a cipher of its own with the switch off.
   describe('with the switch of the binding off', () => {
     let onApp: INestApplication
     const offCipher = new CredentialCipher(Buffer.alloc(32, 7))
@@ -347,19 +347,19 @@ describe('The command secret of a remote channel plugin', () => {
       app = onApp
     })
 
-    it('writes the command secret, a rotated one and the previous one without data (format 1), and the process reads them', async () => {
+    it('writes the command secret, a rotated one and the previous one bound (format 2) whatever the switch, and the process reads them', async () => {
       const { id, setup } = await setUp()
       let row = await owner.pluginInstallation.findUniqueOrThrow({
         where: { id: setup.installationId }
       })
-      expect(row.commandSecret?.[0]).toBe(1)
+      expect(row.commandSecret?.[0]).toBe(2)
 
       const body = (await rotate(setup.installationId).expect(OK)).body as RotationBody
       row = await owner.pluginInstallation.findUniqueOrThrow({
         where: { id: setup.installationId }
       })
-      expect(row.commandSecret?.[0]).toBe(1)
-      expect(row.commandSecretPrevious?.[0]).toBe(1)
+      expect(row.commandSecret?.[0]).toBe(2)
+      expect(row.commandSecretPrevious?.[0]).toBe(2)
       const sync = app.get(RemoteChannelSync)
       await sync.refresh()
       await expect(sync.secretsOf(ctx.storeA.id, id)).resolves.toMatchObject({

@@ -21,6 +21,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { type Actor, api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 const OK = 200
 const FORBIDDEN = 403
@@ -132,7 +133,7 @@ describe('The erasure of a customer', () => {
       data: {
         storeId: ctx.storeA.id,
         customerId: customer.id,
-        dataEncrypted: Buffer.from('sealed-fixture')
+        dataEncrypted: unopenableSealed('sealed-fixture')
       }
     })
     return { id: customer.id, identityId: identity.id }

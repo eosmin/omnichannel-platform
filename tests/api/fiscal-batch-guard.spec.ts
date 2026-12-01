@@ -30,7 +30,8 @@ describe.each([DatabaseRoles.APP, DatabaseRoles.WORKER])(
     let ctx: TestContext
     const raw = new pg.Client({ connectionString: connectionUrls().owner })
     const cipher = new CredentialCipher(randomBytes(32))
-    const sealed = (content: Record<string, unknown>): Buffer => Buffer.from(cipher.seal(content))
+    const sealed = (content: Record<string, unknown>): Buffer =>
+      Buffer.from(cipher.seal(content, 'guard-fixture'))
 
     beforeAll(async () => {
       owner = ownerClient()

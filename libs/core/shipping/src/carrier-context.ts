@@ -1,4 +1,8 @@
-import { carrierCredentialsAad, type CredentialCipher } from '@platform/core/crypto'
+import {
+  carrierCredentialsAad,
+  type CredentialCipher,
+  REFUSE_FORMAT_1
+} from '@platform/core/crypto'
 import type { CarrierContext } from '@platform/plugins/sdk'
 
 // The stored credentials of a connection do not open: the key was rotated, or the row is damaged. It names nothing of what
@@ -32,7 +36,8 @@ export function buildCarrierContext(
     try {
       credentials = cipher.openRotating(
         row.credentials,
-        carrierCredentialsAad(row.storeId, row.id)
+        carrierCredentialsAad(row.storeId, row.id),
+        REFUSE_FORMAT_1
       ).credentials
     } catch (error) {
       throw new CarrierCredentialsUnreadableError(error)
