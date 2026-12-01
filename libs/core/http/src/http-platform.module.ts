@@ -12,6 +12,7 @@ import { RedisModule } from '@platform/core/redis'
 
 import { AuthPlatformModule } from './auth-platform.module'
 import { AuthenticatedUserRateLimitPlatformModule } from './authenticated-user-rate-limit-platform.module'
+import { databaseOptionsOf } from './database-options'
 import { HealthModule } from './health/health.module'
 import { HttpErrorsModule } from './http-errors.module'
 import { applyLocalCommandsUrlPolicy } from './local-commands-url-policy'
@@ -56,15 +57,14 @@ export class HttpPlatformModule {
             bearerToken: env.METRICS_BEARER_TOKEN
           })
         ),
-        DatabaseModule.forRoot({
-          databaseUrl: env.DATABASE_URL,
-          replicaUrl: env.DATABASE_REPLICA_URL,
-          // A replica handle that could write (a role other than platform_replica_ro on a server that is not a standby) stops the start
-          verifyReplicaRole: true,
-          // With RLS_CONTEXT (api) or WORKER_RLS_CONTEXT (worker) on, a query with no tenant context throws instead of answering
-          // no rows
-          requireContext: isRequireContextOn()
-        }),
+        DatabaseModule.forRoot(
+          databaseOptionsOf({
+            nodeEnv: env.NODE_ENV,
+            databaseUrl: env.DATABASE_URL,
+            replicaUrl: env.DATABASE_REPLICA_URL,
+            requireContext: isRequireContextOn()
+          })
+        ),
         // The worker has no sockets: what it announces goes to the api instances through Redis
         EventBusModule.forRoot({
           mode: BRIDGE_MODES[env.APP_ROLE],

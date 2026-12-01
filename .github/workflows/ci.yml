@@ -717,6 +717,8 @@ jobs:
       # database that db:test:prepare makes beside platform_dev, never to platform_dev itself
       CI: 'false'
       TEST_POOLER_URL: postgresql://localhost:6432
+      # The suites that prove a role setting through the pooler fail if their URLs do not go through it (session-time-zone.integration.spec.ts)
+      REQUIRE_POOLER_URLS: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
