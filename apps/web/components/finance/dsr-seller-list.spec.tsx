@@ -4,7 +4,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import { DSR_SELLER_DECISION_REASONS, DsrStatus } from '@platform/core/domain'
+import { DSR_SELLER_APPROVE_REASONS, DsrStatus } from '@platform/core/domain'
 
 import { DsrSellerList } from './dsr-seller-list'
 
@@ -139,7 +139,7 @@ describe('the list of the requests of the sellers', () => {
     const reason = await screen.findByLabelText('reason.label')
     expect(
       Array.from(reason.querySelectorAll('option')).map(option => option.getAttribute('value'))
-    ).toEqual(['', ...DSR_SELLER_DECISION_REASONS])
+    ).toEqual(['', ...DSR_SELLER_APPROVE_REASONS])
     expect(screen.queryAllByRole('textbox')).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'approve.submit' }))
     expect(mockApprove).not.toHaveBeenCalled()
