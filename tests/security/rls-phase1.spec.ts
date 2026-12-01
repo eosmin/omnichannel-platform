@@ -73,7 +73,8 @@ const FILLERS: Readonly<Record<string, string>> = {
   boolean: 'false',
   jsonb: `'{}'::jsonb`,
   json: `'{}'::json`,
-  bytea: `'\\x00'::bytea`,
+  // Format 2: the bound columns of the sealed values take no other first byte (Step 7.3-S18, PR 4)
+  bytea: `'\\x02'::bytea`,
   'timestamp without time zone': 'now()',
   'timestamp with time zone': 'now()',
   date: 'now()::date',

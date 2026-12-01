@@ -58,3 +58,14 @@ export async function withoutBoundCheck(
     `ALTER TABLE public."${column.table}" VALIDATE CONSTRAINT "${name}"`
   )
 }
+
+// Validates the CHECK of a bound column again, for a case that left it NOT VALID on purpose (a value of format 1 stayed in the column while it ran) and
+// has put the row right since: the suites that follow find the column as the migration left it
+export async function revalidateBoundCheck(
+  owner: RawOwner,
+  column: { table: string; column: string }
+): Promise<void> {
+  await owner.$executeRawUnsafe(
+    `ALTER TABLE public."${column.table}" VALIDATE CONSTRAINT "chk_${column.table}_${column.column}_bound"`
+  )
+}

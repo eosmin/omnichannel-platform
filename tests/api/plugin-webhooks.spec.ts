@@ -10,7 +10,7 @@ import { API_PREFIX, ApiRoutes, PluginApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
 import { CacheKeys } from '@platform/core/cache'
-import { CredentialCipher, pluginWebhookSecretAad } from '@platform/core/crypto'
+import { CredentialCipher, pluginWebhookSecretAad, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { PrismaService, JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -1070,14 +1070,21 @@ describe('The webhooks of an integration plugin and its revocation', () => {
       app = onApp
     })
 
-    it('writes the secret that signs without data (format 1) when the plugin sets itself up', async () => {
+    it('writes the secret that signs bound (format 2) when the plugin sets itself up, whatever the switch', async () => {
       const { setup } = await setUp()
       const row = await owner.pluginInstallation.findUniqueOrThrow({
         where: { id: setup.installationId }
       })
-      expect((row.webhookSecret as Uint8Array)[0]).toBe(1)
+      expect((row.webhookSecret as Uint8Array)[0]).toBe(2)
       const offCipher = app.get(CredentialCipher)
-      expect(offCipher.open(row.webhookSecret as Uint8Array)['secret']).toBe(setup.webhookSecret)
+      expect(
+        offCipher.open(
+          row.webhookSecret as Uint8Array,
+          pluginWebhookSecretAad(row.storeId, row.id),
+          REFUSE_FORMAT_1
+        )['secret']
+      ).toBe(setup.webhookSecret)
+      expect(() => offCipher.open(row.webhookSecret as Uint8Array)).toThrow()
     })
   })
 })

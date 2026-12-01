@@ -33,7 +33,11 @@ import { createWebhook } from '../builders/webhook'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
-import { unopenableSealed, withoutBoundCheck } from '../helpers/sealed-fixture'
+import {
+  revalidateBoundCheck,
+  unopenableSealed,
+  withoutBoundCheck
+} from '../helpers/sealed-fixture'
 import { onWorkerDatabase, createGuardedWorkerPrisma } from '../helpers/worker-db'
 
 // The re-seal of the sealed credentials outside the fiscal area after a rotation of CREDENTIALS_ENCRYPTION_KEY (Step 7.3-S11c), against the
@@ -500,6 +504,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
         where: { id: ids.webhook },
         data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET }, webhookAad)) }
       })
+      await revalidateBoundCheck(owner, { table: 'webhooks', column: 'secret' })
     })
 
     it('binds the credentials of a channel connection written before the binding, to its store and row, and the copy in another connection does not open', async () => {
@@ -555,6 +560,7 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
         where: { id: ids.webhook },
         data: { secret: new Uint8Array(stranger.seal({ secret: SECRET }, webhookAad)) }
       })
+      await revalidateBoundCheck(owner, { table: 'webhooks', column: 'secret' })
     })
   })
 
