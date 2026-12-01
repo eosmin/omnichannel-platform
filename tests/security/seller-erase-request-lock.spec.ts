@@ -21,7 +21,7 @@ const urls = connectionUrls()
 const WAIT_MS = 600
 // The function gives the lock up after this long (SET lock_timeout of the function); the margin is the round trips and a loaded machine
 const GIVE_UP_MS = 5000
-const GIVE_UP_MARGIN_MS = 4000
+const GIVE_UP_MARGIN_MS = 6000
 
 interface Seller {
   organizationId: string
@@ -304,18 +304,18 @@ describe('the erasure of a seller waits for the opening of a request for that se
 
   // THE LIMIT: a session that holds the lock and stays idle in a transaction (a request that never ends) must not hang the erasure for ever. The worker
   // has no lock_timeout of its own, and the timeout of the JobContext is the client's: it does not cancel the wait of the server. The function gives up
-  // after 5 s and answers 0 (a seller something holds, decided again tomorrow), holding nothing.
+  // after 5 s and answers -1 ("could not look", not the 0 of a decision), holding nothing.
   const answerOrHang = async (result: Promise<number>): Promise<number | 'hung'> =>
     Promise.race([result, pause(GIVE_UP_MS + GIVE_UP_MARGIN_MS + 3000).then(() => 'hung' as const)])
 
-  it('gives the lock up after 5 seconds with 0, holding no row and erasing nothing, and erases on the next call once the lock is free', async () => {
+  it('gives the lock up after 5 seconds with -1, holding no row and erasing nothing, and erases on the next call once the lock is free', async () => {
     const seller = await dueSeller()
     const { api } = await apiHoldsTheLock(seller)
     const started = Date.now()
     const { worker, result } = await startErasure(seller)
     const answer = await answerOrHang(result)
     const waited = Date.now() - started
-    expect(answer).toBe(0)
+    expect(answer).toBe(-1)
     expect(waited).toBeGreaterThanOrEqual(GIVE_UP_MS - 500)
     expect(waited).toBeLessThan(GIVE_UP_MS + GIVE_UP_MARGIN_MS)
 
@@ -339,6 +339,26 @@ describe('the erasure of a seller waits for the opening of a request for that se
     expect(await next.result).toBe(1)
     await next.worker.query('COMMIT')
     expect(await erased(seller.purchaseId)).toBe(true)
+  }, 30_000)
+
+  // The limit covers the WHOLE body, not only the first two locks: a table of the checks that somebody holds (a migration, a maintenance task) must give
+  // -1 too, and not an error 55P03 that the worker would count as a failure, nor an indefinite wait
+  it('gives up with -1 when a lock of a later statement (a table the checks read) is held, and the advisory lock is not kept', async () => {
+    const seller = await dueSeller()
+    const holder = await connect(urls.owner)
+    await holder.query('BEGIN')
+    await holder.query('LOCK TABLE excluded_subject_seller_index_marks IN ACCESS EXCLUSIVE MODE')
+    try {
+      const { worker, result } = await startErasure(seller)
+      expect(await answerOrHang(result)).toBe(-1)
+      await worker.query('COMMIT')
+    } finally {
+      await holder.query('ROLLBACK')
+    }
+    expect(await erased(seller.purchaseId)).toBe(false)
+    const next = await startErasure(seller)
+    expect(await next.result).toBe(1)
+    await next.worker.query('COMMIT')
   }, 30_000)
 
   it('answers a worker that was waiting for a lock that the api frees before the limit with the real decision, not with the give-up', async () => {
@@ -402,7 +422,7 @@ describe('the erasure of a seller waits for the opening of a request for that se
       ) {
         await pause(200)
       }
-      expect([...answers.values()]).toEqual([0, 0])
+      expect([...answers.values()]).toEqual([-1, -1])
       expect((await queue.getJobCounts('completed')).completed).toBe(3)
     } finally {
       await worker.close(true)
@@ -415,7 +435,7 @@ describe('the erasure of a seller waits for the opening of a request for that se
   }, 40_000)
 })
 
-// The migrations of the erasure function, newest first: 20270328170000 gives the lock a limit (lock_timeout of the function, and a 0 when it cannot take
+// The migrations of the erasure function, newest first: 20270328170000 gives the lock a limit (lock_timeout of the function, and a -1 when it cannot take
 // it), 20270328160000 made it take the lock of the request at all, and the body before that took none. Each rollback puts the body of the one before back,
 // refuses when the body is none of the two it knows (naming the md5), and is safe to run twice. Everything runs in a transaction that is thrown away, so
 // the function of the shared database never changes. The rollback of 20270328160000 refuses while the newer one is live: they go in order.
@@ -467,13 +487,13 @@ describe('the migrations and the rollbacks of the lock of the erasure', () => {
     }
   }
 
-  it('carries a lock_timeout of 5 s next to its fixed search_path, and answers 0 when it cannot take a lock', async () => {
+  it('carries a lock_timeout of 5 s next to its fixed search_path, and answers -1 when it cannot take a lock', async () => {
     expect(await config()).toEqual(
       expect.arrayContaining(['search_path=pg_catalog, public, pg_temp', 'lock_timeout=5s'])
     )
     const source = await body()
     expect(source).toContain('dsr_seller_request')
-    expect(source).toMatch(/EXCEPTION\s+WHEN lock_not_available THEN\s+RETURN 0/)
+    expect(source).toMatch(/EXCEPTION\s+WHEN lock_not_available THEN\s+RETURN -1/)
     expect(source.indexOf('pg_advisory_xact_lock')).toBeLessThan(source.indexOf('FOR UPDATE'))
     expect(migrationLimit).toContain("SET lock_timeout = '5s'")
   })

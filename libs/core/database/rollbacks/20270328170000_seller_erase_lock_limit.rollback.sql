@@ -12,7 +12,7 @@ BEGIN
   SELECT md5(p.prosrc) INTO current_md5
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'public' AND p.proname = 'fiscal_erase_seller_after_retention';
-  IF current_md5 IS NOT NULL AND current_md5 NOT IN ('5ef872cacd34f2770ab4a98d6e09663f', 'b3bf081f818fe2f420c50806eff32f3a') THEN
+  IF current_md5 IS NOT NULL AND current_md5 NOT IN ('c37670b150be7e2caeef8fe7c29cddea', 'b3bf081f818fe2f420c50806eff32f3a') THEN
     RAISE EXCEPTION 'fiscal_erase_seller_after_retention was changed after 20270328170000 (md5 of its body: %): decide that change before rolling back', current_md5;
   END IF;
 END

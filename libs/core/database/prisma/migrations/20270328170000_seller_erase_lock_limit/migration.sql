@@ -1,9 +1,9 @@
--- DSR: the erasure of a seller after the retention gives up the lock of the opening of a request after 5 seconds. 20270328160000 made the function wait
--- for the advisory lock `<organization>:dsr_seller_request` with no limit: a session that held it and stayed idle in a transaction hung the erasure for
--- ever (platform_worker has lock_timeout = 0 and the timeout of the JobContext is the client's, it does not cancel the wait of the server), and two
--- organizations in that state took both slots of the heavy queue. The function now carries `SET lock_timeout = '5s'` and answers 0 (held, decided again by the
--- sweep of tomorrow) when it cannot take the lock or the rows. Same signature, owner, SECURITY DEFINER and search_path; CREATE OR REPLACE keeps the ACL (the
--- worker only), which is stated again below so a reader does not have to trust that.
+-- DSR: the erasure of a seller after the retention gives up its locks after 5 seconds. 20270328160000 made the function wait for the advisory lock
+-- `<organization>:dsr_seller_request` with no limit: a session that held it and stayed idle in a transaction hung the erasure for ever (platform_worker has
+-- lock_timeout = 0 and the timeout of the JobContext is the client's, it does not cancel the wait of the server), and two organizations in that state took both
+-- slots of the heavy queue. The function now carries `SET lock_timeout = '5s'` and answers -1 (could not look; the worker stops that organization's run and the
+-- sweep of tomorrow decides again) when any lock of its body cannot be taken. Same signature, owner, SECURITY DEFINER and search_path; CREATE OR REPLACE keeps
+-- the ACL (the worker only), which is stated again below so a reader does not have to trust that.
 CREATE OR REPLACE FUNCTION fiscal_erase_seller_after_retention(p_organization_id text, p_hash text) RETURNS integer
   LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp SET lock_timeout = '5s'
   AS $$
@@ -14,7 +14,6 @@ CREATE OR REPLACE FUNCTION fiscal_erase_seller_after_retention(p_organization_id
     today date := (pg_catalog.now() AT TIME ZONE 'UTC')::date;
     last_record date;
     erased integer;
-    rows_found boolean;
   BEGIN
     IF p_organization_id IS NULL OR NOT (p_organization_id = ANY (public.app_organization_ids())) THEN
       RAISE EXCEPTION 'the organization is not in the context of the caller' USING ERRCODE = 'insufficient_privilege';
@@ -29,21 +28,18 @@ CREATE OR REPLACE FUNCTION fiscal_erase_seller_after_retention(p_organization_id
     -- so they cannot wait for each other.
     -- The wait has a LIMIT: lock_timeout = 5 s on the function itself (the worker role has none, and the timeout of the JobContext is the client's: it does
     -- not cancel the wait of the server). A session that holds the lock and stays idle in its transaction used to hang the erasure for ever, and two such
-    -- organizations took the two slots of the heavy queue. When a lock cannot be taken in time, whether this one or a row below, the subtransaction ends and
-    -- releases what it took, and the answer is 0: "something holds this seller", which the worker counts as held and the sweep of tomorrow decides again.
-    -- The cost is accepted: a request that takes longer than 5 s to open defers the erasure by a day, and nothing is lost.
+    -- organizations took the two slots of the heavy queue. EVERY wait of the body is under that limit (this lock, the rows, the checks, the update and the
+    -- triggers it fires), so the whole body is one block: when any lock cannot be taken in time the subtransaction ends, releases what it took and undoes what it
+    -- wrote, and the answer is -1, not 0. 0 means the decision was "not now" (an open request, a seal, a document, the clock); -1 means "I could not look",
+    -- and the worker stops the run of that organization at the first -1 (every other hash would wait the same 5 s behind the same lock) and decides again
+    -- tomorrow. The cost is accepted: a request that takes longer than 5 s to open defers the erasure by a day, and nothing is lost.
     BEGIN
-      PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_organization_id || ':dsr_seller_request', 0));
-      -- The rows are held BEFORE anything is read: a document made for one of them takes a share of this row, so it either is seen below or waits
-      PERFORM 1 FROM public.excluded_subject_purchases
-        WHERE organization_id = p_organization_id AND seller_document_hash = p_hash AND seller_erased_at IS NULL
-        ORDER BY id FOR UPDATE;
-      rows_found := FOUND;
-    EXCEPTION
-      WHEN lock_not_available THEN
-        RETURN 0;
-    END;
-    IF NOT rows_found THEN
+    PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(p_organization_id || ':dsr_seller_request', 0));
+    -- The rows are held BEFORE anything is read: a document made for one of them takes a share of this row, so it either is seen below or waits
+    PERFORM 1 FROM public.excluded_subject_purchases
+      WHERE organization_id = p_organization_id AND seller_document_hash = p_hash AND seller_erased_at IS NULL
+      ORDER BY id FOR UPDATE;
+    IF NOT FOUND THEN
       RETURN 0;
     END IF;
     IF public.fiscal_seller_index_unsettled(p_organization_id) THEN
@@ -96,6 +92,10 @@ CREATE OR REPLACE FUNCTION fiscal_erase_seller_after_retention(p_organization_id
     GET DIAGNOSTICS erased = ROW_COUNT;
     PERFORM pg_catalog.set_config('app.fiscal_seller_erase', 'off', true);
     RETURN erased;
+    EXCEPTION
+      WHEN lock_not_available THEN
+        RETURN -1;
+    END;
   END
   $$;
 REVOKE EXECUTE ON FUNCTION fiscal_erase_seller_after_retention(text, text) FROM PUBLIC;
