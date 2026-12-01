@@ -1980,6 +1980,8 @@ describe('The guards of the rollbacks lock what they count', () => {
     it.each(tables)('makes a write to %s wait', async table => {
       await guard.query('BEGIN')
       try {
+        // The guard waits for any lock another suite holds on these tables: a bound turns a hang into an error
+        await guard.query(`SET LOCAL lock_timeout = '10s'`)
         await guard.query(guardOf(file))
         await writer.query('BEGIN')
         try {
