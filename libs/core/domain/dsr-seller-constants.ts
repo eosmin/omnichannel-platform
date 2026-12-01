@@ -53,10 +53,22 @@ export const DSR_SELLER_DECISION_REASONS = Object.values(DsrSellerDecisionReason
   DsrSellerDecisionReason,
   ...DsrSellerDecisionReason[]
 ]
-// Approving is a written decision: the box is ticked and the reason is a code
+// The reasons each decision accepts (a matrix reason x action). Approving says "the identity was verified" and nothing else: a request whose
+// reason says the identity was NOT verified must never reach the hand-over of a person's data. Rejecting cannot say "verified" either: it ends the
+// request without doing it. Closing takes the whole list (the reasons that hand nothing over, and the ones that hand the file over)
+export const DSR_SELLER_APPROVE_REASONS: readonly DsrSellerDecisionReason[] = [
+  DsrSellerDecisionReasons.IDENTITY_VERIFIED
+]
+export const DSR_SELLER_REJECT_REASONS: readonly DsrSellerDecisionReason[] =
+  DSR_SELLER_DECISION_REASONS.filter(
+    reason => reason !== DsrSellerDecisionReasons.IDENTITY_VERIFIED
+  )
+export const DSR_SELLER_CLOSE_REASONS: readonly DsrSellerDecisionReason[] =
+  DSR_SELLER_DECISION_REASONS
+// Approving is a written decision: the box is ticked and the reason is the one that justifies it
 export const dsrSellerApproveSchema = z.strictObject({
   confirm: z.literal(true),
-  reason: z.enum(DSR_SELLER_DECISION_REASONS)
+  reason: z.literal(DsrSellerDecisionReasons.IDENTITY_VERIFIED)
 })
 export type DsrSellerApproveBody = z.infer<typeof dsrSellerApproveSchema>
 // The reasons that close a request by HANDING THE DATA OVER: such a closing needs the file (the export of the worker) to exist. The others say that
@@ -69,6 +81,12 @@ export const dsrSellerDecisionSchema = z.strictObject({
   reason: z.enum(DSR_SELLER_DECISION_REASONS)
 })
 export type DsrSellerDecisionBody = z.infer<typeof dsrSellerDecisionSchema>
+export const dsrSellerRejectSchema = z.strictObject({
+  reason: z.enum(
+    DSR_SELLER_REJECT_REASONS as unknown as [DsrSellerDecisionReason, ...DsrSellerDecisionReason[]]
+  )
+})
+export type DsrSellerRejectBody = z.infer<typeof dsrSellerRejectSchema>
 
 // Why a person left an unreadable seller out of the index: a code, never free text (the decision is audited)
 export const SellerIndexSettleReasons = {

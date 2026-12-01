@@ -713,6 +713,7 @@
     "DSR_SELLER_NOT_FOUND": "Ninguna compra a un sujeto excluido coincide con ese vendedor",
     "DSR_SELLER_REQUEST_OPEN": "Ya hay una solicitud de datos abierta para ese vendedor",
     "DSR_SELLER_EXPORT_REQUIRED": "Los datos del vendedor aún no se han exportado: espera el archivo antes de cerrar, o cierra indicando que no se entrega nada",
+    "DSR_SELLER_SAME_PERSON": "Quien abrió la solicitud no puede aprobarla ni cerrarla: debe hacerlo otra persona",
     "DSR_SELLER_EXPORT_NOT_READY": "El archivo de esta solicitud no está listo o ya expiró",
     "SELLER_INDEX_INCOMPLETE": "El índice de vendedores aún no está completo. Algunos vendedores se están indexando o no se pueden leer: decide esos casos primero y vuelve a intentarlo",
     "EXPORT_EMPTY": "No hay archivos para descargar",
@@ -9172,14 +9173,14 @@
         "description": "Solicitud del {day}. El archivo va cifrado: el enlace y la contraseña salen juntos aquí y solo aquí.",
         "effects": {
           "audit": "Cada descarga queda en la bitácora de auditoría con quién la pidió; nunca el enlace ni la contraseña.",
-          "password": "La contraseña se muestra una sola vez. Entrégala al vendedor por un canal distinto del que lleva el enlace."
+          "password": "La ventana no guarda la contraseña, pero se puede pedir de nuevo la descarga mientras el archivo no expire. Entrégala al vendedor por un canal distinto del que lleva el enlace."
         },
         "cancel": "Cancelar",
         "submit": "Preparar la descarga",
         "linkHint": "El enlace expira en {minutes, plural, one {# minuto} other {# minutos}}. Si expira, vuelve a pedirlo.",
         "link": "Descargar el archivo cifrado",
         "password": "Contraseña",
-        "passwordHint": "Al cerrar esta ventana ya no se puede volver a ver.",
+        "passwordHint": "Al cerrar esta ventana desaparece de la pantalla. Si la necesitas otra vez, pide la descarga de nuevo mientras el archivo siga disponible.",
         "fileExpires": "El archivo expira el {day}.",
         "done": "Listo, ya la anoté"
       },

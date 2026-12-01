@@ -3,9 +3,9 @@
 import { useTranslations } from 'next-intl'
 import { type FormEvent, type ReactElement, useEffect, useId, useRef, useState } from 'react'
 
-import { DSR_SELLER_DECISION_REASONS } from '@platform/core/domain'
+import { DsrSellerDecisionReasons } from '@platform/core/domain'
 
-import { dsrSellerReasonOf } from '../../lib/finance/dsr-seller-reason'
+import { dsrSellerChoiceOf, dsrSellerReasonsFor } from '../../lib/finance/dsr-seller-reason'
 import {
   DsrSellerDecisions,
   type DsrSellerDecisionKind,
@@ -86,7 +86,7 @@ function DecisionForm({
 
   const submit = (event: FormEvent): void => {
     event.preventDefault()
-    const chosen = dsrSellerReasonOf(reason)
+    const chosen = dsrSellerChoiceOf(reason, kind)
     if (chosen === undefined) {
       setProblem('reason')
       form.current?.querySelector<HTMLElement>(`[data-field="${REASON_FIELD}"]`)?.focus()
@@ -102,8 +102,15 @@ function DecisionForm({
     setRefusal(null)
     deciding.mutate(
       kind === DsrSellerDecisions.APPROVE
-        ? { kind, id: requestId, body: { confirm: true, reason: chosen } }
-        : { kind, id: requestId, body: { reason: chosen } },
+        ? // The only reason an approval takes (`dsrSellerChoiceOf` already refused any other)
+          {
+            kind,
+            id: requestId,
+            body: { confirm: true, reason: DsrSellerDecisionReasons.IDENTITY_VERIFIED }
+          }
+        : kind === DsrSellerDecisions.REJECT
+          ? { kind, id: requestId, body: { reason: chosen } }
+          : { kind, id: requestId, body: { reason: chosen } },
       {
         onSuccess: () => {
           toast.success(t(`${kind}.done`))
@@ -137,7 +144,7 @@ function DecisionForm({
         }}
       >
         <option value="">{t('reason.none')}</option>
-        {DSR_SELLER_DECISION_REASONS.map(known => (
+        {dsrSellerReasonsFor(kind).map(known => (
           <option key={known} value={known}>
             {t(`reasons.${known}`)}
           </option>

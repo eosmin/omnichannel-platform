@@ -5,6 +5,7 @@ import {
   type CreateDsrSellerRequestBody,
   type DsrSellerApproveBody,
   type DsrSellerDecisionBody,
+  type DsrSellerRejectBody,
   PaginationLimits,
   type SettleUnreadableSellerBody
 } from '@platform/core/domain'
@@ -114,7 +115,7 @@ export function rejectDsrSellerRequest(
   client: ApiClient,
   storeId: string,
   id: string,
-  body: DsrSellerDecisionBody
+  body: DsrSellerRejectBody
 ): Promise<DsrSellerRequestView> {
   return client.request(ApiRoutes.compliance.dsrSellerReject(encodeURIComponent(id)), {
     method: 'POST',

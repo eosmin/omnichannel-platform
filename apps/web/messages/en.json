@@ -713,6 +713,7 @@
     "DSR_SELLER_NOT_FOUND": "No purchase from an excluded subject matches that seller",
     "DSR_SELLER_REQUEST_OPEN": "A data request for that seller is already open",
     "DSR_SELLER_EXPORT_REQUIRED": "The data of the seller has not been exported yet: wait for the file before closing, or close saying nothing is handed over",
+    "DSR_SELLER_SAME_PERSON": "The person who opened the request cannot approve or close it: someone else must",
     "DSR_SELLER_EXPORT_NOT_READY": "The file of this request is not ready, or it has expired",
     "SELLER_INDEX_INCOMPLETE": "The index of the sellers is not complete yet. Some sellers are still being indexed or cannot be read: decide them first, then try again",
     "EXPORT_EMPTY": "There are no files to download",
@@ -9172,14 +9173,14 @@
         "description": "Request of {day}. The file is encrypted: the link and the password come together here and only here.",
         "effects": {
           "audit": "Every download is kept in the audit log with who asked for it; never the link or the password.",
-          "password": "The password is shown once. Give it to the seller by a channel other than the one that carries the link."
+          "password": "The window does not keep the password, but the download can be asked for again until the file expires. Give it to the seller by a channel other than the one that carries the link."
         },
         "cancel": "Cancel",
         "submit": "Prepare the download",
         "linkHint": "The link expires in {minutes, plural, one {# minute} other {# minutes}}. If it expires, ask for it again.",
         "link": "Download the encrypted file",
         "password": "Password",
-        "passwordHint": "Once this window closes it cannot be seen again.",
+        "passwordHint": "It disappears from the screen when this window closes. If you need it again, ask for the download again while the file is still available.",
         "fileExpires": "The file expires on {day}.",
         "done": "Done, I wrote it down"
       },

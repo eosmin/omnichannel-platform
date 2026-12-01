@@ -18,7 +18,9 @@ import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/cryp
 import { isUniqueViolationOf, PrismaService, type PrismaTransaction } from '@platform/core/database'
 import {
   type CreateDsrSellerRequestBody,
+  type DsrSellerApproveBody,
   type DsrSellerDecisionBody,
+  type DsrSellerRejectBody,
   DAY_MS,
   DsrSellerIndexNames,
   DsrSellerLimits,
@@ -374,7 +376,7 @@ export class DsrSellerService {
   async approve(
     organizationId: string,
     id: string,
-    body: DsrSellerDecisionBody,
+    body: DsrSellerApproveBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
     const view = await inOrganizationTransaction(
@@ -386,7 +388,7 @@ export class DsrSellerService {
         if (row.status !== String(DsrStatus.MANUAL_REVIEW)) throw notReviewable(row.status)
         if (row.requestedBy !== null && row.requestedBy === actor.userId) {
           throw new PlatformException(
-            ErrorCodes.PERMISSION_DENIED,
+            ErrorCodes.DSR_SELLER_SAME_PERSON,
             'the approver is the person who made the request',
             HttpStatusCodes.FORBIDDEN
           )
@@ -423,7 +425,7 @@ export class DsrSellerService {
   async reject(
     organizationId: string,
     id: string,
-    body: DsrSellerDecisionBody,
+    body: DsrSellerRejectBody,
     actor: Actor
   ): Promise<DsrSellerRequestView> {
     const view = await inOrganizationTransaction(
@@ -477,7 +479,7 @@ export class DsrSellerService {
         // The person who opened the request does not end it either: two people take part from the opening to the close
         if (row.requestedBy !== null && row.requestedBy === actor.userId) {
           throw new PlatformException(
-            ErrorCodes.PERMISSION_DENIED,
+            ErrorCodes.DSR_SELLER_SAME_PERSON,
             'the closer is the person who made the request',
             HttpStatusCodes.FORBIDDEN
           )

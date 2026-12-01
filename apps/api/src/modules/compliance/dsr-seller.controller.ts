@@ -14,6 +14,8 @@ import {
   type DsrSellerApproveBody,
   dsrSellerApproveSchema,
   type DsrSellerDecisionBody,
+  type DsrSellerRejectBody,
+  dsrSellerRejectSchema,
   dsrSellerDecisionSchema,
   lowercasedUuidSchema,
   type SettleUnreadableSellerBody,
@@ -122,7 +124,7 @@ export class DsrSellerController {
     @CurrentStore() store: ResolvedTenant['store'],
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', id()) requestId: string,
-    @Body(new ZodValidationPipe(dsrSellerDecisionSchema)) body: DsrSellerDecisionBody,
+    @Body(new ZodValidationPipe(dsrSellerRejectSchema)) body: DsrSellerRejectBody,
     @Req() req: AuthenticatedRequest
   ): Promise<DsrSellerRequestView> {
     return this.requests.reject(organization.id, requestId, body, actorOf(user, store, req))
