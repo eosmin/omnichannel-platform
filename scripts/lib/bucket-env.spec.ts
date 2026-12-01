@@ -31,4 +31,20 @@ describe('bucketEnvSchema', () => {
       expect(bucketEnvSchema.safeParse(env).success).toBe(false)
     }
   )
+
+  it.each(['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'S3_BUCKET'])(
+    'refuses %s made of blanks',
+    name => {
+      for (const blank of [' ', '\n', ' \t\n']) {
+        expect(bucketEnvSchema.safeParse({ ...valid, [name]: blank }).success).toBe(false)
+      }
+    }
+  )
+
+  it.each(['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'S3_BUCKET'] as const)(
+    'trims the trailing newline or space of %s (a docker secret)',
+    name => {
+      expect(bucketEnvSchema.parse({ ...valid, [name]: ' value\n' })[name]).toBe('value')
+    }
+  )
 })

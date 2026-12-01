@@ -276,6 +276,25 @@ describe('deployed environments', () => {
       expect(() => parseEnv({ ...base, NODE_ENV: nodeEnv, [name]: '' })).toThrow(new RegExp(name))
     })
 
+    it.each(
+      cases.flatMap(([name, nodeEnv]) =>
+        [' ', '\n', ' \t\n'].map(blank => [name, nodeEnv, blank] as const)
+      )
+    )('refuse %s blank in %s (%j)', (name, nodeEnv, blank) => {
+      const base = nodeEnv === 'production' ? production : validEnv
+      expect(() => parseEnv({ ...base, NODE_ENV: nodeEnv, [name]: blank })).toThrow(
+        new RegExp(name)
+      )
+    })
+
+    it.each(['S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'])(
+      'trims the trailing newline or space of %s (a docker secret)',
+      name => {
+        const env = parseEnv({ ...validEnv, [name]: ' value\n' })
+        expect(env[name as 'S3_BUCKET']).toBe('value')
+      }
+    )
+
     it.each(cases)('refuse %s missing in %s', (name, nodeEnv) => {
       const base: Record<string, string> = {
         ...(nodeEnv === 'production' ? production : validEnv),
