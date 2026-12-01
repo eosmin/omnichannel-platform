@@ -22,6 +22,7 @@ import { Input } from '../../components/ui/input'
 import { Label } from '../../components/ui/label'
 import { apiClient, browserSession } from '../../lib/api'
 import { useRoleLabel } from '../../lib/role-label'
+import { forgetReturnPath } from '../../lib/session-return'
 import { useErrorText } from '../../lib/use-error-text'
 import { useProfile } from '../../lib/use-profile'
 
@@ -143,6 +144,7 @@ function AcceptForm({
     try {
       const accepted = await browserSession.acceptInvitation(token, name.trim() || undefined)
       // The profile in the cache does not have the new store yet
+      forgetReturnPath()
       await queryClient.invalidateQueries({ queryKey: QueryKeys.session })
       router.replace(AppPaths.store.inbox(accepted.store.id))
     } catch (error) {

@@ -9,6 +9,7 @@ import { type ReactElement, useEffect } from 'react'
 import { ApiError, AppPaths, QueryKeys } from '@platform/api-client'
 import { HttpStatusCodes } from '@platform/core/errors'
 
+import { cachedUserId, expiredLoginPath } from '../../lib/session-return'
 import { useProfile } from '../../lib/use-profile'
 import { SignOutButton } from '../auth/sign-out-button'
 import { StatusScreen } from '../shared/status-screen'
@@ -30,8 +31,8 @@ export function NoAccessScreen(): ReactElement {
   const unauthorized =
     profile.error instanceof ApiError && profile.error.status === HttpStatusCodes.UNAUTHORIZED
   useEffect(() => {
-    if (unauthorized) router.replace(AppPaths.login)
-  }, [unauthorized, router])
+    if (unauthorized) router.replace(expiredLoginPath(cachedUserId(queryClient)))
+  }, [unauthorized, router, queryClient])
   if (profile.isPending || unauthorized) return <LoadingScreen />
   // The reason cannot be told without the profile: say so and offer a retry, not a wrong refusal
   if (profile.isError) {

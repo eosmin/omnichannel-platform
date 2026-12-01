@@ -4,10 +4,9 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { useRouter } from 'next/navigation'
 import { type ReactElement, type ReactNode, useEffect, useState } from 'react'
 
-import { AppPaths } from '@platform/api-client'
-
 import { browserSession } from '../../lib/api'
 import { createQueryClient } from '../../lib/query-client'
+import { cachedUserId, expiredLoginPath } from '../../lib/session-return'
 
 import { TimeZoneProvider } from './time-zone-provider'
 
@@ -19,8 +18,10 @@ export function AppProviders({ children }: { children: ReactNode }): ReactElemen
   useEffect(
     () =>
       browserSession.onSessionLost(() => {
+        // Who it was, before the cache goes: the path is only given back to the same person
+        const userId = cachedUserId(queryClient)
         queryClient.clear()
-        router.replace(AppPaths.login)
+        router.replace(expiredLoginPath(userId))
       }),
     [queryClient, router]
   )

@@ -1005,7 +1005,8 @@
     "sending": "Enviando",
     "sentTitle": "Revisa tu correo",
     "sentBody": "Si {email} tiene una cuenta, un enlace de acceso va en camino. Funciona una sola vez y expira pronto.",
-    "useAnother": "Usar otro correo"
+    "useAnother": "Usar otro correo",
+    "expired": "Tu sesión expiró. Inicia sesión de nuevo para continuar. Lo que estabas escribiendo no se guardó."
   },
   "loginVerify": {
     "verifying": "Iniciando tu sesión",

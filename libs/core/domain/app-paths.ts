@@ -40,9 +40,14 @@ export const DSR_REQUEST_FRAGMENT_KEY = 'key'
 export const DSR_REQUEST_KEY_MIN_LENGTH = 16
 export const DSR_REQUEST_KEY_MAX_LENGTH = 128
 
+// The login says why the person is there: a session that ended is `?reason=expired`
+export const LOGIN_REASON_PARAM = 'reason'
+export const LOGIN_REASON_EXPIRED = 'expired'
+
 export const AppPaths = {
   home: '/', // Has no content: it goes to the store used last, or to the login
   login: '/login',
+  loginExpired: `/login?${LOGIN_REASON_PARAM}=${LOGIN_REASON_EXPIRED}`, // The login of a person whose session ended
   magicLink: '/login/verify', // The one page that POSTs the magic-link token
   noAccess: '/no-access', // A user with no membership: after a revocation or a removal
   invitation: (token: string) => `/invitations/${token}`,
