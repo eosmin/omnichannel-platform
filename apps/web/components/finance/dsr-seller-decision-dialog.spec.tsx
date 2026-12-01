@@ -85,11 +85,8 @@ describe('the reasons a decision on the request of a seller offers (reason x act
     })
   })
 
-  it('does not send a reason the action does not offer', () => {
+  it('sends nothing while no reason is chosen', () => {
     renderDialog(DsrSellerDecisions.REJECT)
-    fireEvent.change(screen.getByRole('combobox'), {
-      target: { value: DsrSellerDecisionReasons.IDENTITY_VERIFIED }
-    })
     fireEvent.click(screen.getByRole('button', { name: 'reject.submit' }))
     expect(mockReject).not.toHaveBeenCalled()
   })

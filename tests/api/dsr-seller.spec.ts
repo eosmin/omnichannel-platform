@@ -589,7 +589,10 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(codeOf((await close(id)).body)).toBe(ErrorCodes.DSR_NOT_REVIEWABLE)
       expect((await approve(id, secondAdmin)).status).toBe(OK)
       // The person who opened the request does not end it
-      expect((await close(id, ctx.adminA)).status).toBe(FORBIDDEN)
+      const selfClose = await close(id, ctx.adminA)
+      expect(selfClose.status).toBe(FORBIDDEN)
+      // Its own code: the text of the screen says the person cannot close it either, and a generic "no permission" would say something else
+      expect(codeOf(selfClose.body)).toBe(ErrorCodes.DSR_SELLER_SAME_PERSON)
       // Handing the data over needs the file: without it the closing is a 409 and the request stays open
       const early = await close(id, secondAdmin)
       expect(early.status).toBe(CONFLICT)
