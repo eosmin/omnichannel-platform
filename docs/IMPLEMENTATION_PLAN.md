@@ -3677,6 +3677,7 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
   today; the cost is that a test cannot be moved, skipped or run alone without breaking the ones after it. To close it: give each test the rows
   it reads (a `beforeEach`, or a `describe` that builds its own case), then add a weekly job that runs the integration suites with `--randomize`
   and reports, without gating a merge. Do it per file as each one is touched, and add the job when the first files are clean.
+- Storage variables read without a trim (owner 7.3; left by the PR that made `S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` refuse blank values; open): (a) `AWS_SESSION_TOKEN` is read raw, with no trim, in `scripts/bucket-protection.ts`, so a temporary credential that ends in a newline or is only blanks reaches the signer; (b) `AWS_REGION` and `S3_ENDPOINT` have no `.trim()` and no `.min(1)` in `libs/core/platform/config/env-schema.ts` and in `scripts/bucket-env.ts`. To close it: apply `.trim().min(1)` (optional for the token and the endpoint, empty read as absent) with a failing spec per variable, in both schemas, ideally from one shared fragment so the two cannot drift.
 
 ### Step 7.4 — Visual polish
 

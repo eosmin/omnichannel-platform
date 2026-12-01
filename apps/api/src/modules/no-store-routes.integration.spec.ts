@@ -28,6 +28,9 @@ import { PluginOrdersController } from './orders/plugin-orders.controller'
 import { PluginWidgetsController } from './plugin-widgets/plugin-widgets.controller'
 import { PurchaseOrdersController } from './purchases/purchase-orders.controller'
 import { SuppliersController } from './purchases/suppliers.controller'
+import { PluginRemittancesController } from './remittances/plugin-remittances.controller'
+import { RemittanceImportsController } from './remittances/remittance-imports.controller'
+import { RemittancesController } from './remittances/remittances.controller'
 import { ReturnsController } from './returns/returns.controller'
 import { PluginSearchController } from './search/plugin-search.controller'
 import { SearchController } from './search/search.controller'
@@ -63,7 +66,10 @@ const MONEY_CONTROLLERS: readonly Controller[] = [
   MessagesController,
   PluginMessagesController,
   OrdersController,
-  PluginOrdersController
+  PluginOrdersController,
+  RemittancesController,
+  RemittanceImportsController,
+  PluginRemittancesController
 ]
 
 // Of these only the routes that mint a secret or a session
