@@ -139,6 +139,22 @@ describe('scrubEvent', () => {
     ])
   })
 
+  it('takes the row of a failed constraint out of the message and out of the extra data', () => {
+    const row = 'Failing row contains (a1, ana.perez@example.com, x)'
+    const event = {
+      message: `check failed. ${row}`,
+      exception: { values: [{ type: 'Error', value: `check failed. ${row}` }] },
+      extra: { error: { code: '23514', detail: `${row}.`, constraint: 'chk_x' } }
+    }
+
+    const scrubbed = scrubEvent(event)
+
+    expect(JSON.stringify(scrubbed)).not.toContain('ana.perez@example.com')
+    expect(scrubbed.extra).toEqual({
+      error: { code: '23514', detail: '[redacted]', constraint: 'chk_x' }
+    })
+  })
+
   it('does not fail on an event with no request', () => {
     expect(scrubEvent({} as unknown as Sentry.ErrorEvent)).toEqual({})
   })

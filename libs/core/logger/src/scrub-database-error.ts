@@ -1,34 +1,42 @@
-import { REDACTED } from '@platform/core/domain'
+import {
+  REDACTED,
+  REDACTION_CIRCULAR,
+  REDACTION_MAX_DEPTH,
+  REDACTION_MAX_NODES,
+  REDACTION_TRUNCATED
+} from '@platform/core/domain'
 
-// A constraint of the database (SQLSTATE class 23) or a data exception (class 22) puts the row or the value
-// that failed in the DETAIL of its error: "Failing row contains (...)", "Key (col)=(value) already exists".
-// That is customer data, and the log is not where it belongs. What operations need (code, constraint, table,
-// column, schema, routine, the name of the column in a key) stays.
-const DATABASE_DATA_STATE = /^(?:22|23)[0-9A-Z]{3}$/
+// An error of the database that holds a value of the data (SQLSTATE class 22 data exception, 23 constraint,
+// P0 raise_exception of a trigger) puts the row or the value that failed in its DETAIL and WHERE ("Failing row
+// contains (...)", "Key (col)=(value) already exists") and in its message ("invalid input syntax for type uuid:
+// "value""). That is customer data, and the log is not where it belongs. What operations need (code, constraint,
+// table, column, schema, routine, the name of the column in a key) stays.
+const DATABASE_DATA_STATE = /^(?:22|23|P0)[0-9A-Z]{3}$/
 
 // pg names its SQLSTATE `code`; the driver adapter of Prisma names it `originalCode` (its own `code` is Pxxxx)
 const STATE_FIELDS: readonly string[] = ['code', 'originalCode']
-const DETAIL_FIELD = 'detail'
+const VALUE_FIELDS: ReadonlySet<string> = new Set(['detail', 'where'])
 // The fields that carry text a row can be written in
 const TEXT_FIELDS: ReadonlySet<string> = new Set(['message', 'stack', 'originalMessage'])
-
-// How deep a wrapped error is followed, and how many nodes one line may cost
-const SCRUB_MAX_DEPTH = 12
-const SCRUB_MAX_NODES = 2000
 
 // The row runs to the end of the text, or to the first frame of a stack: a value can hold a ")" or a line break,
 // and a cut that stops early would leave the rest of the row in the line
 const FAILING_ROW = /Failing row contains \([\s\S]*?(?=\n\s+at\s|$)/g
-// Key (columns)=(values) followed by what Postgres says next. A column can be an expression: lower(email).
+// Key (columns)=(values) followed by what Postgres says next; "conflicts with existing key" is the exclusion
+// constraint. A column can be an expression: lower(email).
 const KEY_VALUE =
-  /Key \(((?:[^()]|\([^()]*\))*)\)=\([\s\S]*?\)(?= (?:already exists|is not present|is still referenced|conflicts with)|\.?\s*(?:\n|$))/g
+  /[Kk]ey \(((?:[^()]|\([^()]*\))*)\)=\([\s\S]*?\)(?= (?:already exists|is not present|is still referenced|conflicts with)|\.?\s*(?:\n|$))/g
+// The value of a data exception sits in the message between quotes, to the end of its line
+const QUOTED_VALUE = /(invalid input (?:syntax|value) for [^\n:"]*: |value )"[^\n]*"/g
 
-// The text of a row or a key, with the values taken out
+// The text of a row, a key or a value, with the values taken out
 export function scrubRowText(text: string): string {
-  if (!text.includes('Failing row contains (') && !text.includes('Key (')) return text
+  if (!text.includes('Failing row contains (') && !/[Kk]ey \(|invalid input|value "/.test(text))
+    return text
   return text
     .replace(FAILING_ROW, `Failing row contains (${REDACTED})`)
     .replace(KEY_VALUE, (_match, columns: string) => `Key (${columns})=(${REDACTED})`)
+    .replace(QUOTED_VALUE, (_match, lead: string) => `${lead}"${REDACTED}"`)
 }
 
 function isDatabaseDataError(node: Record<string, unknown>): boolean {
@@ -55,36 +63,54 @@ function plainOf(error: Error): Record<string, unknown> {
   return plain
 }
 
-function visit(value: unknown, depth: number, scrub: Scrub): unknown {
-  if (typeof value !== 'object' || value === null) return value
+// What redactSecrets knows how to walk by its own shape: left to it, never rebuilt here
+function isOpaque(value: object): boolean {
   if (value instanceof Date || ArrayBuffer.isView(value) || value instanceof ArrayBuffer)
-    return value
-  if (scrub.path.has(value) || depth >= SCRUB_MAX_DEPTH || scrub.nodes >= SCRUB_MAX_NODES)
-    return value
+    return true
+  if (value instanceof Set || value instanceof Map) return true
+  if (typeof Headers !== 'undefined' && value instanceof Headers) return true
+  const candidate = value as { on?: unknown; emit?: unknown; toJSON?: unknown }
+  if (typeof candidate.on === 'function' && typeof candidate.emit === 'function') return true
+  return !(value instanceof Error) && typeof candidate.toJSON === 'function'
+}
+
+// Only what changes is copied: a value with nothing to scrub comes back as it came (same reference)
+function visit(value: unknown, depth: number, scrub: Scrub): unknown {
+  if (typeof value !== 'object' || value === null || isOpaque(value)) return value
+  // Fail closed: past a limit, or in a cycle, the value is not logged (it may hold the error that has the row)
+  if (scrub.path.has(value)) return REDACTION_CIRCULAR
+  if (depth >= REDACTION_MAX_DEPTH || scrub.nodes >= REDACTION_MAX_NODES) return REDACTION_TRUNCATED
   scrub.nodes += 1
   scrub.path.add(value)
   try {
-    if (Array.isArray(value)) return value.map(item => visit(item, depth + 1, scrub))
+    if (Array.isArray(value)) {
+      const items = value.map(item => visit(item, depth + 1, scrub))
+      return items.some((item, index) => item !== value[index]) ? items : value
+    }
     const node = value instanceof Error ? plainOf(value) : (value as Record<string, unknown>)
     const fromDatabase = isDatabaseDataError(node)
-    return Object.fromEntries(
-      Object.entries(node).map(([name, item]) => {
-        if (name === DETAIL_FIELD && fromDatabase) return [name, REDACTED]
-        if (TEXT_FIELDS.has(name) && typeof item === 'string') return [name, scrubRowText(item)]
-        return [name, visit(item, depth + 1, scrub)]
-      })
-    )
+    let changed = false
+    const entries = Object.entries(node).map(([name, item]) => {
+      let next: unknown
+      if (VALUE_FIELDS.has(name) && fromDatabase) next = REDACTED
+      else if (TEXT_FIELDS.has(name) && typeof item === 'string') next = scrubRowText(item)
+      else next = visit(item, depth + 1, scrub)
+      if (next !== item) changed = true
+      return [name, next] as const
+    })
+    // An error with nothing to scrub is returned as it is: redactSecrets reads it the way it always did
+    return changed ? Object.fromEntries(entries) : value
   } catch {
-    // A getter that throws costs this value, never the line; redactSecrets decides what is left of it
-    return value
+    // A getter that throws: the value is not logged
+    return REDACTION_TRUNCATED
   } finally {
     scrub.path.delete(value)
   }
 }
 
-// A copy of `value` where the DETAIL of a database error (at any depth: the error, its `cause`, the
-// `meta.driverAdapterError.cause` of Prisma) is replaced and the row text is taken out of every message and stack.
-// The input is never changed.
+// A copy of `value` where the DETAIL and WHERE of a database error (at any depth: the error, its `cause`, the
+// `meta.driverAdapterError.cause` of Prisma) are replaced and the row text is taken out of every message and
+// stack. The input is never changed.
 export function scrubDatabaseErrors(value: unknown): unknown {
   return visit(value, 0, { nodes: 0, path: new WeakSet<object>() })
 }

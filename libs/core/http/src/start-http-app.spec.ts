@@ -62,13 +62,16 @@ describe('runHttpApp, a failure that carries a row', () => {
     const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
     const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
-    await runHttpApp(RowModule)
+    try {
+      await runHttpApp(RowModule)
 
-    const written = stderr.mock.calls.map(call => String(call[0])).join('')
-    expect(written).not.toContain('ana.perez@example.com')
-    expect(written).toContain('Failing row contains ([redacted])')
-    exit.mockRestore()
-    stderr.mockRestore()
+      const written = stderr.mock.calls.map(call => String(call[0])).join('')
+      expect(written).not.toContain('ana.perez@example.com')
+      expect(written).toContain('Failing row contains ([redacted])')
+    } finally {
+      exit.mockRestore()
+      stderr.mockRestore()
+    }
   })
 })
 

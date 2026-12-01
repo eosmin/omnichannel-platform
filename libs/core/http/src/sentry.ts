@@ -12,6 +12,7 @@ import {
   scrubQuery,
   scrubUrl
 } from '@platform/core/domain'
+import { scrubDatabaseErrors, scrubRowText } from '@platform/core/logger'
 
 export interface SentryOptions {
   dsn: string | undefined
@@ -108,11 +109,15 @@ function scrubSpan(span: unknown): void {
 
 // The message of an error can hold a url (a client error that shows the call that failed)
 function scrubMessages(event: Sentry.Event): void {
-  if (typeof event.message === 'string') event.message = scrubDescription(event.message)
+  if (typeof event.message === 'string')
+    event.message = scrubRowText(scrubDescription(event.message))
   for (const exception of event.exception?.values ?? []) {
     if (isRecord(exception) && typeof exception.value === 'string')
-      exception.value = scrubDescription(exception.value)
+      exception.value = scrubRowText(scrubDescription(exception.value))
   }
+  // The data an error carries (the DETAIL of a constraint, with the row) is not for the report either
+  if (isRecord(event.extra))
+    event.extra = scrubDatabaseErrors(event.extra) as Record<string, unknown>
 }
 
 function scrubEventUrls(event: Sentry.Event): void {

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { Writable } from 'node:stream'
 
 import { pino } from 'pino'
@@ -172,6 +173,55 @@ describe('log line of a database error', () => {
   })
 })
 
+describe('scrubDatabaseErrors, what is not a database error', () => {
+  it('returns the same reference for a value with nothing to scrub, and leaves Set, Map, toJSON and emitters alone', () => {
+    const emitter = new EventEmitter()
+    const value = {
+      tags: new Set(['a']),
+      map: new Map([['k', 1]]),
+      price: { toJSON: () => '12.50' },
+      socket: emitter,
+      error: new Error('plain')
+    }
+
+    expect(scrubDatabaseErrors(value)).toBe(value)
+  })
+
+  it('logs a Set, a Map and a value with toJSON as before', () => {
+    const { lines, logger } = capture()
+
+    logger.info({ tags: new Set(['a']), price: { toJSON: () => '12.50' } }, 'context')
+
+    expect(JSON.parse(lines().join(''))).toMatchObject({ tags: ['a'], price: '12.50' })
+  })
+})
+
+describe('scrubDatabaseErrors, limits', () => {
+  it('does not log a database error that comes after a limit or inside a cycle', () => {
+    const { lines, logger } = capture()
+    const cyclic: Record<string, unknown> = { error: pgCheckError() }
+    cyclic['self'] = cyclic
+    let deep: unknown = pgCheckError()
+    for (let level = 0; level < 40; level += 1) deep = { child: deep }
+    const wide = [...Array.from({ length: 6000 }, () => 1), pgCheckError()]
+
+    logger.error({ cyclic, deep, wide }, 'limits')
+
+    expect(lines().join('')).not.toContain(EMAIL)
+  })
+
+  it('does not log a node whose getter throws', () => {
+    const hostile = {
+      get detail(): string {
+        throw new Error('getter')
+      },
+      code: '23514'
+    }
+
+    expect(scrubDatabaseErrors({ hostile })).toEqual({ hostile: '[truncated]' })
+  })
+})
+
 describe('scrubDatabaseErrors', () => {
   it('never changes its input and survives a cycle and a depth past the limit', () => {
     const error = pgCheckError()
@@ -184,6 +234,35 @@ describe('scrubDatabaseErrors', () => {
     expect(() => scrubDatabaseErrors(deep)).not.toThrow()
     scrubDatabaseErrors(error)
     expect((error as unknown as { detail: string }).detail).toContain(EMAIL)
+  })
+})
+
+describe('scrubRowText, values of a data exception', () => {
+  it('takes the value out of an invalid input and of an out of range', () => {
+    expect(scrubRowText(`invalid input syntax for type uuid: "${EMAIL}"`)).toBe(
+      'invalid input syntax for type uuid: "[redacted]"'
+    )
+    expect(scrubRowText(`value "${EMAIL}" is out of range for type integer`)).toBe(
+      'value "[redacted]" is out of range for type integer'
+    )
+  })
+
+  it('takes the values of an exclusion constraint and the WHERE of a raised error', () => {
+    expect(
+      scrubRowText(`conflicting key value; existing key (a, b)=(1, ${EMAIL}) conflicts with x`)
+    ).not.toContain(EMAIL)
+    const { lines, logger } = capture()
+    logger.error(
+      {
+        err: Object.assign(new Error('raised'), {
+          code: 'P0001',
+          where: `PL/pgSQL ${EMAIL}`,
+          detail: EMAIL
+        })
+      },
+      'raised'
+    )
+    expect(lines().join('')).not.toContain(EMAIL)
   })
 })
 
