@@ -27,8 +27,9 @@ interface Seller {
 describe('the erasure of a seller waits for the opening of a request for that seller', () => {
   const prefix = newRunPrefix()
   const clients: pg.Client[] = []
-  const made: { purchases: string[]; organizations: string[] } = {
+  const made: { purchases: string[]; lines: string[]; organizations: string[] } = {
     purchases: [],
+    lines: [],
     organizations: []
   }
   let owner: OwnerClient
@@ -59,8 +60,8 @@ describe('the erasure of a seller waits for the opening of a request for that se
       await sweep.query('DELETE FROM data_subject_requests WHERE organization_id = ANY($1)', [
         made.organizations
       ])
-      await sweep.query('DELETE FROM excluded_subject_purchase_lines WHERE purchase_id = ANY($1)', [
-        made.purchases
+      await sweep.query('DELETE FROM excluded_subject_purchase_lines WHERE id = ANY($1)', [
+        made.lines
       ])
       await sweep.query('DELETE FROM excluded_subject_purchases WHERE id = ANY($1)', [
         made.purchases
@@ -83,6 +84,7 @@ describe('the erasure of a seller waits for the opening of a request for that se
     const organizationId = `org-${randomUUID()}`
     const hash = `s1111aaaa:${randomBytes(32).toString('hex')}`
     const purchaseId = randomUUID()
+    const lineId = randomUUID()
     await raw.query(
       `INSERT INTO organizations (id, name, slug, updated_at) VALUES ($1, 'fixture', $2, now() AT TIME ZONE 'UTC')`,
       [organizationId, `${prefix}-${organizationId.slice(4, 12)}`]
@@ -101,10 +103,11 @@ describe('the erasure of a seller waits for the opening of a request for that se
         `key-${purchaseId}`,
         Buffer.concat([Buffer.from([2]), randomBytes(48)]),
         hash,
-        randomUUID()
+        lineId
       ]
     )
     made.purchases.push(purchaseId)
+    made.lines.push(lineId)
     made.organizations.push(organizationId)
     return { organizationId, hash, purchaseId }
   }
