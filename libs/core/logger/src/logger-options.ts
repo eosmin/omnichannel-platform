@@ -18,6 +18,7 @@ import {
 } from '@platform/core/domain'
 
 import type { AuthenticatedRequest } from './authenticated-request'
+import { scrubDatabaseErrors, scrubRowText } from './scrub-database-error'
 
 export type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
 
@@ -190,14 +191,14 @@ export function scrubMessageArguments(
   method: LogFn
 ): void {
   const scrubbed = args.map(argument =>
-    typeof argument === 'string' ? scrubSecretText(argument) : argument
+    typeof argument === 'string' ? scrubRowText(scrubSecretText(argument)) : argument
   ) as Parameters<LogFn>
   method.apply(this, scrubbed)
 }
 
 // pino-http hands over an error it has already serialized; a bare pino hands over the Error itself
 function serializeError(error: unknown): unknown {
-  return error instanceof Error ? stdSerializers.err(error) : error
+  return scrubDatabaseErrors(error instanceof Error ? stdSerializers.err(error) : error)
 }
 
 // The keys a pino serializer handles are left to it (it redacts them itself); the rest of the object is walked
@@ -209,7 +210,7 @@ function redactLogObject(
     const rest = Object.fromEntries(
       Object.entries(object).filter(([name]) => !SERIALIZED_KEYS.has(name))
     )
-    const walked = redactSecrets(rest, declared)
+    const walked = redactSecrets(scrubDatabaseErrors(rest), declared)
     if (typeof walked === 'object' && walked !== null) {
       return { ...object, ...(walked as Record<string, unknown>) }
     }

@@ -4,6 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import * as Sentry from '@sentry/nestjs'
 
 import { env } from '@platform/core/config/env'
+import { scrubRowText } from '@platform/core/logger'
 
 import { configureHttpApp } from './configure-http-app'
 import { applyServerTimeouts } from './server-timeouts'
@@ -48,7 +49,8 @@ export async function runHttpApp(
   } catch (error) {
     Sentry.captureException(error)
     await Sentry.flush(FLUSH_TIMEOUT_MS)
-    const message = error instanceof Error ? error.message : String(error)
+    // The message can carry the row of a constraint that failed (a seed or a migration at boot): never the values
+    const message = scrubRowText(error instanceof Error ? error.message : String(error))
     process.stderr.write(`${JSON.stringify({ level: 60, msg: 'startup failed', err: message })}\n`)
     process.exit(1)
   }

@@ -24,6 +24,15 @@ class Database {
 @Module({ providers: [Database] })
 class BrokenModule {}
 
+class RowDatabase {
+  constructor() {
+    throw new Error('check failed. Failing row contains (a1, ana.perez@example.com, x).')
+  }
+}
+
+@Module({ providers: [RowDatabase] })
+class RowModule {}
+
 describe('runHttpApp', () => {
   it('reports a failure to start, writes it as a JSON line and ends the process with a failure', async () => {
     const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
@@ -43,6 +52,21 @@ describe('runHttpApp', () => {
       err: 'DATABASE_URL is not valid'
     })
     expect(exit).toHaveBeenCalledWith(1)
+    exit.mockRestore()
+    stderr.mockRestore()
+  })
+})
+
+describe('runHttpApp, a failure that carries a row', () => {
+  it('never writes the values of the row to stderr', async () => {
+    const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never)
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true)
+
+    await runHttpApp(RowModule)
+
+    const written = stderr.mock.calls.map(call => String(call[0])).join('')
+    expect(written).not.toContain('ana.perez@example.com')
+    expect(written).toContain('Failing row contains ([redacted])')
     exit.mockRestore()
     stderr.mockRestore()
   })

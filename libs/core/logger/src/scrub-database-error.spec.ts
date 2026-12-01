@@ -1,0 +1,213 @@
+import { Writable } from 'node:stream'
+
+import { pino } from 'pino'
+
+import { REDACTED } from '@platform/core/domain'
+
+import { buildPinoHttpOptions } from './logger-options'
+import { scrubDatabaseErrors, scrubRowText } from './scrub-database-error'
+
+// A marker that stands for a customer's address: it must never reach a log line
+const EMAIL = 'ana.perez@example.com'
+const ROW = `Failing row contains (6f9c443a, 672b5bdb, https://pii.example/${EMAIL}, {order.created}, \\x01020304, active, 0)`
+
+function capture(): { lines: () => string[]; logger: ReturnType<typeof pino> } {
+  const chunks: string[] = []
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      chunks.push(chunk.toString())
+      done()
+    }
+  })
+  const logger = pino(buildPinoHttpOptions({ level: 'debug' }) as never, stream)
+  return { lines: () => chunks, logger }
+}
+
+// What pg raises for a violated CHECK: the row is in `detail`
+function pgCheckError(): Error {
+  return Object.assign(
+    new Error(
+      'new row for relation "webhooks" violates check constraint "chk_webhooks_secret_bound"'
+    ),
+    {
+      name: 'DatabaseError',
+      code: '23514',
+      detail: `${ROW}.`,
+      schema: 'public',
+      table: 'webhooks',
+      constraint: 'chk_webhooks_secret_bound',
+      routine: 'ExecConstraints'
+    }
+  )
+}
+
+// What Prisma raises through a driver adapter: the DETAIL is in meta.driverAdapterError.cause
+function prismaCheckError(): Error {
+  const driverError = Object.assign(new Error('DriverAdapterError'), {
+    stack: `DriverAdapterError: ${ROW}.\n    at adapter (file.js:1:1)`
+  })
+  return Object.assign(new Error('Invalid `prisma.webhook.create()` invocation'), {
+    name: 'PrismaClientKnownRequestError',
+    code: 'P2039',
+    meta: {
+      modelName: 'Webhook',
+      driverAdapterError: {
+        name: 'DriverAdapterError',
+        cause: {
+          originalCode: '23514',
+          originalMessage: 'new row violates check constraint "chk_webhooks_secret_bound"',
+          kind: 'postgres',
+          detail: `${ROW}.`,
+          column: 'secret',
+          hint: undefined
+        },
+        stack: driverError.stack
+      }
+    }
+  })
+}
+
+describe('log line of a database error', () => {
+  it('keeps the row of a CHECK violation of Prisma out of the line and keeps what operations need', () => {
+    const { lines, logger } = capture()
+
+    logger.error({ err: prismaCheckError() }, 'request failed with a server error')
+
+    const line = lines().join('')
+    expect(line).not.toContain(EMAIL)
+    expect(line).not.toContain('Failing row contains (6f9c')
+    const parsed = JSON.parse(line) as {
+      err: { meta: { driverAdapterError: { cause: Record<string, unknown>; stack: string } } }
+    }
+    const cause = parsed.err.meta.driverAdapterError.cause
+    expect(cause['detail']).toBe(REDACTED)
+    expect(cause).toMatchObject({ originalCode: '23514', column: 'secret' })
+    expect(parsed.err.meta.driverAdapterError.stack).toContain('Failing row contains ([redacted])')
+  })
+
+  it('keeps the row of a CHECK violation of raw pg out of the line', () => {
+    const { lines, logger } = capture()
+
+    logger.error({ err: pgCheckError() }, 'request failed with a server error')
+
+    const line = lines().join('')
+    expect(line).not.toContain(EMAIL)
+    const parsed = JSON.parse(line) as { err: Record<string, unknown> }
+    expect(parsed.err).toMatchObject({
+      code: '23514',
+      detail: REDACTED,
+      schema: 'public',
+      table: 'webhooks',
+      constraint: 'chk_webhooks_secret_bound',
+      routine: 'ExecConstraints'
+    })
+  })
+
+  it('keeps the value of a unique violation out of the line and leaves the column', () => {
+    const { lines, logger } = capture()
+    const unique = Object.assign(
+      new Error(`duplicate key value; Key (email)=(${EMAIL}) already exists.`),
+      {
+        code: '23505',
+        detail: `Key (email)=(${EMAIL}) already exists.`,
+        constraint: 'customers_email_key'
+      }
+    )
+
+    logger.error({ err: unique }, 'request failed with a server error')
+
+    const line = lines().join('')
+    expect(line).not.toContain(EMAIL)
+    expect(line).toContain('Key (email)=([redacted]) already exists.')
+    expect(line).toContain('customers_email_key')
+  })
+
+  it('reaches an error nested in a cause and one inside `error:` of a context log', () => {
+    const { lines, logger } = capture()
+    const inner = pgCheckError()
+    inner.stack = `DatabaseError: ${ROW}.\n    at adapter (file.js:1:1)`
+    const wrapper = new Error('could not save', { cause: inner })
+
+    logger.error({ err: wrapper }, 'wrapped')
+    logger.error({ error: new Error('could not save', { cause: pgCheckError() }) }, 'context')
+    logger.error({ job: { failure: pgCheckError() } }, 'nested in a context')
+
+    const joined = lines().join('')
+    expect(joined).not.toContain(EMAIL)
+    expect(lines()).toHaveLength(3)
+    const [wrapped, context, nested] = lines().map(
+      line => JSON.parse(line) as Record<string, unknown>
+    )
+    expect((wrapped?.['err'] as { stack: string }).stack).toContain(
+      'Failing row contains ([redacted])'
+    )
+    expect((context?.['error'] as { cause: { detail: string } }).cause.detail).toBe(REDACTED)
+    expect((nested?.['job'] as { failure: { detail: string } }).failure.detail).toBe(REDACTED)
+  })
+
+  it('leaves the detail of an error that is not from the database as it is', () => {
+    const { lines, logger } = capture()
+    const http = Object.assign(new Error('bad request'), {
+      code: 'ERR_BAD_REQUEST',
+      detail: 'field name is empty'
+    })
+    const other = Object.assign(new Error('lock'), {
+      code: '40001',
+      detail: 'Process 1 waits for ShareLock'
+    })
+
+    logger.error({ err: http }, 'http')
+    logger.error({ err: other }, 'serialization')
+    logger.error(
+      { err: Object.assign(new Error('state'), { code: '25P02', detail: 'aborted transaction' }) },
+      'state'
+    )
+
+    const [first, second, third] = lines().map(
+      line => JSON.parse(line) as { err: { detail: string } }
+    )
+    expect(third?.err.detail).toBe('aborted transaction')
+    expect(first?.err.detail).toBe('field name is empty')
+    expect(second?.err.detail).toBe('Process 1 waits for ShareLock')
+  })
+})
+
+describe('scrubDatabaseErrors', () => {
+  it('never changes its input and survives a cycle and a depth past the limit', () => {
+    const error = pgCheckError()
+    const cyclic: Record<string, unknown> = { code: '23514', detail: 'Key (a)=(b) already exists.' }
+    cyclic['self'] = cyclic
+    let deep: Record<string, unknown> = { code: '23514', detail: 'x' }
+    for (let level = 0; level < 40; level += 1) deep = { child: deep }
+
+    expect(() => scrubDatabaseErrors(cyclic)).not.toThrow()
+    expect(() => scrubDatabaseErrors(deep)).not.toThrow()
+    scrubDatabaseErrors(error)
+    expect((error as unknown as { detail: string }).detail).toContain(EMAIL)
+  })
+})
+
+describe('scrubRowText', () => {
+  it('cuts the row even when a value holds a parenthesis and a line break', () => {
+    const text = `x Failing row contains (a, b) c,\nsecret ${EMAIL}).\n    at file.js:1:1`
+
+    const scrubbed = scrubRowText(text)
+
+    expect(scrubbed).not.toContain(EMAIL)
+    expect(scrubbed).toContain('Failing row contains ([redacted])')
+    expect(scrubbed).toContain('at file.js:1:1')
+  })
+
+  it('keeps the columns of a key, even an expression, and drops its values', () => {
+    expect(scrubRowText(`Key (store_id, lower(email::text))=(s1, ${EMAIL}) already exists.`)).toBe(
+      'Key (store_id, lower(email::text))=([redacted]) already exists.'
+    )
+    expect(scrubRowText('Key (store_id)=(s1) is not present in table "stores".')).toBe(
+      'Key (store_id)=([redacted]) is not present in table "stores".'
+    )
+  })
+
+  it('leaves a text without a row alone', () => {
+    expect(scrubRowText('Key figures are (fine)')).toBe('Key figures are (fine)')
+  })
+})
