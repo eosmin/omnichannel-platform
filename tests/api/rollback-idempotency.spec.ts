@@ -165,7 +165,11 @@ describe('Rollbacks that are safe to run twice', () => {
   // read 'net' by the books after the rollback, so it refuses; a 'net' one with an entry, and a 'gross' one with nothing posted, do not stop it
   it('20270221100000_orders_exchange_credit_mode.rollback.sql refuses for a gross replacement that is posted, not for a net one or an unposted gross one', async () => {
     const sql = body('20270221100000_orders_exchange_credit_mode.rollback.sql')
-    const seed = async (id: string, mode: string, posted: boolean): Promise<void> => {
+    const seed = async (
+      id: string,
+      mode: string,
+      posted: false | 'entry' | 'document'
+    ): Promise<void> => {
       await client.query(
         `INSERT INTO orders (id, store_id, customer_id, order_number, subtotal_cents, total_cents, payment_method, created_by, updated_at)
          VALUES ($1, 's', 'c', $1, 1000, 500, 'cash', 'u', now()), ($1 || '-orig', 's', 'c', $1 || '-orig', 1000, 1000, 'cash', 'u', now())`,
@@ -175,7 +179,15 @@ describe('Rollbacks that are safe to run twice', () => {
         `UPDATE orders SET exchange_of_order_id = $1 || '-orig', exchange_credit_mode = $2 WHERE id = $1`,
         [id, mode]
       )
-      if (posted) {
+      if (posted === 'document') {
+        await client.query(
+          `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
+             issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, updated_at)
+           VALUES ('rb-fd-' || $1, 'o', 's', $1, 987654400 + length($1), 'pending', 'queued', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, now())`,
+          [id]
+        )
+      }
+      if (posted === 'entry') {
         await client.query(
           `INSERT INTO journal_entries (id, organization_id, number, entry_date, period_id, type, idempotency_key, total_cents, origin, hash, source_type, source_id)
            VALUES ('rb-je-' || $1, 'rb-org-' || $1, 1, '2026-11-10', 'rb-p', 'sale', 'order:' || $1 || ':sale', 1, 'system', $2, 'order', $1)`,
@@ -186,13 +198,36 @@ describe('Rollbacks that are safe to run twice', () => {
     await client.query('BEGIN')
     try {
       await client.query('SET LOCAL session_replication_role = replica')
-      await seed('rb-net', 'net', true)
+      await seed('rb-net', 'net', 'entry')
       await seed('rb-gross-idle', 'gross', false)
       await client.query('SAVEPOINT clean')
       await client.query(sql)
       expect(await hasColumn('orders', 'exchange_credit_mode')).toBe(false)
       await client.query('ROLLBACK TO SAVEPOINT clean')
-      await seed('rb-gross', 'gross', true)
+      // Each place a posting lives is a leg of the guard, and each leg refuses on its own (a mutant removes one leg at a time)
+      await client.query('SAVEPOINT legs')
+      await seed('rb-gross', 'gross', 'entry')
+      await refuses(
+        sql,
+        /1 replacement order\(s\) booked gross have a posted sale entry or fiscal document \(2 gross in all\)/u
+      )
+      await client.query('ROLLBACK TO SAVEPOINT legs')
+      await seed('rb-gross-fd', 'gross', 'document')
+      await refuses(
+        sql,
+        /1 replacement order\(s\) booked gross have a posted sale entry or fiscal document \(2 gross in all\)/u
+      )
+      await client.query('ROLLBACK TO SAVEPOINT legs')
+      // A place that is no longer there is not read (a run after it went must not fail): with the two renamed away, the guard has no leg
+      await client.query('ALTER TABLE journal_entries RENAME TO rb_journal_entries_away')
+      await client.query('ALTER TABLE fiscal_documents RENAME TO rb_fiscal_documents_away')
+      await client.query('SAVEPOINT away')
+      await client.query(sql)
+      expect(await hasColumn('orders', 'exchange_credit_mode')).toBe(false)
+      await client.query('ROLLBACK TO SAVEPOINT away')
+      await client.query('ALTER TABLE rb_journal_entries_away RENAME TO journal_entries')
+      await client.query('ALTER TABLE rb_fiscal_documents_away RENAME TO fiscal_documents')
+      await seed('rb-gross', 'gross', 'entry')
       await refuses(
         sql,
         /1 replacement order\(s\) booked gross have a posted sale entry or fiscal document \(2 gross in all\)/u
@@ -324,6 +359,14 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(await present('fiscal_annex_exports')).toBe(true)
       // With a constancia it REFUSES, with the count, and drops nothing
       await refuses(sql, /constancia of exported annexes exists \(1 export\(s\), 1 item\(s\)\)/u)
+      // Each table is a leg of the guard and refuses on its own
+      await client.query('SAVEPOINT legs')
+      await client.query('DELETE FROM fiscal_annex_export_items')
+      await refuses(sql, /\(1 export\(s\), 0 item\(s\)\)/u)
+      await client.query('ROLLBACK TO SAVEPOINT legs')
+      await client.query('DELETE FROM fiscal_annex_exports')
+      await refuses(sql, /\(0 export\(s\), 1 item\(s\)\)/u)
+      await client.query('ROLLBACK TO SAVEPOINT legs')
       expect(await present('fiscal_annex_exports')).toBe(true)
       expect(await present('fiscal_annex_export_items')).toBe(true)
       // The person who moved the evidence out removes it on purpose (the triggers are off in this transaction)
@@ -868,6 +911,14 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(await guardNamesColumn()).toBe(true)
       // With a lot and a document held in it, it REFUSES, with the counts, and drops nothing
       await refuses(sql, /contingency lot exists \(1 lot\(s\), 1 document\(s\) held in one\)/u)
+      // The lot and the held document are two legs of the guard and each refuses on its own
+      await client.query('SAVEPOINT legs')
+      await client.query(`UPDATE fiscal_documents SET batch_id = NULL WHERE id = 'rb-doc-b'`)
+      await refuses(sql, /\(1 lot\(s\), 0 document\(s\) held in one\)/u)
+      await client.query('ROLLBACK TO SAVEPOINT legs')
+      await client.query('DELETE FROM fiscal_contingency_batches')
+      await refuses(sql, /\(0 lot\(s\), 1 document\(s\) held in one\)/u)
+      await client.query('ROLLBACK TO SAVEPOINT legs')
       expect(await hasTable()).toBe(true)
       expect(await hasColumn('fiscal_documents', 'batch_id')).toBe(true)
       // The lot moved out and the document freed, the rollback runs and the document stays
@@ -1162,6 +1213,14 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(await functions()).toBe(5)
       // With a purchase it REFUSES, with the counts, and drops nothing
       await refuses(sql, /purchases from excluded subjects exist \(1 purchase\(s\), 1 line\(s\)\)/u)
+      // Each table is a leg of the guard and refuses on its own
+      await client.query('SAVEPOINT legs')
+      await client.query('DELETE FROM excluded_subject_purchase_lines')
+      await refuses(sql, /\(1 purchase\(s\), 0 line\(s\)\)/u)
+      await client.query('ROLLBACK TO SAVEPOINT legs')
+      await client.query('DELETE FROM excluded_subject_purchases')
+      await refuses(sql, /\(0 purchase\(s\), 1 line\(s\)\)/u)
+      await client.query('ROLLBACK TO SAVEPOINT legs')
       expect(await found('excluded_subject_purchases')).toBe(true)
       expect(await functions()).toBe(5)
       // The person who moved the evidence out removes it on purpose (the triggers are off in this transaction)
