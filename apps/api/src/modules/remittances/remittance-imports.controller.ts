@@ -74,6 +74,7 @@ export class RemittanceImportsController {
     return this.profiles.list(store.id, query.connectionId)
   }
 
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.importProfiles)
   @HttpCode(HttpStatusCodes.CREATED)
@@ -85,6 +86,7 @@ export class RemittanceImportsController {
     return this.profiles.create(store.id, body)
   }
 
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Patch(ApiRoutes.remittances.importProfileById(':id'))
   updateProfile(
@@ -96,6 +98,7 @@ export class RemittanceImportsController {
     return this.profiles.update(store.id, profileId, body)
   }
 
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Delete(ApiRoutes.remittances.importProfileById(':id'))
   @HttpCode(HttpStatusCodes.NO_CONTENT)
@@ -107,6 +110,7 @@ export class RemittanceImportsController {
   }
 
   // The mapper: a sample of the file read with the mapping being tried. It writes nothing
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.importPreview)
   @HttpCode(HttpStatusCodes.OK)
@@ -118,6 +122,7 @@ export class RemittanceImportsController {
 
   // The file itself is the body (text/csv, text/tab-separated-values or text/plain, up to 5 MB); the connection and the saved profile
   // that reads it are in the query. Answers 201 with the draft it made; a file with an unreadable row answers 400 and makes nothing.
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @NoTenantTransaction(
     'the file arrives over the network and goes to the bucket: the service reads the profile and writes the draft in short units of its own, and the bucket is called with no context open'
