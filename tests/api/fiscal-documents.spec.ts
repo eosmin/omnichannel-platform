@@ -51,6 +51,7 @@ import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { queueOf } from '../helpers/queue'
+import { pinSessionZone } from '../helpers/session-zone'
 
 const OK = 200
 const BAD_REQUEST = 400
@@ -76,8 +77,11 @@ describe('The fiscal documents (Step 4B.7)', () => {
   let ctx: TestContext
   let documents: FiscalDocumentsService
   let emitter: EventEmitter2
+  let restoreZone: () => void = () => undefined
 
   beforeAll(async () => {
+    // Sessions outside UTC: the lease of an invalidation and the sweep of the notes must not read the clock of the session
+    restoreZone = pinSessionZone()
     owner = ownerClient()
     app = await createTestApp()
     ctx = await seedTestContext(owner, app, prefix)
@@ -88,6 +92,7 @@ describe('The fiscal documents (Step 4B.7)', () => {
     await cleanUp(owner, prefix)
     await app.close()
     await owner.$disconnect()
+    restoreZone()
   })
 
   const asAdminA = () => api(app, ctx.adminA, ctx.storeA)
@@ -1625,7 +1630,7 @@ describe('The fiscal documents (Step 4B.7)', () => {
           ).toEqual({ rows: 1 })
           expect(
             await update(
-              'void_event_code = $1, void_event_at = now(), void_claim_key = $2, void_claim_until = now()',
+              `void_event_code = $1, void_event_at = now(), void_claim_key = $2, void_claim_until = (now() AT TIME ZONE 'UTC')`,
               [...EVENT, 'k'],
               documentId
             )
