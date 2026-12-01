@@ -1,7 +1,27 @@
+-- GUARD: it REFUSES (RAISE EXCEPTION with the count) while rows exist that the rollback would lose or misread; a person decides about them first.
 -- Rolls back 20270210100000_fiscal_void_event_code: drops the code and the moment of the invalidation event and gives the guard the form of
 -- 20270206100000. Safe to run twice. An invalidation that is sent again then gets the code its request makes, as before (nothing else changes).
 -- ORDER: roll the code back with this script or after it (the code reads the columns).
 BEGIN;
+-- A guard that waits for a writer holds the locks it already took: every wait of this script (the guard and the DDL after it) gives up after 10 seconds (the whole script is one
+-- transaction, so nothing is half done) and a person runs it again. Every guard of this family takes its locks in one fixed order (the table names in C order) so two of them never wait on each other.
+SET LOCAL lock_timeout = '10s';
+-- Refuses while a document holds the code of its invalidation event: sending again would make another code
+-- The guard reads the code alone: the check fiscal_documents_void_event_chk of the migration ties the code to its moment (both set or both null), so a row
+-- with a moment and no code cannot exist and a second condition on the moment would never be reached.
+DO $guard$
+DECLARE
+  held bigint := 0;
+BEGIN
+  IF to_regclass('public.fiscal_documents') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'void_event_code' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.fiscal_documents IN SHARE ROW EXCLUSIVE MODE';
+    EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE void_event_code IS NOT NULL' INTO held;
+    IF held > 0 THEN
+      RAISE EXCEPTION 'the invalidation event code of % fiscal document(s) exists: it is not dropped by a rollback', held;
+    END IF;
+  END IF;
+END
+$guard$;
 CREATE OR REPLACE FUNCTION fiscal_document_guard() RETURNS trigger
 SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
