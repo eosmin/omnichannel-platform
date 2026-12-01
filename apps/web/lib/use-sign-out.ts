@@ -11,6 +11,7 @@ import { resetDraftIndex } from './inbox/composer-draft-index'
 import { clearComposerDrafts } from './inbox/composer-drafts'
 import { readLastStoreId } from './last-store'
 import { unsubscribeFromPush } from './push/push-browser'
+import { forgetReturnPath } from './session-return'
 import { toast } from './toast'
 import { useErrorText } from './use-error-text'
 
@@ -46,6 +47,7 @@ export function useSignOut(redirectTo: string = AppPaths.login): {
     // What the person was writing does not stay in the browser for the next one
     clearComposerDrafts(window.sessionStorage)
     resetDraftIndex()
+    forgetReturnPath()
     queryClient.clear()
     router.replace(redirectTo)
   }

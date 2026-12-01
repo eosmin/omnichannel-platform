@@ -1,14 +1,16 @@
 'use client'
 
+import { useQueryClient } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { type ReactElement, useEffect } from 'react'
 
-import { ApiError, AppPaths } from '@platform/api-client'
+import { ApiError } from '@platform/api-client'
 import { HttpStatusCodes } from '@platform/core/errors'
 
 import { readLastStoreId } from '../../lib/last-store'
+import { cachedUserId, expiredLoginPath } from '../../lib/session-return'
 import { chooseStartPath } from '../../lib/start-path'
 import { useProfile } from '../../lib/use-profile'
 import { StatusScreen } from '../shared/status-screen'
@@ -20,6 +22,7 @@ import { Button } from '../ui/button'
 export function StartRedirect(): ReactElement {
   const t = useTranslations()
   const router = useRouter()
+  const queryClient = useQueryClient()
   const profile = useProfile()
 
   const target =
@@ -35,8 +38,8 @@ export function StartRedirect(): ReactElement {
 
   useEffect(() => {
     if (target !== null) router.replace(target)
-    else if (unauthorized) router.replace(AppPaths.login)
-  }, [target, unauthorized, router])
+    else if (unauthorized) router.replace(expiredLoginPath(cachedUserId(queryClient)))
+  }, [target, unauthorized, router, queryClient])
 
   if (profile.isError && !unauthorized) {
     return (

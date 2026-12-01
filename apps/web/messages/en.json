@@ -1004,7 +1004,8 @@
     "sending": "Sending",
     "sentTitle": "Check your email",
     "sentBody": "If {email} has an account, a sign-in link is on its way. It works once and expires soon.",
-    "useAnother": "Use another email"
+    "useAnother": "Use another email",
+    "expired": "Your session expired. Sign in again to continue. What you were typing was not saved."
   },
   "loginVerify": {
     "verifying": "Signing you in",

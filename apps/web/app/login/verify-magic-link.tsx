@@ -6,18 +6,31 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { type ReactElement, useEffect, useRef, useState } from 'react'
 
-import { ApiError, AppPaths } from '@platform/api-client'
+import { ApiError, AppPaths, fetchAccountProfile } from '@platform/api-client'
 import { ClientErrorCodes } from '@platform/core/errors'
 
 import { Button } from '../../components/ui/button'
-import { browserSession } from '../../lib/api'
+import { apiClient, browserSession } from '../../lib/api'
 import { errorCodeOf } from '../../lib/error-message'
+import { forgetReturnPath, holdsReturnPath, takeReturnPath } from '../../lib/session-return'
 import { useCodeText } from '../../lib/use-error-text'
 
 const TOKEN_PARAM = 'token'
 
 // What expired is the link, not a session: the generic text for these codes would say otherwise
 const EXPIRED_LINK_CODES: ReadonlySet<string> = new Set([ClientErrorCodes.AUTH_TOKEN_EXPIRED])
+
+// Where a new session starts: the screen the last one ended on, if it was this same person's ("/" otherwise)
+async function landingPath(): Promise<string> {
+  if (!holdsReturnPath()) return '/'
+  try {
+    const profile = await fetchAccountProfile(apiClient)
+    return takeReturnPath(profile.id) ?? '/'
+  } catch {
+    forgetReturnPath()
+    return '/'
+  }
+}
 
 // The token is in the fragment of the address (#token=...), which the browser never sends to a
 // server. It is read once, taken out of the address bar and the history, and traded for a session:
@@ -45,7 +58,7 @@ export function VerifyMagicLink(): ReactElement {
         leaveNoTrace()
         // Whatever the page cached belongs to whoever was signed in before this link
         queryClient.clear()
-        router.replace('/')
+        void landingPath().then(path => router.replace(path))
       },
       (error: unknown) => {
         // A link that never reached the server is still unused: keep it in the address for a reload

@@ -1,13 +1,15 @@
 'use client'
 
+import { useQueryClient } from '@tanstack/react-query'
 import { Loader2, TriangleAlert } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { type ReactElement, type ReactNode, useEffect } from 'react'
 
-import { type AccountProfile, ApiError, AppPaths } from '@platform/api-client'
+import { type AccountProfile, ApiError } from '@platform/api-client'
 import { HttpStatusCodes } from '@platform/core/errors'
 
+import { cachedUserId, expiredLoginPath } from '../../lib/session-return'
 import { useProfile } from '../../lib/use-profile'
 import { StatusScreen } from '../shared/status-screen'
 import { Button } from '../ui/button'
@@ -33,13 +35,14 @@ export function SessionGate({
 }): ReactElement {
   const t = useTranslations()
   const router = useRouter()
+  const queryClient = useQueryClient()
   const profile = useProfile()
   const unauthorized =
     profile.error instanceof ApiError && profile.error.status === HttpStatusCodes.UNAUTHORIZED
 
   useEffect(() => {
-    if (unauthorized) router.replace(AppPaths.login)
-  }, [unauthorized, router])
+    if (unauthorized) router.replace(expiredLoginPath(cachedUserId(queryClient)))
+  }, [unauthorized, router, queryClient])
 
   if (profile.data !== undefined) return <>{children(profile.data)}</>
   if (profile.isError && !unauthorized) {

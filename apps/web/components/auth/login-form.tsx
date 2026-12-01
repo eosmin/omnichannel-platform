@@ -9,6 +9,7 @@ import { apiClient } from '../../lib/api'
 import { errorCodeOf } from '../../lib/error-message'
 import { resetDraftIndex } from '../../lib/inbox/composer-draft-index'
 import { clearComposerDrafts } from '../../lib/inbox/composer-drafts'
+import { isSessionExpiredReason } from '../../lib/session-return'
 import { useCodeText } from '../../lib/use-error-text'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
@@ -21,10 +22,13 @@ export function LoginForm(): ReactElement {
   const codeText = useCodeText()
   const [email, setEmail] = useState('')
   const [step, setStep] = useState<Step>({ name: 'form', errorCode: null })
+  const [expired, setExpired] = useState(false)
   // Arriving here means no session: whatever was being written in this tab does not wait for the next person
   useEffect(() => {
     clearComposerDrafts(window.sessionStorage)
     resetDraftIndex()
+    // Read after the page is drawn: the server renders the same text for everyone
+    setExpired(isSessionExpiredReason(window.location.search))
   }, [])
 
   async function submit(event: FormEvent): Promise<void> {
@@ -60,6 +64,11 @@ export function LoginForm(): ReactElement {
       }}
     >
       <h1 className="text-2xl font-semibold">{t('login.title')}</h1>
+      {expired && (
+        <p role="status" className="text-sm font-medium">
+          {t('login.expired')}
+        </p>
+      )}
       <p className="text-muted-foreground">{t('login.body')}</p>
       <div className="flex flex-col gap-2">
         <Label htmlFor="email">{t('login.emailLabel')}</Label>
