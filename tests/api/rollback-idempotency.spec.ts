@@ -152,6 +152,19 @@ describe('Rollbacks that are safe to run twice', () => {
         (await client.query(`SELECT void_event_code FROM fiscal_documents WHERE id = 'rb-vc'`)).rows
       ).toEqual([{ void_event_code: 'RB-EVENT-CODE' }])
       // The check of the table ties the code to its moment (both set or both null), so the code alone is what the guard reads
+      await client.query('SAVEPOINT tie')
+      await expect(
+        client.query(`UPDATE fiscal_documents SET void_event_at = NULL WHERE id = ANY($1)`, [
+          ['rb-vc']
+        ])
+      ).rejects.toThrow(/fiscal_documents_void_event_chk/u)
+      await client.query('ROLLBACK TO SAVEPOINT tie')
+      await expect(
+        client.query(`UPDATE fiscal_documents SET void_event_code = NULL WHERE id = ANY($1)`, [
+          ['rb-vc']
+        ])
+      ).rejects.toThrow(/fiscal_documents_void_event_chk/u)
+      await client.query('ROLLBACK TO SAVEPOINT tie')
       await client.query(
         `UPDATE fiscal_documents SET void_event_code = NULL, void_event_at = NULL WHERE id = 'rb-vc'`
       )

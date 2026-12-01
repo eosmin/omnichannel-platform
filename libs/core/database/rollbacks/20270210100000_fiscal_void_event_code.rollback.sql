@@ -7,6 +7,8 @@ BEGIN;
 -- and a person runs it again. Every guard of this family takes its locks in one fixed order (the table names in C order) so two of them never wait on each other.
 SET LOCAL lock_timeout = '10s';
 -- Refuses while a document holds the code of its invalidation event: sending again would make another code
+-- The guard reads the code alone: the check fiscal_documents_void_event_chk of the migration ties the code to its moment (both set or both null), so a row
+-- with a moment and no code cannot exist and a second condition on the moment would never be reached.
 DO $guard$
 DECLARE
   held bigint := 0;
