@@ -52,7 +52,7 @@ describe('The history of the decisions about the unreadable sellers', () => {
     await owner.$executeRaw`
       WITH header AS (
         INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-        VALUES (${id}, ${organizationId}, ${`history-${id}`}, '2026-11-01'::date, '13', decode('01' || repeat('00', 40), 'hex'), NULL, 1000, 0, 100, '1', '2', '2', '1', 'history-suite')
+        VALUES (${id}, ${organizationId}, ${`history-${id}`}, '2026-11-01'::date, '13', decode('02' || repeat('00', 40), 'hex'), NULL, 1000, 0, 100, '1', '2', '2', '1', 'history-suite')
         RETURNING id, organization_id)
       INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
       SELECT ${randomUUID()}, organization_id, id, 1, 'service', 'service', 1000 FROM header`

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { z } from 'zod'
 
-import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { ErrorCodes } from '@platform/core/errors'
 import { type ChannelContext, PluginError } from '@platform/plugins/sdk'
 
@@ -50,7 +50,8 @@ export class ChannelContextFactory {
     try {
       credentials = this.cipher.openRotating(
         row.credentials,
-        channelCredentialsAad(row.storeId, row.id)
+        channelCredentialsAad(row.storeId, row.id),
+        REFUSE_FORMAT_1
       ).credentials
     } catch {
       // Nothing of the original error travels on: its text names the cipher

@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 
 import { type Permission, Permissions, RoleNames } from '@platform/core/auth'
-import { encryptJson, parseEncryptionKey } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher, parseEncryptionKey } from '@platform/core/crypto'
 import {
   createOwnerClient,
   ensureMembership,
@@ -536,19 +536,28 @@ async function whatsAppConnectionOf(owner: OwnerClient, storeId: string): Promis
     storeId,
     pluginId: ChannelIds.WHATSAPP
   })
-  const credentials = encryptJson(
+  // Bound to the row it is written in (the column takes no other format): the id is chosen before the insert
+  const existing = await owner.channelConnection.findUnique({
+    where: {
+      pluginId_connectionId: { pluginId: ChannelIds.WHATSAPP, connectionId: FAKE_PHONE_NUMBER_ID }
+    },
+    select: { id: true }
+  })
+  const rowId = existing?.id ?? randomUUID()
+  const credentials = new CredentialCipher(parseEncryptionKey(credentialsEncryptionKey)).seal(
     {
       phoneNumberId: FAKE_PHONE_NUMBER_ID,
       businessAccountId: FAKE_BUSINESS_ACCOUNT_ID,
       accessToken: FAKE_ACCESS_TOKEN
     },
-    parseEncryptionKey(credentialsEncryptionKey)
+    channelCredentialsAad(storeId, rowId)
   )
   const row = await owner.channelConnection.upsert({
     where: {
       pluginId_connectionId: { pluginId: ChannelIds.WHATSAPP, connectionId: FAKE_PHONE_NUMBER_ID }
     },
     create: {
+      id: rowId,
       storeId,
       pluginId: ChannelIds.WHATSAPP,
       installationId: installation.id,

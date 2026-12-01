@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
+import { carrierWebhookSecretAad, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { CarrierCapability, CarrierConnectionStatus } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 
@@ -81,7 +82,7 @@ function build(options: { resolved: boolean; signatureValid: boolean }) {
     rejected as never,
     logger as never
   )
-  return { service, connectionId, state, prisma, plugin, queue, rejected }
+  return { service, connectionId, state, prisma, plugin, queue, rejected, cipher }
 }
 
 const BODY = Buffer.from('{"events":[]}')
@@ -109,6 +110,16 @@ describe('CarrierWebhookService, before the context exists', () => {
     })
     expect(prisma.tenantTransaction).not.toHaveBeenCalled()
     expect(queue.addBulk).not.toHaveBeenCalled()
+  })
+
+  it('opens the secret of the connection with its own data and the refusal of format 1', async () => {
+    const { service, connectionId, cipher } = build({ resolved: true, signatureValid: true })
+    await service.receive(connectionId, BODY, {}, {}).catch(() => undefined)
+    expect(cipher.openRotating).toHaveBeenCalledWith(
+      'sealed',
+      carrierWebhookSecretAad(STORE, connectionId),
+      REFUSE_FORMAT_1
+    )
   })
 
   it('reads the secret in the context of the store the lookup found and nothing else', async () => {

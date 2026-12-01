@@ -29,6 +29,7 @@ import {
   createTag
 } from '../builders'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 // Row-Level Security, phase 2 (migration 20270121200000_rls_phase2_inbox): conversations, messages, customers, the files of a store and
 // the channel connections. The policies are DECLARED by the migration and bind nobody until the owner turns enforcement on, so each
@@ -118,7 +119,7 @@ describe('row-level security, phase 2: conversations, customers, files, channel 
           pluginId,
           connectionId: `${prefix}-acct-${side}`,
           displayName: `Account ${side}`,
-          credentials: Buffer.from('ciphertext-never-readable'),
+          credentials: unopenableSealed('ciphertext-never-readable'),
           installationId: installation.id
         }
       })

@@ -7,7 +7,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { type ChannelTokenExpiryService } from '@platform/channels/connections'
 import { MetaGraphClient } from '@platform/channels/meta'
 import { ApiRoutes } from '@platform/core/api'
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   ChannelConnectionStatus,
@@ -25,6 +25,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { workerTokenExpiry } from '../helpers/worker-services'
 
 const OK = 200
@@ -124,14 +125,18 @@ describe('The expiry of the token of a channel connection', () => {
   async function seeded(pluginId: string, tokenInfo?: Partial<TokenInfo>, storeId = ctx.storeA.id) {
     const installation = await ensurePluginInstallation(owner, { storeId, pluginId })
     const cipher = app.get(CredentialCipher, { strict: false })
+    const id = randomUUID()
     const row = await owner.channelConnection.create({
       data: {
+        id,
         storeId,
         pluginId,
         installationId: installation.id,
         connectionId: `seed-${randomUUID()}`,
         displayName: 'seeded',
-        credentials: Buffer.from(cipher.seal({ token: SECRET })),
+        credentials: Buffer.from(
+          cipher.seal({ token: SECRET }, channelCredentialsAad(storeId, id))
+        ),
         metadata:
           tokenInfo === undefined
             ? { region: 'sv' }
@@ -399,7 +404,7 @@ describe('The expiry of the token of a channel connection', () => {
       const asking = service.refresh(row.id, ctx.storeA.id, plugin)
       await owner.channelConnection.update({
         where: { id: row.id },
-        data: { credentials: Buffer.from('another sealed token') }
+        data: { credentials: unopenableSealed('another sealed token') }
       })
       release()
 

@@ -37,7 +37,7 @@ describe('openSealed', () => {
     const { error, logger: log } = logger()
     const previous = randomBytes(32)
     const rotated = new CredentialCipher(randomBytes(32), previous)
-    const sealed = new CredentialCipher(previous).seal({ a: 'b' })
+    const sealed = new CredentialCipher(previous).seal({ a: 'b' }, 'aad-1')
     expect(
       openSealed(
         rotated,

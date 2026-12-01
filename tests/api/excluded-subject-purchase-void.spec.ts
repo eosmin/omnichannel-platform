@@ -30,6 +30,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { createActor, seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { type Actor, api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 const OK = 200
 const CREATED = 201
@@ -210,7 +211,7 @@ describe('Voiding a record of a purchase from an excluded subject (D20b-3)', () 
         providerData: { receptionSeal: 'SEAL' },
         issuerSnapshot: {},
         linesSnapshot: { lines: [] },
-        receiverEncrypted: Buffer.from('fixture'),
+        receiverEncrypted: unopenableSealed('fixture'),
         totalCents: 20_000,
         taxCents: 0,
         ...extra

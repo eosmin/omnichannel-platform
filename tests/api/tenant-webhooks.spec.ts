@@ -30,6 +30,7 @@ import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { standalone } from '../helpers/leaks'
 import { type CapturedQueue, queueOf } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 // Runs its unscoped statements on the test database, so it relies on the suites running one at a time (`--runInBand`)
 const MIGRATION = join(
@@ -266,7 +267,7 @@ describe('The webhooks of a store', () => {
           storeId: ctx.storeA.id,
           url: `https://8.8.8.8/${index}`,
           events: [Events.ORDER_CREATED],
-          secret: Buffer.from('x'),
+          secret: unopenableSealed('x'),
           createdBy: ctx.adminA.id
         }))
       })
@@ -301,7 +302,7 @@ describe('The webhooks of a store', () => {
             url,
             events,
             status,
-            secret: Buffer.from('x'),
+            secret: unopenableSealed('x'),
             createdBy: ctx.adminA.id,
             createdAt: new Date(createdAt)
           },

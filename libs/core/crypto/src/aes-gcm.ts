@@ -67,6 +67,15 @@ export interface OpenOptions {
   legacy?: LegacySeal
 }
 
+// What every reader of a column that is bound to its rows passes (Step 7.3-S18, PR 4): one constant, so the guard of the readers
+// (`validate:sealed-aad`) can tell a reader that refuses format 1 from one that accepts it. Frozen: a caller cannot loosen it.
+export const REFUSE_FORMAT_1: OpenOptions = Object.freeze({ legacy: LegacySeal.REFUSE })
+
+// The explicit other half: a reader that must still open a value that was sealed without data (the sweep that binds what was stored before, the
+// mail address of a closing mail, the invitation outbox, a job already in the queue). Each use is frozen per file in the baseline of
+// `validate:sealed-aad`, which can only shrink.
+export const ACCEPT_FORMAT_1: OpenOptions = Object.freeze({ legacy: LegacySeal.ACCEPT })
+
 // The format byte of a sealed value (what an upgrade sweep reads, without opening anything), or undefined when it is not even shaped like one
 export function sealedFormatOf(payload: Uint8Array): number | undefined {
   if (payload.length < HEADER_BYTES + TAG_BYTES) return undefined

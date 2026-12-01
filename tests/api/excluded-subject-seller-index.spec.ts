@@ -10,7 +10,7 @@ import {
   sellerDocumentHash,
   sellerIndexKeyOf
 } from '@platform/core/compliance'
-import { CredentialCipher } from '@platform/core/crypto'
+import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { connectionUrls, DatabaseRoles, type OwnerClient } from '@platform/core/database-testing'
 import { DomainEvents } from '@platform/core/event-bus'
@@ -98,7 +98,7 @@ describe('The blind index of the seller of a purchase from an excluded subject',
     await owner.$executeRaw`
       WITH header AS (
         INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-        VALUES (${id}, ${organizationId}, ${`index-${id}`}, '2026-11-01'::date, '13', ${Buffer.from(sealer.seal({ documentNumber, name: `Seller ${documentNumber}` }))}::bytea, ${options.hash ?? null}, 1000, 0, 100, '1', '2', '2', '1', 'seller-index-suite')
+        VALUES (${id}, ${organizationId}, ${`index-${id}`}, '2026-11-01'::date, '13', ${Buffer.from(sealer.seal({ documentNumber, name: `Seller ${documentNumber}` }, excludedSubjectSellerAad(organizationId, id)))}::bytea, ${options.hash ?? null}, 1000, 0, 100, '1', '2', '2', '1', 'seller-index-suite')
         RETURNING id, organization_id)
       INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
       SELECT ${randomUUID()}, organization_id, id, 1, 'service', 'service', 1000 FROM header`
@@ -381,7 +381,9 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       await raw.query('BEGIN')
       try {
         await raw.query("SELECT set_config('app.fiscal_reseal', 'on', true)")
-        const sealed = Buffer.from(cipher.seal({ documentNumber: 'x', name: 'y' }))
+        const sealed = Buffer.from(
+          cipher.seal({ documentNumber: 'x', name: 'y' }, excludedSubjectSellerAad(ctx.orgA.id, id))
+        )
         await raw.query('SAVEPOINT one')
         await expect(
           raw.query(
@@ -409,7 +411,10 @@ describe('The blind index of the seller of a purchase from an excluded subject',
       const id = await makeRow(cipher, '600000004', { hash: SHAPED })
       const before = await owner.excludedSubjectPurchase.findUniqueOrThrow({ where: { id } })
       const next = Buffer.from(
-        cipher.seal({ documentNumber: '600000004', name: 'Seller 600000004' })
+        cipher.seal(
+          { documentNumber: '600000004', name: 'Seller 600000004' },
+          excludedSubjectSellerAad(ctx.orgA.id, id)
+        )
       )
       const swapped = await asWorker(() =>
         raw

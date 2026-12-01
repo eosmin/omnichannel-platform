@@ -139,7 +139,7 @@ describe('The data requests of the seller of a purchase from an excluded subject
     await owner.$executeRaw`
       WITH header AS (
         INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-        VALUES (${id}, ${organizationId}, ${`seller-${id}`}, ${options.purchasedOn ?? '2026-11-01'}::date, ${DOCUMENT_TYPE}, decode('01' || repeat('00', 40), 'hex'), ${hash}, 1000, 0, 100, '1', '2', '2', '1', 'seller-suite')
+        VALUES (${id}, ${organizationId}, ${`seller-${id}`}, ${options.purchasedOn ?? '2026-11-01'}::date, ${DOCUMENT_TYPE}, decode('02' || repeat('00', 40), 'hex'), ${hash}, 1000, 0, 100, '1', '2', '2', '1', 'seller-suite')
         RETURNING id, organization_id)
       INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
       SELECT ${randomUUID()}, organization_id, id, 1, 'service', 'service', 1000 FROM header`

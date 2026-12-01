@@ -1,4 +1,9 @@
-import { countOpensWithoutData, countSealsWithoutData, isScanned } from './sealed-aad'
+import {
+  countOpensWithoutData,
+  countOpensWithoutRefuse,
+  countSealsWithoutData,
+  isScanned
+} from './sealed-aad'
 
 const countOf = (source: string): number => countSealsWithoutData(source).code
 
@@ -136,5 +141,51 @@ describe('the ratchet of the opens without associated data', () => {
     expect(opensOf('this.crypto.open(row.receiverEncrypted)')).toBe(1)
     expect(opensOf('encryptor.open(row.receiverEncrypted)')).toBe(1)
     expect(opensOf('this.fileCipher.open(row.receiverEncrypted, aad)')).toBe(0)
+  })
+})
+
+describe('the ratchet of the opens that do not refuse format 1 (Step 7.3-S18, PR 4)', () => {
+  const refusals = (source: string): number => countOpensWithoutRefuse(source).code
+
+  it('counts a reader that passes no options, a literal, the accepting constant or a variable, and not the refusing constant', () => {
+    expect(refusals('cipher.openRotating(sealed, aad, REFUSE_FORMAT_1)')).toBe(0)
+    expect(refusals('this.cipher.openRotating(sealed, aad)')).toBe(1)
+    expect(refusals('cipher.openRotating(sealed, aad, ACCEPT_FORMAT_1)')).toBe(1)
+    expect(refusals("cipher.openRotating(sealed, aad, { legacy: 'refuse' })")).toBe(1)
+    expect(refusals('cipher.openRotating(sealed, aad, options)')).toBe(1)
+    expect(refusals('cipher.openTextRotating(sealed, aad)')).toBe(1)
+    expect(refusals('cipher.openTextRotating(sealed, aad, REFUSE_FORMAT_1)')).toBe(0)
+    expect(refusals('cipher.openText(sealed, aad)')).toBe(1)
+    expect(refusals('cipher.open(sealed, aad)')).toBe(1)
+    expect(refusals('cipher.open(sealed, aad, REFUSE_FORMAT_1)')).toBe(0)
+    expect(refusals('decrypt(payload, key, aad)')).toBe(1)
+    expect(refusals('decrypt(payload, key, aad, REFUSE_FORMAT_1)')).toBe(0)
+  })
+
+  it('counts the intake helper that takes no options, whatever it is given', () => {
+    expect(refusals('decryptRotating(sealed, key, previous, aad)')).toBe(1)
+  })
+
+  it('counts a reader that passes the refusing constant in the wrong place', () => {
+    expect(refusals('cipher.openRotating(sealed, REFUSE_FORMAT_1)')).toBe(1)
+  })
+
+  it('does not count the dependency of an export, the fiscal helper, a window open, nor what a comment says', () => {
+    expect(refusals('deps.open(sealed, aad)')).toBe(0)
+    expect(refusals('openSealed(cipher, logger, sealed, kind, ref, false, aad)')).toBe(0)
+    expect(refusals('request.open("PUT", url)')).toBe(0)
+    expect(refusals('// cipher.openRotating(sealed, aad)')).toBe(0)
+    expect(refusals('const text = "cipher.openRotating(sealed, aad)"')).toBe(0)
+  })
+
+  it('does not count a spread that could carry the options, and counts every call of several', () => {
+    expect(refusals('cipher.openRotating(...args)')).toBe(0)
+    expect(
+      refusals(`
+        cipher.openRotating(a, aadA)
+        cipher.openRotating(b, aadB, REFUSE_FORMAT_1)
+        cipher.openTextRotating(c, aadC)
+      `)
+    ).toBe(2)
   })
 })

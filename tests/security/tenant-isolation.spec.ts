@@ -167,6 +167,7 @@ import {
   type IsolationScene
 } from '../helpers/isolation'
 import { queueOf } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 // The release gate of the platform (TDD_13 section 6): no user, in no way, reaches the data of a
 // store they do not belong to. It runs against the real app, as the api runs: the same AppModule,
@@ -222,7 +223,7 @@ async function createFiscalDocumentRow(
       environment: 'sandbox',
       issuerSnapshot: {},
       linesSnapshot: { lines: [] },
-      receiverEncrypted: Buffer.from('isolation-fixture'),
+      receiverEncrypted: unopenableSealed('isolation-fixture'),
       totalCents: 1999,
       taxCents: 0
     },
@@ -380,7 +381,7 @@ async function createExcludedPurchaseOf(
   await owner.$executeRaw`
     WITH header AS (
       INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-      VALUES (${id}, ${organizationId}, ${`isolation-${id}`}, '2026-11-01'::date, '2', decode('01' || repeat('00', 40), 'hex'), 1000, 0, 100, '1', '2', '2', '1', 'isolation-suite')
+      VALUES (${id}, ${organizationId}, ${`isolation-${id}`}, '2026-11-01'::date, '2', decode('02' || repeat('00', 40), 'hex'), 1000, 0, 100, '1', '2', '2', '1', 'isolation-suite')
       RETURNING id, organization_id)
     INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
     SELECT ${lineId}, organization_id, id, 1, 'service', 'service', 1000 FROM header`
@@ -2227,7 +2228,7 @@ const resources: IsolationResource[] = [
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('isolation-fixture'),
+          receiverEncrypted: unopenableSealed('isolation-fixture'),
           totalCents: 1000,
           taxCents: 0
         },
@@ -2273,7 +2274,7 @@ const resources: IsolationResource[] = [
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('isolation-fixture'),
+          receiverEncrypted: unopenableSealed('isolation-fixture'),
           totalCents: 1000,
           taxCents: 0
         },
@@ -4192,7 +4193,7 @@ describe('Tenant isolation', () => {
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('isolation-fixture'),
+          receiverEncrypted: unopenableSealed('isolation-fixture'),
           totalCents: 1999,
           taxCents: 0
         },
@@ -4230,7 +4231,7 @@ describe('Tenant isolation', () => {
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('isolation-fixture'),
+          receiverEncrypted: unopenableSealed('isolation-fixture'),
           totalCents: 1999,
           taxCents: 0
         },
@@ -4962,7 +4963,7 @@ describe('Tenant isolation', () => {
           installationId: installation.id,
           connectionId: key,
           displayName: origin,
-          credentials: Buffer.from('{}'),
+          credentials: unopenableSealed('{}'),
           metadata: { allowedOrigins: [origin] }
         }
       })
@@ -6496,7 +6497,7 @@ describe('Tenant isolation', () => {
             scopes: [PluginScopes.ORDERS_READ],
             status: 'active',
             webhookEndpoint: 'https://hooks.example.com/in',
-            webhookSecret: new Uint8Array([1, 2, 3]),
+            webhookSecret: new Uint8Array([2, 1, 2, 3]),
             installedBy: 'suite'
           }
         })

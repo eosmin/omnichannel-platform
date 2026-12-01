@@ -35,8 +35,7 @@ import { createGuardedWorkerPrisma } from '../helpers/worker-db'
 const CONFIG: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64),
-  bindSealed: false
+  encryptionKeyHex: 'a'.repeat(64)
 }
 const HOUR_MS = 60 * 60 * 1000
 
@@ -249,7 +248,7 @@ describe('the sweep of the data erasures that are due', () => {
         environment: 'sandbox',
         issuerSnapshot: {},
         linesSnapshot: { lines: [] },
-        receiverEncrypted: new Uint8Array(Buffer.concat([Buffer.from([1]), randomBytes(40)])),
+        receiverEncrypted: new Uint8Array(Buffer.concat([Buffer.from([2]), randomBytes(40)])),
         receiverNameMasked: 'A***********',
         receiverTaxIdMasked: '********1011',
         receiverMaskedAt: new Date(),

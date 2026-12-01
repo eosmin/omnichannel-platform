@@ -3,7 +3,7 @@ import type { INestApplication } from '@nestjs/common'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import { type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -364,7 +364,9 @@ describe('Settings → Order messages', () => {
         await owner.channelConnection.update({
           where: { id: row.id },
           data: {
-            credentials: app.get(CredentialCipher, { strict: false }).seal({ token: 'test' })
+            credentials: app
+              .get(CredentialCipher, { strict: false })
+              .seal({ token: 'test' }, channelCredentialsAad(ctx.storeA.id, row.id))
           }
         })
       }
@@ -440,7 +442,11 @@ describe('Settings → Order messages', () => {
         })
         await owner.channelConnection.update({
           where: { id: other.id },
-          data: { credentials: app.get(CredentialCipher, { strict: false }).seal({ token: 'x' }) }
+          data: {
+            credentials: app
+              .get(CredentialCipher, { strict: false })
+              .seal({ token: 'x' }, channelCredentialsAad(ctx.storeB.id, other.id))
+          }
         })
         listed = []
         try {

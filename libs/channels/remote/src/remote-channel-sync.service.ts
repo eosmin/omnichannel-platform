@@ -2,7 +2,7 @@ import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@ne
 import type { Redis } from 'ioredis'
 import { PinoLogger } from 'nestjs-pino'
 
-import { CredentialCipher, pluginCommandSecretAad } from '@platform/core/crypto'
+import { CredentialCipher, pluginCommandSecretAad, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import {
   JobContext,
   JobContextError,
@@ -208,8 +208,11 @@ export class RemoteChannelSync implements RemoteSecretSource, OnModuleInit, OnMo
     if (row?.commandSecret == null) return null
     try {
       const open = (sealed: Uint8Array): string => {
-        const secret = this.cipher.openRotating(sealed, pluginCommandSecretAad(storeId, row.id))
-          .credentials[COMMAND_SECRET_FIELD]
+        const secret = this.cipher.openRotating(
+          sealed,
+          pluginCommandSecretAad(storeId, row.id),
+          REFUSE_FORMAT_1
+        ).credentials[COMMAND_SECRET_FIELD]
         if (typeof secret !== 'string' || secret === '') throw new Error('not a secret')
         return secret
       }

@@ -25,9 +25,9 @@ const MAC_KEY_BYTES = 32
 
 export class CredentialCipher {
   // `previousKey` is held only while a rotation is finished: it opens what the key before sealed, it never seals
-  // `bindStored` is `SEALED_BINDING_ENABLED` (Step 7.3-S18): whether the columns that are bound by the switch are written with their associated data.
-  // Off (the default, and what a deployment is before the owner turns it on) they are written as they always were, so a replica of the
-  // previous build can still open them; the columns that were bound by an earlier step ignore it.
+  // `bindStored` is `SEALED_BINDING_ENABLED`. Since Step 7.3-S18 PR 4 it no longer decides the format of a WRITE (every bound column is written
+  // with its associated data, always: the readers refuse format 1 and the database refuses it); it only turns the nightly sweep that binds
+  // what was stored before on (`bindingEnabled`), which is what brings the count of format 1 values to zero before the migration of PR 4.
   constructor(
     private readonly key: Buffer,
     private readonly previousKey?: Buffer,
@@ -51,9 +51,10 @@ export class CredentialCipher {
     return encrypt(JSON.stringify(credentials), this.key, aad)
   }
 
-  // The seal of a column that is bound BY THE SWITCH: with the data when the switch is on, without them (format 1, as it was) when it is off
+  // The seal of a column that was bound by the switch: always with the data (PR 4). Kept apart from `seal` so the writers of those columns
+  // stay listed in one place; the data is required here, never optional
   sealBindable(credentials: Credentials, aad: string): Buffer<ArrayBuffer> {
-    return this.seal(credentials, this.bindStored ? aad : undefined)
+    return this.seal(credentials, aad)
   }
 
   // The database is a boundary like any other: what comes out is checked to be an object again
@@ -91,9 +92,9 @@ export class CredentialCipher {
     return encrypt(text, this.key, aad)
   }
 
-  // A text of a column bound by the switch (see `sealBindable`)
+  // A text of a column that was bound by the switch (see `sealBindable`)
   sealTextBindable(text: string, aad: string): Buffer<ArrayBuffer> {
-    return this.sealText(text, this.bindStored ? aad : undefined)
+    return this.sealText(text, aad)
   }
 
   // Opens a sealed text with the current key, or with the previous one while a rotation is on; says which opened it. Throws what the

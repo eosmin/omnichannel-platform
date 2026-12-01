@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
+
 import { RoleNames } from '@platform/core/auth'
-import { encryptJson } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import {
   AuthorType,
   ChannelConnectionStatus,
@@ -154,7 +156,8 @@ export async function loadDevFixtures(prisma: PrismaClient, encryptionKey: Buffe
     update: {}
   })
 
-  // Dummy credentials, encrypted like the real ones
+  // Dummy credentials, encrypted like the real ones: bound to the row they are written in (the column takes no other format)
+  const connectionRowId = randomUUID()
   const connection = await prisma.channelConnection.upsert({
     where: {
       pluginId_connectionId: {
@@ -163,15 +166,16 @@ export async function loadDevFixtures(prisma: PrismaClient, encryptionKey: Buffe
       }
     },
     create: {
+      id: connectionRowId,
       storeId: main.id,
       pluginId: ChannelIds.WHATSAPP,
       installationId: installation.id,
       connectionId: 'fixture-phone-number-id',
       displayName: '+503 2222-3333',
       status: ChannelConnectionStatus.ACTIVE,
-      credentials: encryptJson(
+      credentials: new CredentialCipher(encryptionKey).seal(
         { accessToken: 'fixture-token', businessAccountId: 'fixture-waba' },
-        encryptionKey
+        channelCredentialsAad(main.id, connectionRowId)
       )
     },
     update: {}

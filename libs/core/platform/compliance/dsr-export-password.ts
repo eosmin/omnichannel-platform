@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
-import type { CredentialCipher } from '@platform/core/crypto'
+import { type CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 
 import { ComplianceConfig } from './compliance-constants'
 
@@ -30,5 +30,5 @@ export function openDsrExportPassword(
   requestId: string,
   sealed: Uint8Array
 ): string {
-  return cipher.openTextRotating(sealed, dsrExportPasswordAad(requestId)).text
+  return cipher.openTextRotating(sealed, dsrExportPasswordAad(requestId), REFUSE_FORMAT_1).text
 }

@@ -22,6 +22,7 @@ import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 const INSUFFICIENT_PRIVILEGE = '42501'
@@ -111,7 +112,7 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     await owner.$executeRaw`
       WITH header AS (
         INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, seller_document_hash, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by, created_at)
-        VALUES (${id}, ${organizationId}, ${`erase-${id}`}, ${on}::date, '13', ${Buffer.concat([Buffer.from([1]), randomBytes(48)])}::bytea, ${hash}, 1000, 0, 100, '1', '2', '2', '1', 'seller-erase-suite', ${options.enteredOn ?? on}::timestamptz)
+        VALUES (${id}, ${organizationId}, ${`erase-${id}`}, ${on}::date, '13', ${Buffer.concat([Buffer.from([2]), randomBytes(48)])}::bytea, ${hash}, 1000, 0, 100, '1', '2', '2', '1', 'seller-erase-suite', ${options.enteredOn ?? on}::timestamptz)
         RETURNING id, organization_id)
       INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
       SELECT ${randomUUID()}, organization_id, id, 1, 'service', 'service', 1000 FROM header`
@@ -141,7 +142,7 @@ describe('The erasure of a seller after the retention of their purchases', () =>
         providerData: {},
         issuerSnapshot: {},
         linesSnapshot: { lines: [] },
-        receiverEncrypted: Buffer.from('fixture'),
+        receiverEncrypted: unopenableSealed('fixture'),
         totalCents: 1000,
         taxCents: 0,
         issuedAt: dates.issuedAt ?? new Date(`${OLD}T12:00:00Z`),
@@ -857,7 +858,7 @@ describe('The erasure of a seller after the retention of their purchases', () =>
           FiscalDocumentKind.PURCHASE,
           6_500_000 + (nextSequence += 1),
           SIMULATOR_PROVIDER_ID,
-          Buffer.from('fixture'),
+          unopenableSealed('fixture'),
           `${OLD}T12:00:00Z`
         ]
       )

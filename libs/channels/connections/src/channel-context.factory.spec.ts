@@ -71,9 +71,9 @@ describe('ChannelContextFactory', () => {
   describe('the binding of the credentials to their row (Step 7.3-S18)', () => {
     const factory = new ChannelContextFactory(sealer)
 
-    it('still opens credentials sealed before the binding (format 1)', () => {
+    it('refuses credentials sealed before the binding (format 1): the column holds none any more (PR 4)', () => {
       const row = { ...rowSealedWith(sealer, {}), credentials: sealer.seal({ token: 'old' }) }
-      expect(factory.contextFor(row).credentials).toEqual({ token: 'old' })
+      expect(() => factory.contextFor(row)).toThrow(CredentialsUnreadableError)
     })
 
     it('does not open credentials copied to another row of the same store, or to a row of another store', () => {

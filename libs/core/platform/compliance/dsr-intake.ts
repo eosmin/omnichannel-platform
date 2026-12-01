@@ -41,13 +41,13 @@ export const dsrIntakeSchema = z.object({
 })
 export type DsrIntake = z.infer<typeof dsrIntakeSchema>
 
-// `bind` is the switch of the binding (`DsrConfig.bindSealed`): with it on the job carries the associated data of its purpose; off, it is sealed as it
-// always was, so a worker of the build before can open it. The open takes either.
-export function sealDsrIntake(intake: DsrIntake, encryptionKeyHex: string, bind: boolean): string {
+// Always sealed with the data of its purpose (Step 7.3-S18, PR 4: the switch no longer decides the format of a write). The open still takes a job
+// sealed without them: it lives in the queue only, so one queued by the build before the PR can be in flight; see `openDsrIntake`.
+export function sealDsrIntake(intake: DsrIntake, encryptionKeyHex: string): string {
   return encrypt(
     JSON.stringify(intake),
     parseEncryptionKey(encryptionKeyHex),
-    bind ? dsrIntakeJobAad() : undefined
+    dsrIntakeJobAad()
   ).toString('base64')
 }
 

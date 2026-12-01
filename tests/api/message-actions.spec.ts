@@ -4,7 +4,7 @@ import type { INestApplication } from '@nestjs/common'
 
 import { ApiRoutes } from '@platform/core/api'
 import { Permissions } from '@platform/core/auth'
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   AuthorType,
@@ -120,7 +120,10 @@ describe('What an agent does with a message', () => {
   const message = (id: string) => owner.message.findUniqueOrThrow({ where: { id } })
 
   // The real cipher, because the api reads the credentials of the connection to list the templates
-  const sealed = () => app.get(CredentialCipher, { strict: false }).seal({ token: 'dummy' })
+  const sealed = (storeId: string, connectionId: string) =>
+    app
+      .get(CredentialCipher, { strict: false })
+      .seal({ token: 'dummy' }, channelCredentialsAad(storeId, connectionId))
 
   // A conversation over a connection of the given channel, in a store; the window is closed unless
   // the customer wrote a moment ago
@@ -137,7 +140,7 @@ describe('What an agent does with a message', () => {
     const connection = await createChannelConnection(owner, { storeId, channelType })
     await owner.channelConnection.update({
       where: { id: connection.id },
-      data: { credentials: sealed() }
+      data: { credentials: sealed(storeId, connection.id) }
     })
     const conversation = await createConversation(owner, {
       storeId,

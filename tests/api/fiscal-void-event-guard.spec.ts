@@ -25,7 +25,8 @@ describe.each([DatabaseRoles.APP, DatabaseRoles.WORKER])(
     let ctx: TestContext
     const raw = new pg.Client({ connectionString: connectionUrls().owner })
     const cipher = new CredentialCipher(randomBytes(32))
-    const sealed = (content: Record<string, unknown>): Buffer => Buffer.from(cipher.seal(content))
+    const sealed = (content: Record<string, unknown>): Buffer =>
+      Buffer.from(cipher.seal(content, 'guard-fixture'))
 
     beforeAll(async () => {
       owner = ownerClient()
@@ -104,7 +105,7 @@ describe.each([DatabaseRoles.APP, DatabaseRoles.WORKER])(
       const documentId = await document('voided', sealed({ event: {}, signature: 'a.b.c' }))
       for (const set of [
         'void_event_encrypted = NULL',
-        "void_event_encrypted = '\\x010203'::bytea"
+        "void_event_encrypted = '\\x020203'::bytea"
       ]) {
         expect(await run(`UPDATE fiscal_documents SET ${set} WHERE id = $1`, [documentId])).toEqual(
           refusedWith(/voided fiscal document does not change/)
@@ -159,7 +160,7 @@ describe.each([DatabaseRoles.APP, DatabaseRoles.WORKER])(
         await raw.query('ALTER TABLE fiscal_documents DISABLE TRIGGER USER')
         await expect(
           raw.query('UPDATE fiscal_documents SET void_event_encrypted = $1 WHERE id = $2', [
-            Buffer.from([1, 2, 3]),
+            Buffer.from([2, 1, 2, 3]),
             documentId
           ])
         ).rejects.toThrow(/fiscal_documents_void_event_encrypted_chk/)
@@ -180,7 +181,7 @@ describe.each([DatabaseRoles.APP, DatabaseRoles.WORKER])(
         await raw.query("SELECT set_config('app.fiscal_reseal', 'on', true)")
         await expect(
           raw.query('UPDATE fiscal_documents SET void_event_encrypted = $1 WHERE id = $2', [
-            Buffer.from([1, 2, 3]),
+            Buffer.from([2, 1, 2, 3]),
             documentId
           ])
         ).rejects.toThrow(/voided fiscal document does not change/)

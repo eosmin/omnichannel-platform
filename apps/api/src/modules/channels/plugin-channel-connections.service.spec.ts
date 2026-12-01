@@ -1,4 +1,4 @@
-import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { ChannelConnectionStatus, RemoteChannelApiLimits } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { ChannelDisconnectedReasons, Events } from '@platform/core/events'
@@ -105,12 +105,18 @@ describe('PluginChannelConnectionsService.put, the switch of the binding', () =>
     expect(() => new CredentialCipher(KEY).open(credentials)).toThrow()
   })
 
-  it('writes them as before (no data, format 1) when the switch is off, so a replica of the build before can open them', async () => {
+  it('writes them bound (format 2) when the switch is off too: the switch no longer decides it', async () => {
     const { service, tx } = buildWith(false)
     await service.put(caller, 'acct-1', body, actor)
     const credentials = writtenCredentials(tx)
-    expect(credentials[0]).toBe(1)
-    expect(new CredentialCipher(KEY).open(credentials)).toEqual({})
+    expect(credentials[0]).toBe(2)
+    const id = (tx.channelConnection.create.mock.calls[0] as [{ data: { id: string } }])[0].data.id
+    expect(
+      new CredentialCipher(KEY).open(credentials, channelCredentialsAad(STORE, id), REFUSE_FORMAT_1)
+    ).toEqual({})
+    expect(() =>
+      new CredentialCipher(KEY).open(credentials, channelCredentialsAad(STORE, 'other'))
+    ).toThrow()
   })
 })
 

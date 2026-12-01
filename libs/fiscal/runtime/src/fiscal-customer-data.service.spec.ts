@@ -45,29 +45,27 @@ describe('FiscalCustomerDataService (the binding of the value to its row)', () =
     call.data.dataEncrypted
 
   it.each([
-    ['off', false, false],
-    ['on', true, true]
+    ['off', false],
+    ['on', true]
   ])(
-    'with the switch %s a new row is written %s bound, to the id it is inserted with',
-    async (_n, enabled, isBound) => {
+    'with the switch %s a new row is written bound, to the id it is inserted with (the switch no longer decides it)',
+    async (_n, enabled) => {
       const cipher = new CredentialCipher(key, undefined, { bindStored: enabled })
       const { service, create } = build(cipher, null)
 
       await service.put('org-1', 'store-1', 'cust-1', { taxId: 'T-1' }, actor)
 
       const call = create.mock.calls[0] as [{ data: { id: string; dataEncrypted: Uint8Array } }]
-      expect(isBoundSealed(written(call[0]))).toBe(isBound)
-      expect(Buffer.from(written(call[0]))[0]).toBe(isBound ? 2 : 1)
+      expect(isBoundSealed(written(call[0]))).toBe(true)
+      expect(Buffer.from(written(call[0]))[0]).toBe(2)
       const aad = customerFiscalDataAad('store-1', call[0].data.id)
       expect(cipher.open(written(call[0]), aad)).toMatchObject({ taxId: 'T-1' })
-      if (isBound) {
-        expect(() =>
-          cipher.open(written(call[0]), customerFiscalDataAad('store-1', 'other'))
-        ).toThrow()
-        expect(() =>
-          cipher.open(written(call[0]), customerFiscalDataAad('store-2', call[0].data.id))
-        ).toThrow()
-      }
+      expect(() =>
+        cipher.open(written(call[0]), customerFiscalDataAad('store-1', 'other'))
+      ).toThrow()
+      expect(() =>
+        cipher.open(written(call[0]), customerFiscalDataAad('store-2', call[0].data.id))
+      ).toThrow()
     }
   )
 
@@ -97,10 +95,10 @@ describe('FiscalCustomerDataService (the binding of the value to its row)', () =
     await expect(other.service.get('store-1', 'cust-1')).rejects.toThrow('cannot be read')
   })
 
-  it('opens a value stored in format 1 (the window of the transition)', async () => {
+  it("refuses a value stored in format 1: the column holds none any more (PR 4), a copy of an unbound value is not this row's", async () => {
     const cipher = new CredentialCipher(key, undefined, { bindStored: true })
     const v1 = new Uint8Array(cipher.seal({ taxId: 'T-1' }))
     const { service } = build(cipher, { id: 'row-1', dataEncrypted: v1 })
-    await expect(service.get('store-1', 'cust-1')).resolves.not.toBeNull()
+    await expect(service.get('store-1', 'cust-1')).rejects.toThrow('cannot be read')
   })
 })

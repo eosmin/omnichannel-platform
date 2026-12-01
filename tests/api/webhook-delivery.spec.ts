@@ -36,6 +36,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { withoutBoundCheck, unopenableSealed } from '../helpers/sealed-fixture'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 const ATTEMPTS = 60
@@ -117,28 +118,25 @@ describe('The delivery of a webhook', () => {
       failures?: number
       status?: string
       url?: string
-      // Sealed as before the binding (format 1, no data to check): what a row written by the previous release holds
-      unbound?: boolean
     } = {}
   ) {
     const secret = over.secret ?? secretOf()
     const id = randomUUID()
     const storeId = over.storeId ?? ctx.storeA.id
-    const row = await owner.webhook.create({
-      data: {
-        id,
-        storeId,
-        url: over.url ?? 'https://hooks.example.com/in',
-        events: [Events.ORDER_CREATED],
-        secret:
-          over.unbound === true
-            ? cipher.seal({ secret })
-            : cipher.seal({ secret }, sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, id)),
-        createdBy: ctx.adminA.id,
-        consecutiveFailures: over.failures ?? 0,
-        status: over.status ?? WebhookStatus.ACTIVE
-      }
-    })
+    const create = () =>
+      owner.webhook.create({
+        data: {
+          id,
+          storeId,
+          url: over.url ?? 'https://hooks.example.com/in',
+          events: [Events.ORDER_CREATED],
+          secret: cipher.seal({ secret }, sealedAad(SealedPurposes.WEBHOOK_SECRET, storeId, id)),
+          createdBy: ctx.adminA.id,
+          consecutiveFailures: over.failures ?? 0,
+          status: over.status ?? WebhookStatus.ACTIVE
+        }
+      })
+    const row = await create()
     return { ...row, plain: secret }
   }
   const jobFor = (
@@ -289,14 +287,34 @@ describe('The delivery of a webhook', () => {
     })
   })
 
-  it('still signs with a secret sealed before the binding (format 1): the sweep of the night binds it, nothing waits for it', async () => {
-    const row = await webhook({ unbound: true })
-    const post = answers(200)
+  it('does not sign with a secret sealed before the binding (format 1): the column holds none any more, and a copy of one is unreadable (PR 4)', async () => {
+    const row = await webhook()
+    await withoutBoundCheck(
+      owner,
+      { table: 'webhooks', column: 'secret', nullable: false },
+      async () => {
+        await owner.webhook.update({
+          where: { id: row.id },
+          data: { secret: cipher.seal({ secret: row.plain }) }
+        })
+        const post = answers(200)
 
-    const outcome = await deliverer.deliver(jobFor(row), 1, { post })
+        const outcome = await deliverer.deliver(jobFor(row), 1, { post })
 
-    expect(outcome).toBe(WebhookOutcome.DELIVERED)
-    expect(post).toHaveBeenCalledTimes(1)
+        expect(outcome).toBe(WebhookOutcome.FAILED_FOR_GOOD)
+        expect(post).not.toHaveBeenCalled()
+        // Put right before the CHECK is validated again
+        await owner.webhook.update({
+          where: { id: row.id },
+          data: {
+            secret: cipher.seal(
+              { secret: row.plain },
+              sealedAad(SealedPurposes.WEBHOOK_SECRET, row.storeId, row.id)
+            )
+          }
+        })
+      }
+    )
   })
 
   it('does not sign with a secret copied from the row of another webhook, of this store or of another: it is unreadable', async () => {
@@ -323,7 +341,7 @@ describe('The delivery of a webhook', () => {
     const row = await webhook()
     await owner.webhook.update({
       where: { id: row.id },
-      data: { secret: Buffer.from('damaged-not-sealed-bytes-at-all') }
+      data: { secret: unopenableSealed('damaged-not-sealed-bytes-at-all') }
     })
     const post = answers(200)
 

@@ -169,4 +169,53 @@ function lacksArgument(call: CallExpression, needed: number): boolean {
   return call.arguments.length < needed || isNoData(call.arguments[needed - 1])
 }
 
+// The readers that do not REFUSE format 1 (Step 7.3-S18, PR 4). A reader of a bound column passes `REFUSE_FORMAT_1` (the options argument after the data):
+// anything else (no options, `ACCEPT_FORMAT_1`, a literal, a variable) counts, and is frozen per file in its own baseline that can only shrink. The
+// sites that must open a format 1 value (the sweeps that bind what was stored, the columns still pending, a job already queued) are those entries.
+// `deps.open(...)` and `openSealed(...)` are not counted: the first is a dependency whose implementation is counted where it opens, and the
+// second refuses inside. A spread argument could carry the options and is not counted.
+const REFUSE_OPTIONS_AT: ReadonlyMap<string, number> = new Map([
+  ['openRotating', 3],
+  ['openTextRotating', 3],
+  ['openText', 3],
+  ['decrypt', 4],
+  // The intake helper takes no options at all: every call counts until it is given one
+  ['decryptRotating', Number.POSITIVE_INFINITY]
+])
+const REFUSE_CONSTANT = 'REFUSE_FORMAT_1'
+
+export function countOpensWithoutRefuse(source: string): Counts {
+  const file = createSourceFile('source.ts', source, ScriptTarget.Latest, true)
+  let code = 0
+  const visit = (node: Node): void => {
+    if (isCallExpression(node) && !node.arguments.some(isSpreadElement)) {
+      const at = refuseArgumentOf(node.expression)
+      if (at !== undefined && !refuses(node.arguments[at - 1])) code += 1
+    }
+    forEachChild(node, visit)
+  }
+  visit(file)
+  return { code, comment: 0 }
+}
+
+// The position (1-based) of the options argument of a call that opens, or undefined when it is not one that takes options
+function refuseArgumentOf(callee: Expression): number | undefined {
+  const name = nameOf(callee)
+  if (name === undefined) return undefined
+  if (name === 'open') {
+    const receiver = receiverName(callee)
+    // `cipher.open(sealed, aad, options)`; `deps.open` is not a cipher
+    return receiver !== undefined && /^[a-z]*(cipher|crypto|encryptor)$/i.test(receiver)
+      ? 3
+      : undefined
+  }
+  return REFUSE_OPTIONS_AT.get(name)
+}
+
+function refuses(argument: Expression | undefined): boolean {
+  if (argument === undefined) return false
+  const inner = unwrap(argument)
+  return isIdentifier(inner) && inner.text === REFUSE_CONSTANT
+}
+
 export type { Baseline, Counts }

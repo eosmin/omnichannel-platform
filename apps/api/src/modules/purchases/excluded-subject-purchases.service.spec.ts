@@ -58,12 +58,12 @@ describe('ExcludedSubjectPurchasesService (the sealed seller)', () => {
     expect(logged).not.toContain(seller.name)
   })
 
-  it('reads a seller stored without the data', () => {
+  it('shows no seller for one stored without the data: the column holds none any more (PR 4)', () => {
     const sealed = new Uint8Array(new CredentialCipher(key).seal(seller))
     const reader = readerOf(new CredentialCipher(key, undefined, { bindStored: true }))
     expect(
       reader.sellerOf({ id: 'p-1', organizationId: 'org-1', sellerEncrypted: sealed })
-    ).toEqual(seller)
+    ).toBeNull()
   })
 
   // An erased seller (the retention ended) has an empty seal on purpose: it is not opened, and it is not an error to log
@@ -155,9 +155,9 @@ describe('ExcludedSubjectPurchasesService (the sealed seller)', () => {
       expect(() => bound.open(sealed, excludedSubjectSellerAad('org-1', 'another'))).toThrow()
     })
 
-    it('with the switch off, keeps the format the previous build reads (format 1)', async () => {
+    it('with the switch off, still writes the seller bound (the switch no longer decides it)', async () => {
       const { sealed } = await written(new CredentialCipher(key))
-      expect(isBoundSealed(new Uint8Array(sealed))).toBe(false)
+      expect(isBoundSealed(new Uint8Array(sealed))).toBe(true)
     })
   })
 })

@@ -61,23 +61,21 @@ describe('FiscalIssuerService (the binding of the credentials to their row)', ()
       .credentialsEncrypted
 
   it.each([
-    ['off', false, 1],
-    ['on', true, 2]
+    ['off', false],
+    ['on', true]
   ])(
-    'with the switch %s the credentials are written in format %s... byte %s',
-    async (_n, enabled, format) => {
+    'with the switch %s the credentials are written bound (format 2): the switch no longer decides it',
+    async (_n, enabled) => {
       const cipher = new CredentialCipher(key, undefined, { bindStored: enabled })
       const { service, upsert } = build(cipher, null)
 
       await service.upsert('org-1', body, actor)
 
       const sealed = sealedOf(upsert)
-      expect(Buffer.from(sealed)[0]).toBe(format)
-      expect(isBoundSealed(sealed)).toBe(enabled)
+      expect(Buffer.from(sealed)[0]).toBe(2)
+      expect(isBoundSealed(sealed)).toBe(true)
       expect(cipher.open(sealed, fiscalIssuerCredentialsAad('org-1'))).toEqual({ token: 'secret' })
-      if (enabled) {
-        expect(() => cipher.open(sealed, fiscalIssuerCredentialsAad('org-2'))).toThrow()
-      }
+      expect(() => cipher.open(sealed, fiscalIssuerCredentialsAad('org-2'))).toThrow()
     }
   )
 

@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 
-import type { CredentialCipher } from '@platform/core/crypto'
+import { type CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import {
   WEBHOOK_USER_AGENT,
   WebhookDeliveryErrors,
@@ -77,10 +77,10 @@ export class UnreadableSecret extends Error {
 
 // `aad` is the data the secret was sealed against: both the secret of a webhook of a store and the one of a plugin installation are bound to their
 // row (a value sealed before the binding opens without it)
-export function openSecret(cipher: CredentialCipher, sealed: Uint8Array, aad?: string): string {
+export function openSecret(cipher: CredentialCipher, sealed: Uint8Array, aad: string): string {
   let secret: unknown
   try {
-    secret = cipher.openRotating(sealed, aad).credentials['secret']
+    secret = cipher.openRotating(sealed, aad, REFUSE_FORMAT_1).credentials['secret']
   } catch {
     // A wrong key, damaged bytes or JSON that is not what was sealed: all of them are a secret nobody can read
     throw new UnreadableSecret()

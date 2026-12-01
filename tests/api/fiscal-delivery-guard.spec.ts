@@ -85,7 +85,7 @@ describe.each([DatabaseRoles.APP, DatabaseRoles.WORKER])(
               environment: 'sandbox',
               issuerSnapshot: {},
               linesSnapshot: { lines: [] },
-              receiverEncrypted: new Uint8Array([1]),
+              receiverEncrypted: new Uint8Array([2]),
               totalCents: 1999,
               taxCents: 0
             },
