@@ -33,8 +33,13 @@ test.describe('Finance → bank reconciliation', () => {
   let storeId = ''
   let removeViewer: () => Promise<void> = () => Promise.resolve()
 
-  // The books of this month (UTC), so the case does not depend on the day it runs
-  const month = new Date().toISOString().slice(0, 7)
+  // The books of the previous month (UTC): the api refuses a transaction dated more than a day ahead
+  // (FinanceLimits.TRANSACTION_FUTURE_DAYS), so a day of the current month can lie in the future in its first days.
+  // The previous month is wholly in the past on every day it runs, and has a 28th on every month.
+  const now = new Date()
+  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+    .toISOString()
+    .slice(0, 7)
   const [year, monthNumber] = month.split('-')
   const day = (number: string): string => `${month}-${number}`
   const GOOD_CSV = [
