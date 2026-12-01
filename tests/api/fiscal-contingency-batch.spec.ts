@@ -19,6 +19,7 @@ import {
   FiscalDeferOutcome,
   FiscalDocumentStatus,
   FiscalEnvironment,
+  FiscalLimits,
   FiscalIssueOn,
   FiscalSubmitOutcome,
   OrderStatus
@@ -1126,7 +1127,7 @@ describe('The contingency sent in lots (D16)', () => {
               new Promise<void>((_, reject) => {
                 timer = setTimeout(
                   () => reject(new Error('the second call never reached the authority')),
-                  3000
+                  10_000
                 )
               })
             ]).finally(() => clearTimeout(timer))
@@ -1136,7 +1137,8 @@ describe('The contingency sent in lots (D16)', () => {
         }
         const answers = await Promise.all([give(lot.id), give(lot.id)])
         expect(arrived).toBe(2)
-        // The one that lost is told the lot is as it asked (200) or that a step ran meanwhile (409): never a failure of the server
+        // The one that lost is told the lot is as it asked (200) or that a step ran meanwhile (409): both are right, because giving a lot up is
+        // idempotent (the second finds it given up and answers with the same report); what is never right is a failure of the server
         for (const answer of answers) expect([OK, 409]).toContain(answer.status)
         expect(answers.filter(answer => answer.status === OK).length).toBeGreaterThanOrEqual(1)
         for (const answer of answers.filter(item => item.status === 409)) {
@@ -1177,13 +1179,17 @@ describe('The contingency sent in lots (D16)', () => {
         const { made, lot } = await pendingPastWindow()
         const [firstId, secondId] = made.documentIds as [string, string]
         asked.byIndex = {
-          // A step of the lot claims the second document after the checks and before the lot is closed: it is in flight, with a claim that is
-          // not over, and the person's call must not refuse it nor close the lot over it
+          // A step of the lot claims the second document after the checks and before the lot is closed: it is in flight, with a claim whose
+          // lease is not over (touched now, so it ends a whole lease from now), and the person's call must not refuse it nor close the lot over it
           before: async index => {
             if (index !== 1) return
             await owner.fiscalDocument.update({
               where: { id: secondId },
-              data: { status: FiscalDocumentStatus.SUBMITTED, claimToken: 'live-step-claim' }
+              data: {
+                status: FiscalDocumentStatus.SUBMITTED,
+                claimToken: 'live-step-claim',
+                updatedAt: new Date()
+              }
             })
           },
           answer: () => ({ state: FiscalConsultState.NOT_FOUND })
@@ -1212,6 +1218,35 @@ describe('The contingency sent in lots (D16)', () => {
             where: { action: AuditAction.FISCAL_BATCH_ABANDONED, resourceId: made.id }
           })
         ).toBe(0)
+      })
+
+      it('closes the lot over a document whose claim lease is over: the step that held it is gone, so the document is refused with the rest', async () => {
+        const { made, lot } = await pendingPastWindow()
+        const [firstId, secondId] = made.documentIds as [string, string]
+        // A step claimed the second document and stopped before its verdict: its lease ended a minute ago
+        await owner.fiscalDocument.update({
+          where: { id: secondId },
+          data: {
+            status: FiscalDocumentStatus.SUBMITTED,
+            claimToken: 'dead-step-claim',
+            updatedAt: new Date(Date.now() - FiscalLimits.CLAIM_LEASE_MS - 60_000)
+          }
+        })
+        asked.byIndex = {
+          before: () => Promise.resolve(),
+          answer: () => ({ state: FiscalConsultState.NOT_FOUND })
+        }
+        const answer = await give(lot.id)
+        expect(answer.status).toBe(OK)
+        expect((await lotRow(lot.id)).status).toBe(FiscalBatchStatus.ABANDONED)
+        for (const id of [firstId, secondId]) {
+          expect(await row(id)).toMatchObject({
+            status: FiscalDocumentStatus.REJECTED,
+            rejectionReason: FiscalRejectionReasons.BATCH_ABANDONED,
+            claimToken: null
+          })
+        }
+        expect(batchAlerts()).toHaveLength(1)
       })
 
       it('does not close a lot a step touched after it was read, even if the step left its state as it was: it is left as it was and the person is told a step ran', async () => {

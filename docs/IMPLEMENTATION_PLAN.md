@@ -3647,16 +3647,16 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
 - The public one-click unsubscribe of the notification emails (B6b-3b2b part 2): YES. It is an exception to rule 5, like the public routes of the data requests. PENDING, the owner's own edit (an assistant does not change `CLAUDE.md` on a colleague's request): rule 5 of `CLAUDE.md` lists the one-click unsubscribe, `POST /api/v1/notifications/unsubscribe`, and the public routes of the data requests that already exist and are not in the rule today (`POST /api/v1/compliance/dsr` and `POST /api/v1/compliance/dsr/verify`), each with "owner, 2026-11-23".
 - S10 (ledger E) and S15 (VAT of purchases): postponed until the accountant answers.
 
-#### Test-quality backlog (found by the QA round of 2026-11-30)
+#### Test-quality backlog
 
-- **Specs that depend on the order of their own tests (P3, backlog, owner Step 7.3).** About 28 specs added in PRs #1001-#1078 pass only in the
-  fixed order jest runs them (20 runs in a row, 433 tests, 0 flakies), and fail with `jest --randomize`: a test reads the state a test before it
-  left (`fiscal-contingency-batch`, `dsr-seller`, `dsr-seller-export`, `excluded-subject-seller-index`, `books-reconciler`,
-  `paid-orders-reconciler`, `fiscal-annex-excluded-subject`; the list is not complete, the run that found it used 8 seeds and 10 to 30 tests
-  failed in each of those files). It is not a product bug and neither the TDD nor CI asks for a random order, so nothing is broken today; the
-  cost is that a test cannot be moved, skipped or run alone without breaking the ones after it. To close it: give each test the rows it reads
-  (a `beforeEach`, or a `describe` that builds its own case), then add a weekly job that runs the integration suites with `--randomize` and
-  reports, without gating a merge. Do it per file as each one is touched, and add the job when the first files are clean.
+- **Specs that depend on the order of their own tests (P3, backlog, owner Step 7.3).** Several integration specs added in the recent fiscal,
+  compliance and reconciliation PRs pass only in the fixed order jest runs them, and fail with `jest --randomize`: a test reads the state a test
+  before it left (among them `fiscal-contingency-batch`, `dsr-seller`, `dsr-seller-export`, `excluded-subject-seller-index`, `books-reconciler`,
+  `paid-orders-reconciler`, `fiscal-annex-excluded-subject`; the list is not complete, and the way to get the full one is to run the integration
+  suites with `--randomize` and a few seeds). It is not a product bug and neither the TDD nor CI asks for a random order, so nothing is broken
+  today; the cost is that a test cannot be moved, skipped or run alone without breaking the ones after it. To close it: give each test the rows
+  it reads (a `beforeEach`, or a `describe` that builds its own case), then add a weekly job that runs the integration suites with `--randomize`
+  and reports, without gating a merge. Do it per file as each one is touched, and add the job when the first files are clean.
 
 ### Step 7.4 — Visual polish
 
