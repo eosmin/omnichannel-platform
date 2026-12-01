@@ -44,7 +44,9 @@ const requestSchema = z.object({
   indexGaps: z.number().int(),
   rejectionReason: z.string().nullable(),
   retainedRecordsSummary: retainedSchema.nullable().catch(null),
-  notes: z.string().nullable()
+  notes: z.string().nullable(),
+  // The day the file of the request stands until; null while it is not made yet. A server that does not send it reads as "not made yet".
+  fileExpiresAt: z.string().nullable().catch(null)
 })
 export type DsrSellerRequestView = z.output<typeof requestSchema>
 

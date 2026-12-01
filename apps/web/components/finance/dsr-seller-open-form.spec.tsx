@@ -4,7 +4,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-import { ApiError } from '@platform/api-client'
+import { ApiError, QueryKeys } from '@platform/api-client'
 import { DsrSellerLimits } from '@platform/core/domain'
 
 import { DsrSellerOpenForm } from './dsr-seller-open-form'
@@ -22,7 +22,13 @@ jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../lib/finance/use-purchase-provider', () => ({
   usePurchaseProvider: (storeId: string): unknown => mockUse(storeId)
 }))
-jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
+const mockErrorText = jest.fn((_error: unknown, _options?: unknown): string => 'generic-error')
+jest.mock('../../lib/use-error-text', () => ({
+  useErrorText:
+    () =>
+    (error: unknown, options?: unknown): string =>
+      mockErrorText(error, options)
+}))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn(), error: jest.fn() } }))
 jest.mock('next-intl', () => ({
   useTranslations: () =>
@@ -124,6 +130,56 @@ describe('the form that opens a request of a seller', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('generic-error')
     expect(screen.getByLabelText<HTMLInputElement>('documentNumber.label').value).toBe('')
     expect(document.body.textContent).not.toContain(NUMBER)
+  })
+
+  it.each([
+    [403, 'PERMISSION_DENIED'],
+    [404, 'RESOURCE_NOT_FOUND']
+  ])(
+    'keeps what was typed after a %s, which changed nothing and is fixed by asking again, and never shows it back',
+    async (status, code) => {
+      mockCreate.mockRejectedValueOnce(new ApiError(status, code, 'x', null, {}))
+      renderForm()
+      fill()
+      open()
+      expect((await screen.findByRole('alert')).textContent).toBe('generic-error')
+      expect(screen.getByLabelText<HTMLInputElement>('documentNumber.label').value).toBe(NUMBER)
+      expect(screen.getByLabelText<HTMLInputElement>('identityProof.label').value).toBe(PROOF)
+      expect(cached()).toBe(0)
+      // Said where a reader of the screen finds it, and in the field's place, not in a place of its own
+      expect(document.body.textContent).not.toContain(PROOF)
+    }
+  )
+
+  it('reads the permissions of the person again after a refusal for lack of one, so the buttons of the screen follow what they may do', async () => {
+    mockCreate.mockRejectedValueOnce(new ApiError(403, 'PERMISSION_DENIED', 'x', null, {}))
+    renderForm()
+    const refresh = jest.spyOn(client, 'invalidateQueries')
+    fill()
+    open()
+    await screen.findByRole('alert')
+    await waitFor(() => expect(refresh).toHaveBeenCalledWith({ queryKey: QueryKeys.session }))
+  })
+
+  it('says that the route asks for ALL its permissions, so the refusal is not read as one name with commas', async () => {
+    mockCreate.mockRejectedValueOnce(
+      new ApiError(403, 'PERMISSION_DENIED', 'x', null, { required: ['a:b', 'c:d'] })
+    )
+    renderForm()
+    fill()
+    open()
+    await screen.findByRole('alert')
+    expect(mockErrorText).toHaveBeenCalledWith(expect.any(ApiError), { allOf: true })
+  })
+
+  it('does not read them again for a refusal of another kind', async () => {
+    mockCreate.mockRejectedValueOnce(new ApiError(409, 'SELLER_INDEX_INCOMPLETE', 'x', null, {}))
+    renderForm()
+    const refresh = jest.spyOn(client, 'invalidateQueries')
+    fill()
+    open()
+    await screen.findByRole('alert')
+    expect(refresh).not.toHaveBeenCalledWith({ queryKey: QueryKeys.session })
   })
 
   it('names the rate limit in its own words', async () => {

@@ -35,7 +35,11 @@ export function StoreSwitcher({
       trigger={extra => (
         <Button
           variant="outline"
-          aria-label={t('switchStore')}
+          // The name of the button holds the words it shows (WCAG 2.5.3): whoever drives the screen by voice says what they see. With a store
+          // chosen it is "<store>: change store"; with none, the visible "Choose a store" is already the name.
+          aria-label={
+            current === undefined ? undefined : t('switchStoreNamed', { store: current.storeName })
+          }
           className="max-w-full min-w-0"
           {...extra}
         >

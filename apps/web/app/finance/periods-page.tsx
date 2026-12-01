@@ -12,6 +12,7 @@ import { ChainIncidentNotice } from '../../components/finance/chain-incident-not
 import { ClosePeriodDialog } from '../../components/finance/close-period-dialog'
 import { FinanceGate } from '../../components/finance/finance-gate'
 import { OpenPeriodDialog } from '../../components/finance/open-period-dialog'
+import { PeriodStatusBadge } from '../../components/finance/period-status-badge'
 import { PostingsPanel } from '../../components/finance/postings-panel'
 import { ReopenPeriodDialog } from '../../components/finance/reopen-period-dialog'
 import { useStore } from '../../components/providers/store-context'
@@ -122,9 +123,7 @@ function PeriodRow({
         </span>
       </span>
       <span className="flex flex-col items-start gap-0.5 sm:items-end">
-        <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-xs">
-          {closed ? t('status.closed') : t('status.open')}
-        </span>
+        <PeriodStatusBadge label={closed ? t('status.closed') : t('status.open')} />
         {closed && period.closedAt !== null ? (
           <span className="text-muted-foreground text-xs">
             {t('closedOn', {

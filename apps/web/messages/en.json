@@ -714,7 +714,7 @@
     "DSR_SELLER_REQUEST_OPEN": "A data request for that seller is already open",
     "DSR_SELLER_EXPORT_REQUIRED": "The data of the seller has not been exported yet: wait for the file before closing, or close saying nothing is handed over",
     "DSR_SELLER_SAME_PERSON": "The person who opened the request cannot approve or close it: someone else must",
-    "DSR_SELLER_EXPORT_NOT_READY": "The file of this request is not ready, or it has expired",
+    "DSR_SELLER_EXPORT_NOT_READY": "The file of this request is not available anymore: it may have expired or not been made yet. Check its state in the list.",
     "SELLER_INDEX_INCOMPLETE": "The index of the sellers is not complete yet. Some sellers are still being indexed or cannot be read: decide them first, then try again",
     "EXPORT_EMPTY": "There are no files to download",
     "REPORT_LIMIT_REACHED": "This store already has the maximum number of scheduled reports",
@@ -2220,6 +2220,7 @@
   },
   "shell": {
     "switchStore": "Switch store",
+    "switchStoreNamed": "{store}: switch store",
     "selectStore": "Select a store",
     "stores": "Stores",
     "manageStores": "Manage stores",
@@ -5556,7 +5557,8 @@
   },
   "permissionDenied": {
     "named": "You do not have the permission \"{permission}\" for this. Ask an administrator to give it to you.",
-    "oneOf": "You need one of these permissions for this: {permissions}. Ask an administrator to give you one."
+    "oneOf": "You need one of these permissions for this: {permissions}. Ask an administrator to give you one.",
+    "allOf": "You need all of these permissions for this: {permissions}. Ask an administrator to give you the ones you are missing."
   },
   "validation": {
     "check": "Check {field}.",
@@ -6751,7 +6753,41 @@
       "empty": "Everything was posted.",
       "failed": "The entries that could not be posted could not be read.",
       "more": "There are more. Fix these and the next ones will show.",
-      "event": "{kind} of {source}",
+      "event": "{kind} ({source} {ref})",
+      "kinds": {
+        "payment": "Payment of an order",
+        "sent": "Goods sent for an order",
+        "sale": "Sale",
+        "charges": "Carrier charges",
+        "remittance_confirm": "Remittance confirmed",
+        "remittance_void": "Remittance voided",
+        "cod_write_off": "Cash-on-delivery difference written off",
+        "return_restock": "Return received",
+        "order_return": "Order returned",
+        "return_refund": "Refund of a return",
+        "adjust": "Stock adjustment",
+        "guide_purchase": "Purchase of guides",
+        "guide_purchase_void": "Purchase of guides voided",
+        "transfer_write_off": "Transfer write-off",
+        "surplus_decision": "Decision on a remittance surplus",
+        "unknown": "Accounting event"
+      },
+      "sources": {
+        "order": "order",
+        "shipment": "shipment",
+        "remittance": "remittance",
+        "return": "return",
+        "inventory_movement": "stock movement",
+        "transfer_line": "transfer line",
+        "purchase_receipt": "purchase receipt",
+        "supplier_payment": "supplier payment",
+        "supplier_payment_return": "supplier payment return",
+        "carrier_guide_movement": "guide movement",
+        "cod_surplus_hold": "held surplus",
+        "finance_transaction": "transaction",
+        "manual": "manual entry",
+        "unknown": "unknown source"
+      },
       "attempts": "{count, plural, one {# attempt} other {# attempts}}",
       "retry": "Try again",
       "queued": "It will be posted again in a moment.",
@@ -8756,6 +8792,9 @@
         "provider": "Provider",
         "providerOption": "{id} ({country})",
         "contingency": "While the authority is down: {text}",
+        "contingencyByProvider": {
+          "simulator": "The simulator keeps the document queued and answers on a later attempt."
+        },
         "environment": "Environment",
         "environments": {
           "sandbox": "Test",
@@ -9217,6 +9256,11 @@
         },
         "moreFailed": "More could not be loaded.",
         "retry": "Retry",
+        "file": {
+          "preparing": "The file is made once a day: it will show up here when it is ready.",
+          "ready": "File available until {day}.",
+          "expired": "The file expired on {day}."
+        },
         "decisionReason": "Reason: {reason}"
       },
       "decision": {

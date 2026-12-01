@@ -5,10 +5,17 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import { ApiError, type FinancePostingView } from '@platform/api-client'
-import { FinanceLimits, FinancePostingFailureReason } from '@platform/core/domain'
+import {
+  FinanceEventKind,
+  FinanceLimits,
+  FinancePostingFailureReason,
+  FinanceSourceType
+} from '@platform/core/domain'
 
 import { createQueryClient } from '../../lib/query-client'
 import { toast } from '../../lib/toast'
+import en from '../../messages/en.json'
+import es from '../../messages/es.json'
 
 import { PostingsPanel } from './postings-panel'
 
@@ -39,7 +46,10 @@ jest.mock('next-intl', () => ({
     Object.assign(
       (key: string, values?: Record<string, unknown>) =>
         values === undefined ? key : `${key}:${JSON.stringify(values)}`,
-      { has: (key: string) => key.startsWith('reasons.') }
+      {
+        has: (key: string) =>
+          key.startsWith('reasons.') || key === 'kinds.sale' || key === 'sources.order'
+      }
     )
 }))
 
@@ -56,7 +66,10 @@ const view = (id: string, reason: string): FinancePostingView => ({
 })
 const REFUNDED = FinancePostingFailureReason.PAYMENT_REFUNDED as string
 const OTHER = FinancePostingFailureReason.ROLE_NOT_MAPPED as string
-const eventName = 'event:{"source":"order","kind":"sale"}'
+// The event is said in words of the page (kinds.*, sources.*), with the first characters of the source to tell two rows apart
+const eventOf = (id: string): string =>
+  `event:${JSON.stringify({ kind: 'kinds.sale', source: 'sources.order', ref: `o-${id}`.slice(0, 8) })}`
+const eventName = eventOf('f1')
 const dismissName = `dismiss.action:${JSON.stringify({ event: eventName })}`
 
 let client = createQueryClient()
@@ -91,6 +104,31 @@ describe('the list of postings the books could not make', () => {
     mockFetch.mockResolvedValue(listOf(view('f1', REFUNDED)))
     renderPanel()
     expect(await screen.findByText(`reasons.${REFUNDED}`)).toBeTruthy()
+  })
+
+  it('never shows the codes of the books: the event and its source are said in words, and a code it does not know is said generically', async () => {
+    mockFetch.mockResolvedValue(
+      listOf(view('f1', REFUNDED), {
+        ...view('f2', REFUNDED),
+        sourceType: 'order',
+        eventKind: 'order_delivered'
+      })
+    )
+    renderPanel()
+    await screen.findAllByRole('listitem')
+    expect(document.body.textContent).not.toContain('order_delivered')
+    expect(document.body.textContent).toContain('kinds.unknown')
+  })
+
+  it('tells each dismiss button apart for a reader of the screen: two failures of one kind have two names', async () => {
+    mockFetch.mockResolvedValue(listOf(view('f1', REFUNDED), view('f2', REFUNDED)))
+    renderPanel()
+    await screen.findAllByRole('listitem')
+    const names = screen
+      .getAllByRole('button', { name: /^dismiss\.action/ })
+      .map(button => button.getAttribute('aria-label'))
+    expect(names).toHaveLength(2)
+    expect(new Set(names).size).toBe(2)
   })
 
   it('offers to dismiss only the failure of a refunded payment', async () => {
@@ -190,5 +228,22 @@ describe('the list of postings the books could not make', () => {
     fireEvent.click(screen.getByRole('button', { name: 'submit' }))
     await screen.findByRole('alert')
     await waitFor(() => expect(cached()).toBe(0))
+  })
+})
+
+// A kind or a source the books can name must have its words in both languages, or the row would say "unknown" for a thing the page knows
+describe.each([
+  ['es', es],
+  ['en', en]
+] as const)('the words of the events in %s', (_locale, messages) => {
+  const postings = (messages as { finance: { postings: { kinds: object; sources: object } } })
+    .finance.postings
+  it('cover every kind of event and every kind of source of the books, and one generic fallback', () => {
+    for (const kind of Object.values(FinanceEventKind)) expect(postings.kinds).toHaveProperty(kind)
+    for (const source of Object.values(FinanceSourceType)) {
+      expect(postings.sources).toHaveProperty(source)
+    }
+    expect(postings.kinds).toHaveProperty('unknown')
+    expect(postings.sources).toHaveProperty('unknown')
   })
 })

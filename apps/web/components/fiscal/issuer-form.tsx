@@ -57,7 +57,12 @@ export function IssuerForm({
   const [refusal, setRefusal] = useState<string | null>(null)
   const [codes, setCodes] = useState<string[]>([])
   const provider = providers.find(candidate => candidate.id === draft.providerId)
-  const contingency = provider?.contingency ?? null
+  // What the provider does while the authority is down: the page's own words for that provider when it has some (the api sends them in one
+  // language only), else what the provider says. The form names no provider: the key is computed from its id.
+  const contingencyKey = `contingencyByProvider.${draft.providerId}`
+  const contingency = (t as unknown as { has: (key: string) => boolean }).has(contingencyKey)
+    ? (t as unknown as (key: string) => string)(contingencyKey)
+    : (provider?.contingency ?? null)
 
   const set = (changes: Partial<IssuerDraft>): void => {
     setDraft(current => ({ ...current, ...changes }))

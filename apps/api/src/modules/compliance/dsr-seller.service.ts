@@ -75,6 +75,8 @@ export interface DsrSellerRequestView {
   retainedRecordsSummary: DsrSellerRetainedSummary | null
   // The code of the last decision (a closed list, never text a person typed)
   notes: string | null
+  // The day the file of the request stands until; null while it is not made yet (the file is made by a daily job after the approval)
+  fileExpiresAt: string | null
 }
 
 // What a closed request says it kept, and why. The legal basis and the end of the retention are the reading of the project (an inference
@@ -109,7 +111,9 @@ const SELECT = {
   sellerIndexGaps: true,
   rejectionReason: true,
   retainedRecordsSummary: true,
-  notes: true
+  notes: true,
+  resultKey: true,
+  resultExpiresAt: true
 } as const
 
 type Row = Awaited<ReturnType<typeof readRow>>
@@ -139,7 +143,9 @@ function viewOf(row: Row): DsrSellerRequestView {
     indexGaps: row.sellerIndexGaps,
     rejectionReason: row.rejectionReason,
     retainedRecordsSummary: retained.success ? retained.data : null,
-    notes: row.notes
+    notes: row.notes,
+    // A date with no file under it says nothing: the file exists when its key does
+    fileExpiresAt: row.resultKey === null ? null : iso(row.resultExpiresAt)
   }
 }
 
