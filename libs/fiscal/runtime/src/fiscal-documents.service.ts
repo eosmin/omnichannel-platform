@@ -4494,16 +4494,20 @@ export class FiscalDocumentsService {
           documentType: true,
           externalNumber: true,
           providerData: true,
-          builtPayloadEncrypted: true,
-          voidClaimUntil: true
+          builtPayloadEncrypted: true
         },
         orderBy: { id: 'asc' },
         take: FiscalSweepLimits.RUN_PAGE_SIZE
       })
+      // A note whose invalidation is being sent now needs no notice: the lease is judged by the same comparison the claim uses
+      const sending = await this.heldVoidClaims(
+        tx,
+        organizationId,
+        notes.map(note => note.id)
+      )
       let told = 0
       for (const note of notes) {
-        // A note whose invalidation is being sent now needs no notice
-        if (note.voidClaimUntil !== null && note.voidClaimUntil.getTime() > now.getTime()) continue
+        if (sending.has(note.id)) continue
         if (
           this.announceNote(
             tx,
@@ -4558,10 +4562,7 @@ export class FiscalDocumentsService {
           { reason: FiscalConflictReasons.HAS_CREDIT_NOTES }
         )
       }
-      const held = await tx.$queryRaw<{ held: boolean }[]>`
-        SELECT (void_claim_until IS NOT NULL AND void_claim_until > now()) AS held
-        FROM fiscal_documents WHERE id = ${id} AND organization_id = ${organizationId}`
-      if (held[0]?.held === true) {
+      if ((await this.heldVoidClaims(tx, organizationId, [id])).has(id)) {
         throw new PlatformException(
           ErrorCodes.FISCAL_DOCUMENT_INVALID_TRANSITION,
           'another invalidation of this document is in progress',
@@ -4572,7 +4573,7 @@ export class FiscalDocumentsService {
       const leaseSeconds = FiscalLimits.VOID_CLAIM_LEASE_MS / 1000
       await tx.$executeRaw`
         UPDATE fiscal_documents
-        SET void_claim_key = ${key}, void_claim_until = now() + make_interval(secs => ${leaseSeconds})
+        SET void_claim_key = ${key}, void_claim_until = (now() AT TIME ZONE 'UTC') + make_interval(secs => ${leaseSeconds})
         WHERE id = ${id} AND organization_id = ${organizationId}`
       // The code and the moment of the event are fixed here, BEFORE anything is sent, and under the row lock: a retry reads them back. They
       // are reused while the event is the one the person is correcting: inside the 24 hours that run from the refusal the authority
@@ -4706,6 +4707,23 @@ export class FiscalDocumentsService {
         { reason: FiscalConflictReasons.BATCH_NOT_FINISHED }
       )
     }
+  }
+
+  // The documents (of the organization) whose invalidation holds a live lease. THE ONE place the lease is compared, and in UTC: `void_claim_until` is
+  // a `timestamp without time zone` that Prisma reads and writes in UTC, so SQL that wrote or compared it with a bare `now()` (the wall clock of the
+  // session) shifted it by the zone of the session, and the clock of the process (`Date.now()`) cannot be compared with such a value either. The
+  // writer of the lease (`claimVoid`) writes it with the same `now() AT TIME ZONE 'UTC'`.
+  private async heldVoidClaims(
+    tx: PrismaTransaction,
+    organizationId: string,
+    ids: string[]
+  ): Promise<Set<string>> {
+    if (ids.length === 0) return new Set()
+    const rows = await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM fiscal_documents
+      WHERE id = ANY(${ids}::text[]) AND organization_id = ${organizationId}
+        AND void_claim_until IS NOT NULL AND void_claim_until > (now() AT TIME ZONE 'UTC')`
+    return new Set(rows.map(row => row.id))
   }
 
   private async lock(tx: PrismaTransaction, organizationId: string, id: string) {

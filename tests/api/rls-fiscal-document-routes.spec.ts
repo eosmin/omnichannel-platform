@@ -42,6 +42,7 @@ import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { orderOf } from '../helpers/fiscal-order'
 import { type Actor, api, type TestAgent } from '../helpers/http'
 import { queueOf } from '../helpers/queue'
+import { pinSessionZone } from '../helpers/session-zone'
 
 type Client = TestAgent
 
@@ -129,7 +130,11 @@ describe('RLS phase 6 (F6-3): the fiscal routes of a person on a document of a s
   let onlyA2: Actor
   let agentInA2: Actor
 
+  let restoreZone: () => void = () => undefined
+
   beforeAll(async () => {
+    // Sessions outside UTC: the lease of an invalidation must not read the clock of the session
+    restoreZone = pinSessionZone()
     owner = ownerClient()
     guarded = new PrismaService({
       databaseUrl: connectionUrls().app,
@@ -190,6 +195,7 @@ describe('RLS phase 6 (F6-3): the fiscal routes of a person on a document of a s
     await app.close()
     await guarded.onModuleDestroy()
     await owner.$disconnect()
+    restoreZone()
   })
 
   // A failed assertion must not leave a spy or a count for the cases that follow
