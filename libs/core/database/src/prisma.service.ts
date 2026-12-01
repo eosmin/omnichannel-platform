@@ -11,6 +11,7 @@ import { Prisma, PrismaClient } from '../generated/client/client'
 import { policyTablesOfRawSql, sqlTextOfRawArgs } from './raw-sql-tables'
 import { REPLICA_ROLE_FACTS_SQL, replicaRoleProblem, type ReplicaRoleFacts } from './replica-role'
 import type { TenantContext } from './tenant-context'
+import { SESSION_ZONE_FACTS_SQL, sessionZoneProblem, type SessionZoneFacts } from './utc-session'
 
 export interface PrismaServiceOptions {
   databaseUrl: string
@@ -19,6 +20,9 @@ export interface PrismaServiceOptions {
   // The service refuses to start when the role of the replica could write on a server that is not a standby, or skips row level
   // security (replica-role.ts). Off for the suites that build their own replica database with the role of the api
   verifyReplicaRole?: boolean
+  // The service refuses to start when a session of the primary (or of the replica) is not in UTC (utc-session.ts): the columns of time have no zone,
+  // Prisma writes UTC, and SQL that compares them with now() reads them in the zone of the session. Off for the suites that run a session of their own
+  verifySessionTimeZone?: boolean
   poolSize?: number
   // Row-Level Security (Step 7.1): a query on a model that is not global (RlsGlobalModels), made outside a tenant transaction, a
   // read of the replica or a withoutTenantContext call, throws TenantContextRequiredError instead of answering no rows. The api
@@ -216,6 +220,9 @@ export async function inSavepoint<T>(
 
 // A tenant transaction holds a connection for its whole duration, so its limits are set above
 // Prisma's defaults on purpose and no external I/O (carriers, channels, S3, e-mail) runs inside it.
+// How many times the start asks for the zone of the session before it stops (see sessionZoneProblemOf)
+const SESSION_ZONE_ATTEMPTS = 3
+
 const TENANT_TRANSACTION: Required<TransactionOptions> = { maxWait: 5_000, timeout: 15_000 }
 
 // Its constructor takes plain options, which Nest cannot resolve as a token: register it with a
@@ -586,6 +593,25 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await this.base.$connect()
+    if (this.options.verifySessionTimeZone === true) {
+      // As below: Nest does not call onModuleDestroy when the start fails, so the pools opened above are closed here
+      try {
+        const problem = await this.sessionZoneProblemOf('DATABASE_URL', () =>
+          this.base.$primary().$queryRawUnsafe<SessionZoneFacts[]>(SESSION_ZONE_FACTS_SQL)
+        )
+        if (problem !== null) throw new Error(problem)
+        if (this.options.replicaUrl !== undefined) {
+          const replicaProblem = await this.sessionZoneProblemOf(
+            'DATABASE_REPLICA_URL (the replica)',
+            () => this.base.$replica().$queryRawUnsafe<SessionZoneFacts[]>(SESSION_ZONE_FACTS_SQL)
+          )
+          if (replicaProblem !== null) throw new Error(replicaProblem)
+        }
+      } catch (error) {
+        await this.base.$disconnect()
+        throw error
+      }
+    }
     if (this.options.replicaUrl !== undefined && this.options.verifyReplicaRole === true) {
       // Nest does not call onModuleDestroy when the start fails: the pools opened above are closed here
       try {
@@ -602,6 +628,22 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
         throw error
       }
     }
+  }
+
+  // The setting of a role reaches the connections opened AFTER the migration ran: behind a pooler the first query can land on a server connection
+  // that is older, so a session that is not in UTC is asked again (each ask may be answered by another connection) before it stops the start
+  private async sessionZoneProblemOf(
+    connection: string,
+    read: () => Promise<SessionZoneFacts[]>
+  ): Promise<string | null> {
+    let problem: string | null = null
+    for (let attempt = 1; attempt <= SESSION_ZONE_ATTEMPTS; attempt += 1) {
+      const [facts] = await read()
+      problem = sessionZoneProblem(connection, facts)
+      if (problem === null) return null
+      if (attempt < SESSION_ZONE_ATTEMPTS) await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    return problem
   }
 
   async onModuleDestroy(): Promise<void> {
