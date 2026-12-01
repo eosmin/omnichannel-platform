@@ -12,9 +12,11 @@ DECLARE
   docs bigint := 0;
 BEGIN
   IF to_regclass('public.fiscal_contingency_batches') IS NOT NULL THEN
+    EXECUTE 'LOCK TABLE public.fiscal_contingency_batches IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.fiscal_contingency_batches' INTO lots;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'batch_id' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.fiscal_documents IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE batch_id IS NOT NULL' INTO docs;
   END IF;
   IF lots > 0 OR docs > 0 THEN

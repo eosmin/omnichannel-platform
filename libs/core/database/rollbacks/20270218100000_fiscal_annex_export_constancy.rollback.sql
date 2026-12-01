@@ -10,9 +10,11 @@ DECLARE
   items bigint := 0;
 BEGIN
   IF to_regclass('public.fiscal_annex_exports') IS NOT NULL THEN
+    EXECUTE 'LOCK TABLE public.fiscal_annex_exports IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.fiscal_annex_exports' INTO exports;
   END IF;
   IF to_regclass('public.fiscal_annex_export_items') IS NOT NULL THEN
+    EXECUTE 'LOCK TABLE public.fiscal_annex_export_items IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.fiscal_annex_export_items' INTO items;
   END IF;
   IF exports > 0 OR items > 0 THEN

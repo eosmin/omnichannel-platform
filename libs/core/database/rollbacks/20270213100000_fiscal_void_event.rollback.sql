@@ -1,4 +1,5 @@
 -- GUARD: it REFUSES (RAISE EXCEPTION with the count) while rows exist that the rollback would lose or misread; a person decides about them first.
+-- ORDER: roll back 20270210100000 (the code of the event) after this script, and expect it to refuse while an accepted document holds a code.
 -- Rolls back 20270213100000_fiscal_void_event: drops the sealed event of the invalidation and gives the guard the form of 20270210100000.
 -- WHAT IS LOST: the signed event of every document voided since the migration (its signature and its content, sealed). The authority keeps the
 -- event and its seal, and the answer to the invalidation (`void_response`) stays; what cannot be rebuilt is the file the receiver is owed with
@@ -11,6 +12,7 @@ DECLARE
   held bigint := 0;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'void_event_encrypted' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.fiscal_documents IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE void_event_encrypted IS NOT NULL' INTO held;
     IF held > 0 THEN
       RAISE EXCEPTION 'the signed invalidation event of % fiscal document(s) exists: it is legal evidence and is not dropped by a rollback', held;

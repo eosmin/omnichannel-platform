@@ -8,7 +8,8 @@ DO $guard$
 DECLARE
   held bigint := 0;
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'void_event_code' AND NOT attisdropped) THEN
+  IF to_regclass('public.fiscal_documents') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'void_event_code' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.fiscal_documents IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE void_event_code IS NOT NULL OR void_event_at IS NOT NULL' INTO held;
     IF held > 0 THEN
       RAISE EXCEPTION 'the invalidation event code of % fiscal document(s) exists: it is not dropped by a rollback', held;

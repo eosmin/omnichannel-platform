@@ -14,12 +14,13 @@ DECLARE
   posted bigint := 0;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.orders') AND attname = 'exchange_credit_mode' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.orders IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.orders WHERE exchange_credit_mode = ''gross''' INTO gross;
     EXECUTE 'SELECT count(*) FROM public.orders o WHERE o.exchange_credit_mode = ''gross'' AND ('
          || 'EXISTS (SELECT 1 FROM public.journal_entries j WHERE j.idempotency_key = ''order:'' || o.id || '':sale'') '
          || 'OR EXISTS (SELECT 1 FROM public.fiscal_documents d WHERE d.order_id = o.id))' INTO posted;
     IF posted > 0 THEN
-      RAISE EXCEPTION '% replacement order(s) booked gross have a posted sale entry or fiscal document (% gross in all): reverse them by hand first', posted, gross;
+      RAISE EXCEPTION '% replacement order(s) booked gross have a posted sale entry or fiscal document (% gross in all): a reversal does not clear this: the person moves them out on purpose first (a decision, not a script)', posted, gross;
     END IF;
   END IF;
 END

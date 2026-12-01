@@ -10,9 +10,11 @@ DECLARE
   lines bigint := 0;
 BEGIN
   IF to_regclass('public.excluded_subject_purchases') IS NOT NULL THEN
+    EXECUTE 'LOCK TABLE public.excluded_subject_purchases IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.excluded_subject_purchases' INTO purchases;
   END IF;
   IF to_regclass('public.excluded_subject_purchase_lines') IS NOT NULL THEN
+    EXECUTE 'LOCK TABLE public.excluded_subject_purchase_lines IN SHARE ROW EXCLUSIVE MODE';
     EXECUTE 'SELECT count(*) FROM public.excluded_subject_purchase_lines' INTO lines;
   END IF;
   IF purchases > 0 OR lines > 0 THEN
