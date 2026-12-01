@@ -247,7 +247,7 @@ describe('four tables written by one code path: what an application role can do'
       expect(await counts()).toEqual([0, 0, 0])
     })
 
-    // The two tables that a store restricts are not removed by it: the delete of a store that holds one is refused by the foreign key (23503), and
+    // The two tables that a store restricts are not removed by it: the delete of a store that holds one is refused by the foreign key (23001 or 23503, as the server's major version names a RESTRICT), and
     // the answer is the same with the REVOKE as before it, so the guard of the service that lists a store's tables stays the one that explains it.
     it('keeps refusing, by the foreign key, to remove a store that holds a reception batch', async () => {
       const store = (await ensureStore(owner, organizationId, `${prefix}-store-held`)).id
@@ -255,10 +255,14 @@ describe('four tables written by one code path: what an application role can do'
         VALUES (${randomUUID()}, ${store}, ${randomUUID()})`
       const application = await connect(urls.app)
       await enter(application, store, organizationId)
-      await expect(
-        application.query('DELETE FROM stores WHERE id = $1', [store])
-      ).rejects.toMatchObject({ code: '23503' })
+      // The code of a RESTRICT differs between major versions of Postgres (23001 on some, 23503 on others); the constraint that refuses is the same
+      const refused = await application.query('DELETE FROM stores WHERE id = $1', [store]).then(
+        () => null,
+        (error: unknown) => error as { code?: string; constraint?: string }
+      )
       await application.query('ROLLBACK')
+      expect(refused?.constraint).toBe('return_reception_batches_store_id_fkey')
+      expect(['23001', '23503']).toContain(refused?.code)
     })
   })
 
