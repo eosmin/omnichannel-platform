@@ -33,6 +33,7 @@ import { createWebhook } from '../builders/webhook'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed, withoutBoundCheck } from '../helpers/sealed-fixture'
 import { onWorkerDatabase, createGuardedWorkerPrisma } from '../helpers/worker-db'
 
 // The re-seal of the sealed credentials outside the fiscal area after a rotation of CREDENTIALS_ENCRYPTION_KEY (Step 7.3-S11c), against the
@@ -129,27 +130,27 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
     const bytes = (b: Uint8Array): Uint8Array<ArrayBuffer> => new Uint8Array(b)
     await owner.webhook.update({
       where: { id: ids.webhook },
-      data: { secret: bytes(oldCipher.seal({ secret: SECRET })) }
+      data: { secret: bytes(oldCipher.seal({ secret: SECRET }, webhookAad)) }
     })
     await owner.channelConnection.update({
       where: { id: ids.connection },
-      data: { credentials: bytes(oldCipher.seal({ token: SECRET })) }
+      data: { credentials: bytes(oldCipher.seal({ token: SECRET }, connectionAad)) }
     })
     await owner.carrierConnection.update({
       where: { id: ids.carrier },
       data: {
         // The courier of the store has no credentials; a connection that has them is of a carrier that is called
         carrierId: `${prefix}-carrier`,
-        credentials: bytes(oldCipher.seal({ apiKey: SECRET })),
-        webhookSecret: bytes(oldCipher.seal({ secret: SECRET }))
+        credentials: bytes(oldCipher.seal({ apiKey: SECRET }, carrierAad)),
+        webhookSecret: bytes(oldCipher.seal({ secret: SECRET }, carrierWebhookAad))
       }
     })
     await owner.pluginInstallation.update({
       where: { id: ids.installation },
       data: {
-        webhookSecret: bytes(oldCipher.seal({ secret: SECRET })),
-        commandSecret: bytes(oldCipher.seal({ secret: SECRET })),
-        commandSecretPrevious: bytes(oldCipher.seal({ secret: SECRET }))
+        webhookSecret: bytes(oldCipher.seal({ secret: SECRET }, pluginWebhookAad)),
+        commandSecret: bytes(oldCipher.seal({ secret: SECRET }, commandAad)),
+        commandSecretPrevious: bytes(oldCipher.seal({ secret: SECRET }, commandAad))
       }
     })
     await owner.invitation.update({
@@ -170,23 +171,32 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
   // The same nine columns in the OTHER organization, sealed with the old key: a run for the first one must never touch them
   async function sealOtherOrganizationWithOldKey(): Promise<Record<string, Uint8Array | null>> {
     const bytes = (b: Uint8Array): Uint8Array<ArrayBuffer> => new Uint8Array(b)
-    const sealed = (): Uint8Array<ArrayBuffer> => bytes(oldCipher.seal({ secret: SECRET }))
-    await owner.webhook.update({ where: { id: ids.otherWebhook }, data: { secret: sealed() } })
+    const b = ctx.storeB.id
+    const sealed = (aad: string): Uint8Array<ArrayBuffer> =>
+      bytes(oldCipher.seal({ secret: SECRET }, aad))
+    await owner.webhook.update({
+      where: { id: ids.otherWebhook },
+      data: { secret: sealed(sealedAad(SealedPurposes.WEBHOOK_SECRET, b, ids.otherWebhook)) }
+    })
     await owner.channelConnection.update({
       where: { id: ids.otherConnection },
-      data: { credentials: sealed() }
+      data: { credentials: sealed(channelCredentialsAad(b, ids.otherConnection)) }
     })
     await owner.carrierConnection.update({
       where: { id: ids.otherCarrier },
       data: {
         carrierId: `${prefix}-carrier-b`,
-        credentials: sealed(),
-        webhookSecret: sealed()
+        credentials: sealed(carrierCredentialsAad(b, ids.otherCarrier)),
+        webhookSecret: sealed(carrierWebhookSecretAad(b, ids.otherCarrier))
       }
     })
     await owner.pluginInstallation.update({
       where: { id: ids.otherInstallation },
-      data: { webhookSecret: sealed(), commandSecret: sealed(), commandSecretPrevious: sealed() }
+      data: {
+        webhookSecret: sealed(pluginWebhookSecretAad(b, ids.otherInstallation)),
+        commandSecret: sealed(pluginCommandSecretAad(b, ids.otherInstallation)),
+        commandSecretPrevious: sealed(pluginCommandSecretAad(b, ids.otherInstallation))
+      }
     })
     await owner.invitation.update({
       where: { id: ids.otherInvitation },
@@ -352,10 +362,10 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
 
   it('leaves a value that opens with neither key byte for byte as it was, counts it by code, and still seals the rest', async () => {
     await sealAllWithOldKey()
-    const foreign = new Uint8Array(stranger.seal({ secret: SECRET }))
+    const foreign = new Uint8Array(stranger.seal({ secret: SECRET }, webhookAad))
     await owner.webhook.update({ where: { id: ids.webhook }, data: { secret: foreign } })
-    // A value that is not even shaped like a sealed one
-    const damaged = Buffer.from('not-a-sealed-secret')
+    // A value that is not even shaped like a sealed one (too short to be; the column only asks for the format byte)
+    const damaged = unopenableSealed('not-a-sealed-secret')
     await owner.carrierConnection.update({
       where: { id: ids.carrier },
       data: { webhookSecret: new Uint8Array(damaged) }
@@ -434,79 +444,123 @@ describe('The re-seal of the sealed credentials after a rotation of the key', ()
       })
     })
 
-    it('binds a webhook secret written before the binding, once, to its store and row; a second run opens and writes nothing; another organization is untouched', async () => {
+    // PR 4: the columns refuse format 1 in the database. A value written BEFORE the binding is planted with the CHECK of its column off; after the
+    // sweep the value is format 2 and the CHECK validates again (without the sweep the VALIDATE fails: that is the proof)
+    const WEBHOOKS = { table: 'webhooks', column: 'secret', nullable: false }
+    const CONNECTIONS = { table: 'channel_connections', column: 'credentials', nullable: false }
+
+    it('binds a webhook secret written before the binding, once, to its store and row; the CHECK validates after; a second run opens and writes nothing; another organization is untouched', async () => {
+      const otherBefore = await owner.webhook.findUniqueOrThrow({ where: { id: ids.otherWebhook } })
+      await withoutBoundCheck(owner, WEBHOOKS, async () => {
+        await owner.webhook.update({
+          where: { id: ids.webhook },
+          data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET })) }
+        })
+
+        const first = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+
+        expect(first).toMatchObject({ enabled: true, failed: {}, truncated: false })
+        expect(first.resealed).toBeGreaterThanOrEqual(1)
+        const row = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
+        expect((row.secret as Uint8Array)[0]).toBe(2)
+        expect(newCipher.open(row.secret as Uint8Array, webhookAad)).toEqual({ secret: SECRET })
+        expect(() => newCipher.open(row.secret as Uint8Array)).toThrow()
+        expect(first.pendingBinding).toEqual({})
+
+        audited.length = 0
+        const second = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+        expect(second).toMatchObject({ resealed: 0, conflicts: 0, failed: {} })
+        expect(audited).toEqual([])
+        const again = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
+        expect(sameBytes(again.secret, row.secret)).toBe(true)
+        const otherAfter = await owner.webhook.findUniqueOrThrow({
+          where: { id: ids.otherWebhook }
+        })
+        expect(sameBytes(otherAfter.secret, otherBefore.secret)).toBe(true)
+      })
+    })
+
+    it('fails the VALIDATE of the CHECK while a value of format 1 is left (the sweep did not run)', async () => {
+      await expect(
+        withoutBoundCheck(owner, WEBHOOKS, async () => {
+          await owner.webhook.update({
+            where: { id: ids.webhook },
+            data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET })) }
+          })
+        })
+      ).rejects.toThrow()
+      // The guard is back on (NOT VALID still refuses what is written from now on) and the row is put right for the next cases
+      await expect(
+        owner.webhook.update({
+          where: { id: ids.webhook },
+          data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET })) }
+        })
+      ).rejects.toThrow()
       await owner.webhook.update({
         where: { id: ids.webhook },
-        data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET })) }
+        data: { secret: new Uint8Array(newCipher.seal({ secret: SECRET }, webhookAad)) }
       })
-      const otherBefore = await owner.webhook.findUniqueOrThrow({ where: { id: ids.otherWebhook } })
-
-      const first = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
-
-      expect(first).toMatchObject({ enabled: true, failed: {}, truncated: false })
-      expect(first.resealed).toBeGreaterThanOrEqual(1)
-      const row = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
-      expect((row.secret as Uint8Array)[0]).toBe(2)
-      expect(newCipher.open(row.secret as Uint8Array, webhookAad)).toEqual({ secret: SECRET })
-      expect(() => newCipher.open(row.secret as Uint8Array)).toThrow()
-      // The sweep with no previous key never touches the columns that are not bound yet
-      expect(first.pendingBinding).toEqual({})
-
-      audited.length = 0
-      const second = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
-      expect(second).toMatchObject({ resealed: 0, conflicts: 0, failed: {} })
-      expect(audited).toEqual([])
-      const again = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
-      expect(
-        Buffer.from(again.secret as Uint8Array).equals(Buffer.from(row.secret as Uint8Array))
-      ).toBe(true)
-      const otherAfter = await owner.webhook.findUniqueOrThrow({ where: { id: ids.otherWebhook } })
-      expect(
-        Buffer.from(otherAfter.secret as Uint8Array).equals(
-          Buffer.from(otherBefore.secret as Uint8Array)
-        )
-      ).toBe(true)
     })
 
     it('binds the credentials of a channel connection written before the binding, to its store and row, and the copy in another connection does not open', async () => {
-      await owner.channelConnection.update({
-        where: { id: ids.connection },
-        data: { credentials: new Uint8Array(newCipher.seal({ token: SECRET })) }
-      })
+      await withoutBoundCheck(owner, CONNECTIONS, async () => {
+        await owner.channelConnection.update({
+          where: { id: ids.connection },
+          data: { credentials: new Uint8Array(newCipher.seal({ token: SECRET })) }
+        })
 
-      const report = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+        const report = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
 
-      expect(report.failed).toEqual({})
-      const row = await owner.channelConnection.findUniqueOrThrow({ where: { id: ids.connection } })
-      expect((row.credentials as Uint8Array)[0]).toBe(2)
-      expect(newCipher.open(row.credentials as Uint8Array, connectionAad)).toEqual({
-        token: SECRET
+        expect(report.failed).toEqual({})
+        const row = await owner.channelConnection.findUniqueOrThrow({
+          where: { id: ids.connection }
+        })
+        expect((row.credentials as Uint8Array)[0]).toBe(2)
+        expect(newCipher.open(row.credentials as Uint8Array, connectionAad)).toEqual({
+          token: SECRET
+        })
+        expect(() =>
+          newCipher.open(
+            row.credentials as Uint8Array,
+            channelCredentialsAad(ctx.storeB.id, ids.otherConnection)
+          )
+        ).toThrow()
       })
-      // Copied into the connection of another store, it does not open there
-      expect(() =>
-        newCipher.open(
-          row.credentials as Uint8Array,
-          channelCredentialsAad(ctx.storeB.id, ids.otherConnection)
-        )
-      ).toThrow()
     })
 
-    it('leaves a secret that no key opens byte for byte as it was and counts it as pending, by column, without opening what is bound', async () => {
+    it('leaves a secret that no key opens byte for byte as it was and counts it as pending, by column, and the CHECK stays unvalidated while it is there', async () => {
       const foreign = new Uint8Array(stranger.seal({ secret: SECRET }))
-      await owner.webhook.update({ where: { id: ids.webhook }, data: { secret: foreign } })
+      let validated = true
+      let checked = false
+      try {
+        await withoutBoundCheck(owner, WEBHOOKS, async () => {
+          await owner.webhook.update({ where: { id: ids.webhook }, data: { secret: foreign } })
 
-      const report = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
+          const report = await service(newCipher).run(ctx.orgA.id, unitOf(ctx.orgA.id), bindOnly)
 
-      expect(report.failed).toEqual({ [DecryptionFailure.KEY_MISMATCH]: 1 })
-      expect(report.pendingBinding).toEqual({ [SealedTargetIds.WEBHOOK_SECRET]: 1 })
-      const row = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
-      expect(Buffer.from(row.secret as Uint8Array).equals(Buffer.from(foreign))).toBe(true)
+          expect(report.failed).toEqual({ [DecryptionFailure.KEY_MISMATCH]: 1 })
+          expect(report.pendingBinding).toEqual({ [SealedTargetIds.WEBHOOK_SECRET]: 1 })
+          const row = await owner.webhook.findUniqueOrThrow({ where: { id: ids.webhook } })
+          expect(Buffer.from(row.secret as Uint8Array).equals(Buffer.from(foreign))).toBe(true)
+          checked = true
+        })
+      } catch {
+        // The VALIDATE refuses a column that still holds a format 1 value: exactly what the count of the migration is for
+        validated = false
+      }
+      // The expectations of the case ran (a failed one would have thrown before `checked`), and only the VALIDATE failed
+      expect(checked).toBe(true)
+      expect(validated).toBe(false)
+      await owner.webhook.update({
+        where: { id: ids.webhook },
+        data: { secret: new Uint8Array(stranger.seal({ secret: SECRET }, webhookAad)) }
+      })
     })
   })
 
   it('a row that changes between the read and the swap is a conflict, the change is kept, and the next run picks the row up', async () => {
     await sealAllWithOldKey()
-    const changed = new Uint8Array(oldCipher.seal({ token: 'changed-by-a-person' }))
+    const changed = new Uint8Array(oldCipher.seal({ token: 'changed-by-a-person' }, connectionAad))
     let calls = 0
     // The second unit is the swap of the first value (the credentials of the connection): somebody saves the row just before it
     const racing: CredentialsResealUnit = async work => {

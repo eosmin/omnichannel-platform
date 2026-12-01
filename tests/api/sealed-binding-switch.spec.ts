@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common'
 
 import { ApiRoutes } from '@platform/core/api'
-import { CredentialCipher, SealedPurposes, sealedAad } from '@platform/core/crypto'
+import { CredentialCipher, REFUSE_FORMAT_1, SealedPurposes, sealedAad } from '@platform/core/crypto'
 import type { OwnerClient } from '@platform/core/database-testing'
 import { Events } from '@platform/core/events'
 
@@ -14,10 +14,11 @@ const OK = 200
 const CREATED = 201
 const PUBLIC_URL = 'https://8.8.8.8/hooks/switch'
 
-// The switch of the binding is OFF (Step 7.3-S18, SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1 with no data to
-// check, so a replica of the build before can still open it and the build can be rolled out in any order. The suites of the bound path
-// (the others) run with the switch on.
-describe('The api with the switch of the binding off', () => {
+// The switch of the binding is OFF (Step 7.3-S18, SEALED_BINDING_ENABLED), and since PR 4 it only turns the nightly sweep off: what the api writes is
+// ALWAYS bound to its row (format 2), because the readers refuse format 1 and the database refuses it. This proves that an api that runs with the
+// switch off still opens, with the refusal on, what it wrote (an app that cannot read what it writes). The suites of the other
+// paths run with the switch on.
+describe('The api with the switch of the binding off writes bound, and opens what it wrote', () => {
   const prefix = newRunPrefix()
   let app: INestApplication
   let owner: OwnerClient
@@ -43,7 +44,8 @@ describe('The api with the switch of the binding off', () => {
 
   const asAdmin = () => api(app, ctx.adminA, ctx.storeA)
 
-  it('writes the secret of a new webhook, and a rotated one, without data (format 1), which opens with the data or without them', async () => {
+  it('writes the secret of a new webhook, and a rotated one, bound to the row (format 2), which opens with the refusal on and only with its data', async () => {
+    expect(cipher.bindingEnabled).toBe(false)
     const made = await asAdmin()
       .post(ApiRoutes.settings.webhooks)
       .send({ url: PUBLIC_URL, events: [Events.ORDER_CREATED] })
@@ -52,14 +54,14 @@ describe('The api with the switch of the binding off', () => {
     const aad = sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeA.id, id)
 
     const row = await owner.webhook.findUniqueOrThrow({ where: { id } })
-    expect((row.secret as Uint8Array)[0]).toBe(1)
-    expect(cipher.open(row.secret, aad)).toEqual({ secret })
-    expect(cipher.open(row.secret)).toEqual({ secret })
+    expect((row.secret as Uint8Array)[0]).toBe(2)
+    expect(cipher.open(row.secret, aad, REFUSE_FORMAT_1)).toEqual({ secret })
+    expect(() => cipher.open(row.secret)).toThrow()
 
     const rotated = await asAdmin().post(ApiRoutes.settings.webhookSecret(id)).expect(OK)
     const after = await owner.webhook.findUniqueOrThrow({ where: { id } })
-    expect((after.secret as Uint8Array)[0]).toBe(1)
-    expect(cipher.open(after.secret)).toEqual({
+    expect((after.secret as Uint8Array)[0]).toBe(2)
+    expect(cipher.open(after.secret, aad, REFUSE_FORMAT_1)).toEqual({
       secret: (rotated.body as { secret: string }).secret
     })
   })

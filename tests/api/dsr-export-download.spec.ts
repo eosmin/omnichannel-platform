@@ -38,8 +38,7 @@ const BAD_REQUEST = 400
 const ON: DsrConfig = {
   enabled: true,
   hashKey: 'h'.repeat(64),
-  encryptionKeyHex: 'a'.repeat(64),
-  bindSealed: false
+  encryptionKeyHex: 'a'.repeat(64)
 }
 
 interface ErrorBody {

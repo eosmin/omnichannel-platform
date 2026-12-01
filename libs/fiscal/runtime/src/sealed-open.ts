@@ -1,6 +1,11 @@
 import type { PinoLogger } from 'nestjs-pino'
 
-import { type CredentialCipher, DecryptionError, failureOf } from '@platform/core/crypto'
+import {
+  type CredentialCipher,
+  DecryptionError,
+  failureOf,
+  REFUSE_FORMAT_1
+} from '@platform/core/crypto'
 import { SealedOpenLog, SealedValueKind } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
 
@@ -75,7 +80,7 @@ export function openSealed(
   }
   try {
     // The rotation window: a value not sealed again yet still opens (with the previous key, when the deployment holds one)
-    return cipher.openRotating(sealed, aad).credentials
+    return cipher.openRotating(sealed, aad, REFUSE_FORMAT_1).credentials
   } catch (error) {
     const failure = failureOf(error)
     if (!quiet && firstInWindow(JSON.stringify([what, failure, ref]), Date.now())) {

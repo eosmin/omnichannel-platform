@@ -17,6 +17,7 @@ import {
   pluginCommandSecretAad,
   pluginWebhookSecretAad,
   SealedPurposes,
+  ACCEPT_FORMAT_1,
   sealedAad,
   SealedWith,
   channelCredentialsAad
@@ -84,9 +85,6 @@ interface Target {
   format: SealedFormat
   // Whether the column is bound to its row: every row `read` returns carries its `aad`
   bound: boolean
-  // Whether binding what is STORED waits for `SEALED_BINDING_ENABLED` (a column whose writers were bound in this step: a worker of the build
-  // before cannot open the result). The columns bound by earlier steps (the outbox of the invitations, the password of an export) do not wait.
-  switched: boolean
   read(organizationId: string, after: string | undefined, take: number): Promise<SealedRow[]>
   // Compare-and-swap: true only when the row still held the old bytes (they are in the WHERE) and the organization is the row's
   swap(organizationId: string, row: SealedRow, next: Uint8Array<ArrayBuffer>): Promise<boolean>
@@ -259,29 +257,27 @@ export class CredentialsResealService {
     row: SealedRow,
     bindingOnly: boolean
   ): Promise<CredentialsResealOutcome> {
-    // What opens the value: its data, where its column has them (a value stored without them opens with them given)
+    // What opens the value: its data, where its column has them (a value stored without them opens with them given: what the sweep binds)
     const stored = row.aad
-    // What it is sealed with again: the same data, except that a value stored without them stays so while the switch of the binding is off (it
-    // is sealed again with the current key, nothing more: a worker of the build before could not open a bound one)
-    const bindsNow = !target.switched || this.bindStored
-    const aad = bindsNow || isBoundSealed(row.sealed) ? stored : undefined
-    // Current means: sealed with the current key AND, where its column is bound, with its data. A value that carries no data is sealed again
-    // (with the same key) so that it gets it
-    const bound = stored === undefined || isBoundSealed(row.sealed) || !bindsNow
+    // What it is sealed with again: always the same data (PR 4: a bound column refuses format 1, so a re-seal never writes it)
+    const aad = stored
+    // Current means: sealed with the current key AND, where its column is bound, with its data
+    const bound = stored === undefined || isBoundSealed(row.sealed)
     // The sweep of the binding does not even open a value that is bound already
     if (bindingOnly && bound) return CredentialsResealOutcome.CURRENT
     let next: Uint8Array<ArrayBuffer>
     if (target.format === SealedFormats.TEXT) {
-      const opened = this.cipher.openTextRotating(row.sealed, stored)
+      const opened = this.cipher.openTextRotating(row.sealed, stored, ACCEPT_FORMAT_1)
       if (opened.sealedWith === SealedWith.CURRENT && bound) return CredentialsResealOutcome.CURRENT
       next = this.cipher.sealText(opened.text, aad)
       // What was sealed again must open, with the current key alone, to the very same text (before the write)
-      if (this.cipher.openText(next, aad) !== opened.text) throw new ResealMismatchError()
+      if (this.cipher.openText(next, aad, ACCEPT_FORMAT_1) !== opened.text)
+        throw new ResealMismatchError()
     } else {
-      const opened = this.cipher.openRotating(row.sealed, stored)
+      const opened = this.cipher.openRotating(row.sealed, stored, ACCEPT_FORMAT_1)
       if (opened.sealedWith === SealedWith.CURRENT && bound) return CredentialsResealOutcome.CURRENT
       next = this.cipher.seal(opened.credentials, aad)
-      if (!isDeepStrictEqual(this.cipher.open(next, aad), opened.credentials)) {
+      if (!isDeepStrictEqual(this.cipher.open(next, aad, ACCEPT_FORMAT_1), opened.credentials)) {
         throw new ResealMismatchError()
       }
     }
@@ -298,7 +294,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.CHANNEL_CONNECTION,
         format: SealedFormats.JSON,
         bound: true,
-        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().channelConnection.findMany({
@@ -326,7 +321,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.CARRIER_CONNECTION,
         format: SealedFormats.JSON,
         bound: true,
-        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().carrierConnection.findMany({
@@ -353,7 +347,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.CARRIER_CONNECTION,
         format: SealedFormats.JSON,
         bound: true,
-        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().carrierConnection.findMany({
@@ -386,7 +379,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.WEBHOOK,
         format: SealedFormats.JSON,
         bound: true,
-        switched: true,
         read: async (organizationId, cursor, take) =>
           (
             await client().webhook.findMany({
@@ -421,7 +413,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.INVITATION,
         format: SealedFormats.JSON,
         bound: true,
-        switched: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().invitation.findMany({
@@ -456,7 +447,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.DATA_SUBJECT_REQUEST,
         format: SealedFormats.TEXT,
         bound: false,
-        switched: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().dataSubjectRequest.findMany({
@@ -482,7 +472,6 @@ export class CredentialsResealService {
         resourceType: SealedResourceTypes.DATA_SUBJECT_REQUEST,
         format: SealedFormats.TEXT,
         bound: true,
-        switched: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().dataSubjectRequest.findMany({
@@ -511,7 +500,6 @@ export class CredentialsResealService {
         format: SealedFormats.JSON,
         // Bound to its request from the first write (nothing is stored without the data), so there is nothing to wait for
         bound: true,
-        switched: false,
         read: async (organizationId, cursor, take) =>
           (
             await client().dataSubjectRequest.findMany({
@@ -557,7 +545,6 @@ export class CredentialsResealService {
       resourceType: SealedResourceTypes.PLUGIN_INSTALLATION,
       format: SealedFormats.JSON,
       bound: true,
-      switched: true,
       read: async (organizationId, cursor, take) => {
         const rows = await client().pluginInstallation.findMany({
           where: {

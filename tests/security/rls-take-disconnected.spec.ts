@@ -14,6 +14,7 @@ import {
 } from '@platform/core/domain'
 
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 // rls_take_disconnected_connection (migration 20270122100000): the one write of the api that crosses stores. A store that connects
 // an account another store let go renames the key (plugin, connection id) of that store's DISCONNECTED row so that it can have it.
@@ -65,7 +66,7 @@ describe('rls_take_disconnected_connection', () => {
           pluginId,
           connectionId: holder.connectionId,
           displayName: 'Account',
-          credentials: Buffer.from('ciphertext-never-readable'),
+          credentials: unopenableSealed('ciphertext-never-readable'),
           installationId: installationA
         }
       })

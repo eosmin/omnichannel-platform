@@ -59,9 +59,9 @@ describe('SellerIndexSweeper (the seller is opened with its data)', () => {
     }
   })
 
-  it('still indexes a seller stored without the data (the window of the transition)', async () => {
+  it('does not index a seller stored without the data: the column holds none any more (PR 4)', async () => {
     const { instance, queryRaw } = sweeper(bound)
-    await instance.index('org-1', row(new Uint8Array(plain.seal(seller))))
-    expect(queryRaw).toHaveBeenCalledTimes(1)
+    await expect(instance.index('org-1', row(new Uint8Array(plain.seal(seller))))).rejects.toThrow()
+    expect(queryRaw).not.toHaveBeenCalled()
   })
 })

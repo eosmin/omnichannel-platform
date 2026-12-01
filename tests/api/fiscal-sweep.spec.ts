@@ -49,6 +49,7 @@ import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { CapturedQueue } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 const OK = 200
@@ -724,7 +725,7 @@ describe('The check of the fiscal documents', () => {
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('x'),
+          receiverEncrypted: unopenableSealed('x'),
           totalCents: 1,
           taxCents: 0
         }
@@ -756,7 +757,7 @@ describe('The check of the fiscal documents', () => {
           environment: 'sandbox',
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('x'),
+          receiverEncrypted: unopenableSealed('x'),
           totalCents: 1,
           taxCents: 0
         }

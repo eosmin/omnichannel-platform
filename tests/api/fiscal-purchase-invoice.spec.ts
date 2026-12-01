@@ -24,6 +24,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { createActor, seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { type Actor, api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 const OK = 200
 const CREATED = 201
@@ -552,7 +553,7 @@ describe('The invoice of an excluded subject, made from a purchase record (D20c)
       environment: 'sandbox',
       issuerSnapshot: {},
       linesSnapshot: { lines: [] },
-      receiverEncrypted: Buffer.from('fixture'),
+      receiverEncrypted: unopenableSealed('fixture'),
       totalCents: 1,
       taxCents: 0,
       ...extra

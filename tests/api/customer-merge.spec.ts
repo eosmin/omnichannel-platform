@@ -11,6 +11,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 interface ErrorBody {
   error: { code: string; metadata?: Record<string, unknown> }
@@ -231,7 +232,7 @@ describe('Merging customers', () => {
   describe('the sealed fiscal data of a customer (one row per customer)', () => {
     const sealedRow = (customerId: string, label: string) =>
       owner.customerFiscalData.create({
-        data: { storeId: storeId(), customerId, dataEncrypted: Buffer.from(`sealed-${label}`) }
+        data: { storeId: storeId(), customerId, dataEncrypted: unopenableSealed(`sealed-${label}`) }
       })
     const owners = async (...ids: string[]) =>
       Object.fromEntries(
@@ -293,7 +294,7 @@ describe('Merging customers', () => {
         data: {
           storeId: ctx.storeB.id,
           customerId: stranger.id,
-          dataEncrypted: Buffer.from('sealed-other-store')
+          dataEncrypted: unopenableSealed('sealed-other-store')
         }
       })
       expect((await merge(s.survivor.id, s.absorbed.id)).status).toBe(OK)
@@ -314,7 +315,7 @@ describe('Merging customers', () => {
         data: {
           storeId: ctx.storeB.id,
           customerId: stranger.id,
-          dataEncrypted: Buffer.from('sealed-other-store')
+          dataEncrypted: unopenableSealed('sealed-other-store')
         }
       })
       const refused = await merge(s.survivor.id, stranger.id)

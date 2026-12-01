@@ -7,7 +7,7 @@ import type { Queue } from 'bullmq'
 import { PinoLogger } from 'nestjs-pino'
 import { z } from 'zod'
 
-import { carrierWebhookSecretAad, CredentialCipher } from '@platform/core/crypto'
+import { carrierWebhookSecretAad, CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { contextOf, PrismaService, resolveCarrierConnection } from '@platform/core/database'
 import {
   CarrierCapability,
@@ -208,8 +208,11 @@ export class CarrierWebhookService {
     }
     try {
       const opened = secretSchema.parse(
-        this.cipher.openRotating(row.webhookSecret, carrierWebhookSecretAad(row.storeId, row.id))
-          .credentials
+        this.cipher.openRotating(
+          row.webhookSecret,
+          carrierWebhookSecretAad(row.storeId, row.id),
+          REFUSE_FORMAT_1
+        ).credentials
       )
       return {
         connection: { id: row.id, storeId: row.storeId, carrierId: row.carrierId },

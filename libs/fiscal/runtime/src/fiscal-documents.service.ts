@@ -12,7 +12,8 @@ import {
   fiscalDocumentPayloadAad,
   fiscalDocumentReceiverAad,
   fiscalDocumentVoidEventAad,
-  fiscalIssuerCredentialsAad
+  fiscalIssuerCredentialsAad,
+  REFUSE_FORMAT_1
 } from '@platform/core/crypto'
 import {
   inSavepoint,
@@ -784,7 +785,8 @@ export class FiscalDocumentsService {
     try {
       const { documentNumber, name } = this.cipher.openRotating(
         sealed,
-        excludedSubjectSellerAad(organizationId, purchaseId)
+        excludedSubjectSellerAad(organizationId, purchaseId),
+        REFUSE_FORMAT_1
       ).credentials
       if (typeof documentNumber === 'string' && typeof name === 'string') {
         return { documentNumber, name }

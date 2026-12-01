@@ -1,6 +1,7 @@
 // Fails when a call seals a value without its associated data, or opens one without it, in a place that did not before (Step 7.3-S18). What exists
 // is frozen in two baselines (scripts/sealed-aad-baseline.json for the seals, scripts/sealed-aad-readers-baseline.json for the readers), which can
 // only shrink: as a call is bound, run with --update-down to lower its entry.
+// The third baseline (scripts/sealed-aad-refuse-baseline.json) is the readers that accept format 1 (PR 4).
 // Usage: tsx scripts/validate-sealed-aad.ts [--update-down | --require-main]
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -14,7 +15,12 @@ import {
   lowerBaseline,
   slackOf
 } from './lib/channel-agnostic'
-import { countOpensWithoutData, countSealsWithoutData, isScanned } from './lib/sealed-aad'
+import {
+  countOpensWithoutData,
+  countOpensWithoutRefuse,
+  countSealsWithoutData,
+  isScanned
+} from './lib/sealed-aad'
 
 interface Check {
   name: string
@@ -39,6 +45,13 @@ const CHECKS: readonly Check[] = [
     count: countOpensWithoutData,
     what: 'opens without associated data',
     fix: 'Open with the data of the row, the same sealedAad the writer used'
+  },
+  {
+    name: 'refusals',
+    baselineFile: 'scripts/sealed-aad-refuse-baseline.json',
+    count: countOpensWithoutRefuse,
+    what: 'opens that do not refuse format 1',
+    fix: 'Pass REFUSE_FORMAT_1 as the options of the open (a column that is bound never holds a value without its data)'
   }
 ]
 

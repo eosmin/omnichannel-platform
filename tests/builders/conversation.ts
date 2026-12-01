@@ -11,6 +11,8 @@ import {
 } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 
+import { unopenableSealed } from '../helpers/sealed-fixture'
+
 import { createCustomerIdentity } from './customer'
 import { ensurePluginInstallation } from './plugin'
 
@@ -49,7 +51,7 @@ export async function createChannelConnection(
       installationId: installation.id,
       connectionId: `conn-${randomUUID()}`,
       displayName: 'test connection',
-      credentials: Buffer.from('not a secret'),
+      credentials: unopenableSealed('not a secret'),
       ...(input.status === undefined ? {} : { status: input.status }),
       ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt })
     },

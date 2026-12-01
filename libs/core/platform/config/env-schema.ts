@@ -262,11 +262,11 @@ export const envSchema = z
     // The public intake of data subject requests (POST /compliance/dsr and /verify) is off until the deadline alert of Step 7.2-H2
     // exists: a request that expires unnoticed is a legal risk (owner decision of the coordinator)
     DSR_PUBLIC_INTAKE_ENABLED: z.stringbool().default(false),
-    // Binds the sealed values to their rows (Step 7.3-S18): with it ON the columns that are bound by this switch are WRITTEN with their associated
-    // data (the api and the worker) and the nightly sweep binds what is stored already (the worker). With it OFF, the default, nothing is written
-    // bound and the sweep queues nothing, so the build can be rolled out in any order. A replica of a build before the binding cannot open a
-    // bound value: turn it on only when no replica of the api or of the worker is left from before, and know that after values were bound there is
-    // no way back to an older build (docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md). Before 2026-11-29 it was called SEALED_BINDING_SWEEP_ENABLED
+    // The nightly sweep that binds the sealed values stored before the binding (Step 7.3-S18). Since PR 4 it NO LONGER decides what is
+    // written: every bound column is written with its associated data whatever this says, the readers refuse format 1 and the database refuses it.
+    // ON: the worker's sweep (05:15 UTC) binds what is stored and counts what is left (`pendingBinding`); OFF, the default: it queues nothing.
+    // The order of the deploy of PR 4 is in docs/CREDENTIALS_KEY_ROTATION_RUNBOOK.md (sweep with the build BEFORE, count zero, then the build of PR 4).
+    // Before 2026-11-29 it was called SEALED_BINDING_SWEEP_ENABLED
     SEALED_BINDING_ENABLED: z.stringbool().default(false),
     // The name this switch had in the first PR of the step, never deployed: it is IGNORED, and its presence is only told at start (a deployment
     // that has it set to true would otherwise believe it binds)

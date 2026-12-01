@@ -176,6 +176,23 @@ the other fiscal values).
 are written as they always were, and the nightly sweep queues nothing. Turned ON, the api and the worker write those columns bound to their rows,
 and the worker's sweep (05:15 UTC) binds what is stored already.
 
+**PR 4 of the step: the columns refuse format 1. Order of the deploy, exact.** From the build of PR 4 on, `SEALED_BINDING_ENABLED` no longer decides
+what is WRITTEN (every bound column is written with its data), it only turns the nightly sweep on; the readers pass `REFUSE_FORMAT_1`; and the
+migration `20270328100000_sealed_refuse_format_1` adds a `CHECK` (format byte 2) to 15 columns and narrows `fiscal_reseal_shape_ok`. The migration
+REFUSES TO RUN while one value of those columns is not format 2 (it names the table, the column and the count, never a value), so:
+1. With the build BEFORE PR 4 running everywhere: turn `SEALED_BINDING_ENABLED` on (api AND worker; only when no replica from before the binding is left),
+   let the sweep run until the count is zero. Read it with the `pendingBinding` of the sweep log line, or with
+   `SELECT count(*) FROM <table> WHERE <column> IS NOT NULL AND get_byte(<column>, 0) <> 2` on each column of the migration (the owner's task, on
+   real data: `platform_dev` of the owner too, before the migration runs on it).
+2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build). Do not deploy it with a pod of the
+   build before still running and writing format 1: its write fails against the CHECK. A rolling deploy of the build of PR 4 over the previous one
+   is fine only because the previous build, with the switch on, already writes format 2.
+3. Never turn the switch on in an environment that still has the build before the binding (it cannot open format 2).
+A value left in format 1 in a column of the list is also what the DO block of the migration tells: fix it with the sweep, count again, run again
+(the migration is one transaction; it can be run again). `invitations.email_outbox` and `data_subject_requests.notify_to_encrypted` are outside the
+list on purpose (owners in the plan). Rollback: `libs/core/database/rollbacks/20270328100000_sealed_refuse_format_1.rollback.sql` (touches no data,
+safe to run twice); roll the code back BEFORE it, because the readers of PR 4 refuse format 1.
+
 **What to know first.** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
 worker would read the secret of a webhook as unreadable and lose the delivery without a retry (a webhook that fails often turns itself off), and
 would fail the sends and the health checks of a channel (messages lost, the connection can be marked in error); an old api replica would not open a

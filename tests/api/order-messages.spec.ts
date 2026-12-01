@@ -7,7 +7,7 @@ import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { Permissions } from '@platform/core/auth'
 import { ConsentPurposes, LegalBases } from '@platform/core/compliance'
-import { CredentialCipher } from '@platform/core/crypto'
+import { channelCredentialsAad, CredentialCipher } from '@platform/core/crypto'
 import { DatabaseNull } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
@@ -237,9 +237,17 @@ describe('Order messages', () => {
       })
       conversationId = conversation.id
       // The channel is asked for its templates with the credentials of the connection: they must open, as a real one's do
-      await owner.channelConnection.updateMany({
-        where: { conversations: { some: { id: conversation.id } } },
-        data: { credentials: app.get(CredentialCipher, { strict: false }).seal({ token: 'test' }) }
+      const { channelConnectionId: connectionId } = await owner.conversation.findUniqueOrThrow({
+        where: { id: conversation.id },
+        select: { channelConnectionId: true }
+      })
+      await owner.channelConnection.update({
+        where: { id: connectionId },
+        data: {
+          credentials: app
+            .get(CredentialCipher, { strict: false })
+            .seal({ token: 'test' }, channelCredentialsAad(ctx.storeA.id, connectionId))
+        }
       })
       if (options.ownConversation !== false) {
         await owner.order.update({ where: { id: order.id }, data: { conversationId } })

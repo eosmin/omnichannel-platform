@@ -1,0 +1,22 @@
+{
+  "apps/worker/src/credentials/credentials-reseal.service.ts": {
+    "code": 4,
+    "comment": 0
+  },
+  "libs/core/email/src/invitation-outbox.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/core/email/src/sealed-mail-job.ts": {
+    "code": 1,
+    "comment": 0
+  },
+  "libs/core/platform/compliance/dsr-intake.ts": {
+    "code": 4,
+    "comment": 0
+  },
+  "libs/fiscal/runtime/src/fiscal-reseal.service.ts": {
+    "code": 4,
+    "comment": 0
+  }
+}

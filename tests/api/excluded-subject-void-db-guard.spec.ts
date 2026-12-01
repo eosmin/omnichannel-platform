@@ -12,6 +12,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 
 const CREATED = 201
 const INTEGRITY_VIOLATION = '23000'
@@ -74,7 +75,7 @@ describe('A void and a live invoice of one record never coexist (the database)',
     providerData: {},
     issuerSnapshot: {},
     linesSnapshot: { lines: [] },
-    receiverEncrypted: Buffer.from('fixture'),
+    receiverEncrypted: unopenableSealed('fixture'),
     totalCents: 20_000,
     taxCents: 0,
     ...extra

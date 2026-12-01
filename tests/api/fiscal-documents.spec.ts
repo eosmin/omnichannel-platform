@@ -1854,7 +1854,7 @@ describe('The fiscal documents (Step 4B.7)', () => {
           await expect(
             owner.fiscalDocument.update({
               where: { id: documentId },
-              data: { voidEventEncrypted: new Uint8Array([1, 2, 3]) }
+              data: { voidEventEncrypted: new Uint8Array([2, 1, 2, 3]) }
             })
           ).rejects.toThrow()
         })

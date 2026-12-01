@@ -6,7 +6,8 @@ import { PinoLogger } from 'nestjs-pino'
 import {
   CredentialCipher,
   excludedSubjectSellerAad,
-  fiscalDocumentPayloadAad
+  fiscalDocumentPayloadAad,
+  REFUSE_FORMAT_1
 } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
@@ -434,7 +435,8 @@ export class FiscalAnnexService {
     try {
       const { documentNumber, name } = this.cipher.openRotating(
         sealed,
-        excludedSubjectSellerAad(organizationId, purchaseId)
+        excludedSubjectSellerAad(organizationId, purchaseId),
+        REFUSE_FORMAT_1
       ).credentials
       if (typeof documentNumber === 'string' && typeof name === 'string') {
         return { documentNumber, name }

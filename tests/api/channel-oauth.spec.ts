@@ -1174,8 +1174,8 @@ describe('"Connect with Facebook": the login of a channel', () => {
     })
   })
 
-  // The switch of the binding OFF (SEALED_BINDING_ENABLED, Step 7.3-S18): the session is sealed as it always was (format 1), so a replica of the
-  // build before can open it. This app has a cipher of its own with the switch off.
+  // The switch of the binding OFF (SEALED_BINDING_ENABLED, Step 7.3-S18): since PR 4 the switch does not decide it: the session is sealed bound (format 2).
+  // This app has a cipher of its own with the switch off.
   describe('with the switch of the binding off', () => {
     let onApp: INestApplication
     let onRegistry: PluginRegistry
@@ -1205,13 +1205,13 @@ describe('"Connect with Facebook": the login of a channel', () => {
       redis = onRedis
     })
 
-    it('seals the token of the session without data (format 1), and the session works', async () => {
+    it('seals the token of the session bound (format 2) whatever the switch, and the session works', async () => {
       const { id } = await register(login().oauth)
       const session = await sessionOf(id)
       const record = JSON.parse(
         (await redis.get(CacheKeys.channel.oauthSession(hashToken(session)))) ?? '{}'
       ) as { sealed: string }
-      expect(Buffer.from(record.sealed, 'base64')[0]).toBe(1)
+      expect(Buffer.from(record.sealed, 'base64')[0]).toBe(2)
       const assets = await asAdmin().get(ApiRoutes.channels.oauthAssets(session))
       expect(assets.status).toBe(OK)
     })

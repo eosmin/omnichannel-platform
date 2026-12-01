@@ -10,7 +10,7 @@ import {
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { RoleNames } from '@platform/core/auth'
-import { CredentialCipher, channelCredentialsAad } from '@platform/core/crypto'
+import { CredentialCipher, channelCredentialsAad, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { PrismaService } from '@platform/core/database'
 import { ensureMembership, type OwnerClient } from '@platform/core/database-testing'
 import {
@@ -37,6 +37,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { inStoreContext } from '../helpers/tenant-context'
 import { workerChannelHealth } from '../helpers/worker-services'
 
@@ -964,7 +965,7 @@ describe('The channel connections of a store', () => {
           connectionId: 'acct-unreadable',
           displayName: 'Acme account',
           // Not something the cipher can open
-          credentials: Buffer.from('garbage'),
+          credentials: unopenableSealed('garbage'),
           metadata: { pageId: 'page-1' },
           status: ChannelConnectionStatus.ERROR,
           lastError: ChannelHealthErrors.CREDENTIALS_UNREADABLE
@@ -1695,7 +1696,12 @@ describe('The channel connections of a store', () => {
       // As if the connection were saved under a different encryption key
       await owner.channelConnection.update({
         where: { id: made.id },
-        data: { credentials: new CredentialCipher(Buffer.alloc(32, 7)).seal({ token: SECRET }) }
+        data: {
+          credentials: new CredentialCipher(Buffer.alloc(32, 7)).seal(
+            { token: SECRET },
+            channelCredentialsAad(ctx.storeA.id, made.id)
+          )
+        }
       })
 
       const response = await asAdmin().post(ApiRoutes.channels.test(made.id))
@@ -1944,7 +1950,7 @@ describe('The channel connections of a store', () => {
           installationId: installation.id,
           connectionId: `broken-${randomUUID()}`,
           displayName: 'broken',
-          credentials: Buffer.from('not a sealed value')
+          credentials: unopenableSealed('not a sealed value')
         }
       })
 
@@ -2243,8 +2249,8 @@ describe('The channel connections of a store', () => {
     })
   })
 
-  // The switch of the binding OFF (Step 7.3-S18, SEALED_BINDING_ENABLED): what the api writes is what it always wrote, format 1 with no data, so a
-  // replica of the build before can still open it. The other cases run with the switch on; this app has its own cipher with it off.
+  // The switch of the binding OFF (Step 7.3-S18, SEALED_BINDING_ENABLED): since PR 4 it does not decide what the api writes (always bound, format 2). The
+  // other cases run with the switch on; this app has its own cipher with it off and must open what it wrote.
   describe('with the switch of the binding off', () => {
     let onApp: INestApplication
     let onRegistry: PluginRegistry
@@ -2271,35 +2277,35 @@ describe('The channel connections of a store', () => {
     const firstByte = async (rowId: string): Promise<number | undefined> =>
       (await owner.channelConnection.findUniqueOrThrow({ where: { id: rowId } })).credentials[0]
 
-    it('writes the credentials without data (format 1) on connect, on a token update and on disconnect, and they open with the data or without it', async () => {
+    it('writes the credentials bound (format 2) on connect, on a token update and on disconnect, and they open with the data and the refusal on, and not without it', async () => {
       const { id } = register({
         healthCheck: () => Promise.resolve({ healthy: true, checkedAt: new Date().toISOString() })
       })
       const made = (await connect(id)).body as ConnectionBody
-      expect(await firstByte(made.id)).toBe(1)
+      expect(await firstByte(made.id)).toBe(2)
       const stored = await owner.channelConnection.findUniqueOrThrow({ where: { id: made.id } })
       const aad = channelCredentialsAad(stored.storeId, stored.id)
-      expect(offCipher.open(stored.credentials, aad)).toEqual({ token: SECRET })
-      expect(offCipher.open(stored.credentials)).toEqual({ token: SECRET })
+      expect(offCipher.open(stored.credentials, aad, REFUSE_FORMAT_1)).toEqual({ token: SECRET })
+      expect(() => offCipher.open(stored.credentials)).toThrow()
 
       const updated = await asAdmin()
         .post(ApiRoutes.channels.updateToken(made.id))
         .send({ credentials: { token: OFF_TOKEN } })
       expect(updated.status).toBe(OK)
-      expect(await firstByte(made.id)).toBe(1)
+      expect(await firstByte(made.id)).toBe(2)
 
       const again = await asAdmin().post(ApiRoutes.channels.disconnect(made.id))
       expect(again.status).toBe(OK)
-      expect(await firstByte(made.id)).toBe(1)
+      expect(await firstByte(made.id)).toBe(2)
     })
 
-    it('writes it without data too when the same account is connected again over an existing row', async () => {
+    it('writes it bound too when the same account is connected again over an existing row', async () => {
       const { id } = register()
       const first = (await connect(id)).body as ConnectionBody
       await asAdmin().post(ApiRoutes.channels.disconnect(first.id))
       const second = (await connect(id)).body as ConnectionBody
       expect(second.id).toBe(first.id)
-      expect(await firstByte(first.id)).toBe(1)
+      expect(await firstByte(first.id)).toBe(2)
     })
   })
 })

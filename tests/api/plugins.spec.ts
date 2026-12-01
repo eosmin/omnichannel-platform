@@ -26,6 +26,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { createWorkerPrisma } from '../helpers/worker-db'
 import { workerChannelHealth } from '../helpers/worker-services'
 
@@ -620,7 +621,7 @@ describe('The plugin catalog and the installations of a store', () => {
             installationId: other.id,
             connectionId: account,
             displayName: 'held by B',
-            credentials: Buffer.from('not a secret')
+            credentials: unopenableSealed('not a secret')
           }
         })
       }

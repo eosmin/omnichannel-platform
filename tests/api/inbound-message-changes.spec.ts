@@ -22,6 +22,7 @@ import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { TEST_IDENTITY_KINDS } from '../helpers/identity-kinds'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { createGuardedWorkerPrisma } from '../helpers/worker-db'
 import { workerServices } from '../helpers/worker-services'
 
@@ -90,7 +91,7 @@ describe('Edits and deletions that a channel delivers', () => {
         connectionId,
         displayName: 'test connection',
         status: 'active',
-        credentials: Buffer.from('not a secret')
+        credentials: unopenableSealed('not a secret')
       }
     })
     const identity = await createCustomerIdentity(owner, {

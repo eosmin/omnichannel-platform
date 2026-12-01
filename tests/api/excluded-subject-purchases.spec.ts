@@ -317,7 +317,7 @@ describe('Purchases from an excluded subject (D20b)', () => {
         owner.$executeRawUnsafe(
           `WITH header AS (
              INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-             VALUES ('${id}', '${ctx.orgA.id}', '${key()}', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 1000, 0, 0, '1', '2', '2', '1', 'suite')
+             VALUES ('${id}', '${ctx.orgA.id}', '${key()}', '2026-11-01', '2', decode('02' || repeat('00', 40), 'hex'), 1000, 0, 0, '1', '2', '2', '1', 'suite')
              RETURNING id, organization_id)
            INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
            SELECT '${randomUUID()}', organization_id, id, 1, 'x', 'goods', 900 FROM header`
@@ -344,7 +344,7 @@ describe('Purchases from an excluded subject (D20b)', () => {
         owner.$executeRawUnsafe(
           `WITH header AS (
              INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-             VALUES ('${randomUUID()}', '${ctx.orgA.id}', '${key()}', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 1000, 0, 0, '1', '2', '2', '1', 'suite')
+             VALUES ('${randomUUID()}', '${ctx.orgA.id}', '${key()}', '2026-11-01', '2', decode('02' || repeat('00', 40), 'hex'), 1000, 0, 0, '1', '2', '2', '1', 'suite')
              RETURNING id, organization_id)
            INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
            SELECT '${randomUUID()}', organization_id, id, 1, 'service', 'service', 1000 FROM header`
@@ -356,7 +356,7 @@ describe('Purchases from an excluded subject (D20b)', () => {
       await expect(
         owner.$executeRawUnsafe(
           `INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-           VALUES ('${randomUUID()}', '${ctx.orgA.id}', '${key()}', '2026-11-01', '2', decode('01' || repeat('00', 40), 'hex'), 1000, 0, '1', '2', '2', '1', 'suite')`
+           VALUES ('${randomUUID()}', '${ctx.orgA.id}', '${key()}', '2026-11-01', '2', decode('02' || repeat('00', 40), 'hex'), 1000, 0, '1', '2', '2', '1', 'suite')`
         )
       ).rejects.toThrow(/income_tax_withheld_cents/)
     })

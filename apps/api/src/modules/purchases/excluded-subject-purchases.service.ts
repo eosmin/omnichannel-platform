@@ -10,7 +10,7 @@ import {
   type SellerIndexKey,
   sellerDocumentHash
 } from '@platform/core/compliance'
-import { CredentialCipher, excludedSubjectSellerAad } from '@platform/core/crypto'
+import { CredentialCipher, excludedSubjectSellerAad, REFUSE_FORMAT_1 } from '@platform/core/crypto'
 import { isDatabaseGuardViolation, PrismaService } from '@platform/core/database'
 import {
   type CreateExcludedSubjectPurchaseBody,
@@ -163,7 +163,8 @@ export class ExcludedSubjectPurchasesService {
     try {
       const opened = this.cipher.openRotating(
         row.sellerEncrypted,
-        excludedSubjectSellerAad(row.organizationId, row.id)
+        excludedSubjectSellerAad(row.organizationId, row.id),
+        REFUSE_FORMAT_1
       ).credentials
       const { documentNumber, name } = opened
       return typeof documentNumber === 'string' && typeof name === 'string'

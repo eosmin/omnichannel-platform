@@ -48,6 +48,7 @@ import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { anonymousApi } from '../helpers/http'
 import { CapturedQueue, queueOf } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
 const OK = 200
@@ -125,7 +126,7 @@ describe('Messages that a channel delivers', () => {
         connectionId,
         displayName: 'test connection',
         status,
-        credentials: Buffer.from('not a secret')
+        credentials: unopenableSealed('not a secret')
       }
     })
     return connectionId

@@ -26,6 +26,7 @@ import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { queueOf } from '../helpers/queue'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { inStoreContext } from '../helpers/tenant-context'
 
 const OK = 200
@@ -83,7 +84,7 @@ describe('The remission note of a dispatch (D3b-2)', () => {
     environment: 'sandbox',
     issuerSnapshot: {},
     linesSnapshot: { lines: [] },
-    receiverEncrypted: Buffer.from('x'),
+    receiverEncrypted: unopenableSealed('x'),
     totalCents: 1,
     taxCents: 0,
     ...over

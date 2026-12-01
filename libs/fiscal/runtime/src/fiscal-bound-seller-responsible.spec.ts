@@ -6,6 +6,7 @@ import {
   CredentialCipher,
   excludedSubjectSellerAad,
   fiscalContingencyResponsibleAad,
+  fiscalDocumentPayloadAad,
   isBoundSealed
 } from '@platform/core/crypto'
 import { FiscalContingencyFailures, FiscalContingencyStatus } from '@platform/core/domain'
@@ -70,11 +71,11 @@ describe('the binding of the seller of a purchase and of the responsible of a co
       expect(() => documents(bound).openedPurchaseSeller('org-2', 'purchase-1', value)).toThrow()
     })
 
-    it('both readers still open a seller stored without the data (the window of the transition)', () => {
+    it('both readers refuse a seller stored without the data: the column holds none any more (PR 4)', () => {
       const value = new Uint8Array(plain.seal(seller))
       expect(isBoundSealed(value)).toBe(false)
-      expect(annex(bound).openedSeller('org-1', 'purchase-1', value)).toEqual(seller)
-      expect(documents(bound).openedPurchaseSeller('org-1', 'purchase-1', value)).toEqual(seller)
+      expect(annex(bound).openedSeller('org-1', 'purchase-1', value)).toBeNull()
+      expect(() => documents(bound).openedPurchaseSeller('org-1', 'purchase-1', value)).toThrow()
     })
 
     it('a seller bound to the column of the responsible is not a seller (the purpose is part of the data)', () => {
@@ -225,10 +226,10 @@ describe('the binding of the seller of a purchase and of the responsible of a co
       expect(() => bound.open(written, fiscalContingencyResponsibleAad('org-1', 'other'))).toThrow()
     })
 
-    it('with the switch off it keeps the format the previous build reads (format 1)', async () => {
+    it('with the switch off it still seals the responsible against its row (format 2): the switch no longer decides it', async () => {
       const { instance, updated } = service(plain)
       await instance.end('org-1', { responsible }, actor as never)
-      expect(isBoundSealed(new Uint8Array(updated[0]?.data.responsibleEncrypted ?? []))).toBe(false)
+      expect(isBoundSealed(new Uint8Array(updated[0]?.data.responsibleEncrypted ?? []))).toBe(true)
     })
 
     function reporting(stored: Uint8Array) {
@@ -276,7 +277,9 @@ describe('the binding of the seller of a purchase and of the responsible of a co
                   id: 'd1',
                   documentType: 'x',
                   providerData: null,
-                  builtPayloadEncrypted: new Uint8Array(plain.seal({ a: 1 }))
+                  builtPayloadEncrypted: new Uint8Array(
+                    bound.seal({ a: 1 }, fiscalDocumentPayloadAad('org-1', 'd1'))
+                  )
                 }
               ])
             }

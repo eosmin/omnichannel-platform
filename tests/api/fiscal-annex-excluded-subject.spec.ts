@@ -28,6 +28,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { unopenableSealed } from '../helpers/sealed-fixture'
 import { eraseSellerByHand } from '../helpers/seller-erase'
 
 const OK = 200
@@ -287,7 +288,7 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
           providerData: { receptionSeal: seal, signedDocument: 'not-for-the-file' },
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('fixture'),
+          receiverEncrypted: unopenableSealed('fixture'),
           totalCents: 20_000,
           taxCents: 0,
           ...extra
@@ -533,7 +534,7 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
           providerData: { receptionSeal: SEAL, signedDocument: 'not-for-the-constancia' },
           issuerSnapshot: {},
           linesSnapshot: { lines: [] },
-          receiverEncrypted: Buffer.from('fixture'),
+          receiverEncrypted: unopenableSealed('fixture'),
           totalCents: 20_000,
           taxCents: 0,
           ...extra

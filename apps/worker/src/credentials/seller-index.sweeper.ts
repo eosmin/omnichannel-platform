@@ -12,7 +12,8 @@ import {
   DecryptionError,
   DecryptionFailure,
   excludedSubjectSellerAad,
-  failureOf
+  failureOf,
+  REFUSE_FORMAT_1
 } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import {
@@ -239,7 +240,8 @@ export class SellerIndexSweeper {
   private async index(organizationId: string, row: Row): Promise<SellerIndexOutcome> {
     const { documentNumber } = this.cipher.openRotating(
       row.sellerEncrypted,
-      excludedSubjectSellerAad(organizationId, row.id)
+      excludedSubjectSellerAad(organizationId, row.id),
+      REFUSE_FORMAT_1
     ).credentials
     if (typeof documentNumber !== 'string') throw new SellerUnreadableError()
     const next = sellerDocumentHash(

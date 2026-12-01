@@ -411,7 +411,7 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
     await expect(sync.secretsOf('s1', 'acme_chat2')).rejects.toMatchObject({ retryable: true })
   })
 
-  it('opens a secret that was sealed before the binding (format 1)', async () => {
+  it('refuses a secret that was sealed before the binding (format 1): the column holds none any more (PR 4)', async () => {
     const { sync, state } = setup()
     state.installation = {
       id: INSTALLATION,
@@ -419,9 +419,7 @@ describe('RemoteChannelSync: the secrets of the commands', () => {
       commandSecretPrevious: null,
       commandSecretRotatedAt: null
     }
-    await expect(sync.secretsOf('s1', 'acme_chat')).resolves.toMatchObject({
-      current: 'old-format'
-    })
+    await expect(sync.secretsOf('s1', 'acme_chat')).rejects.toMatchObject({ retryable: true })
   })
 
   it('reads through a cache of 60 seconds that a new read of the plugins clears', async () => {

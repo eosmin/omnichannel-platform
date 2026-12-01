@@ -6,9 +6,13 @@ import pg from 'pg'
 
 import {
   CredentialCipher,
+  customerFiscalDataAad,
+  excludedSubjectSellerAad,
+  fiscalContingencyResponsibleAad,
   fiscalDocumentPayloadAad,
   fiscalDocumentReceiverAad,
   fiscalDocumentVoidEventAad,
+  fiscalIssuerCredentialsAad,
   isBoundSealed
 } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
@@ -20,6 +24,7 @@ import { createCustomer, createOrder } from '../builders'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { withoutBoundCheck } from '../helpers/sealed-fixture'
 import { eraseSellerByHand } from '../helpers/seller-erase'
 import { onWorkerDatabase } from '../helpers/worker-db'
 
@@ -46,7 +51,13 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     warn: () => undefined
   } as unknown as PinoLogger
   // A value shaped like a sealed one (version byte, IV, tag), whatever its content
-  const shaped = (): Buffer => Buffer.concat([Buffer.from([1]), randomBytes(40)])
+  const shaped = (): Buffer => Buffer.concat([Buffer.from([2]), randomBytes(40)])
+  // The same, in the format of a value sealed without data: the columns refuse it since PR 4
+  const shapedFormat1 = (): Buffer => Buffer.concat([Buffer.from([1]), randomBytes(40)])
+  const receiverAad = (id: string): string => fiscalDocumentReceiverAad(ctx.orgA.id, id)
+  const payloadAad = (id: string): string => fiscalDocumentPayloadAad(ctx.orgA.id, id)
+  const eventAad = (id: string): string => fiscalDocumentVoidEventAad(ctx.orgA.id, id)
+  const sellerAad = (id: string): string => excludedSubjectSellerAad(ctx.orgA.id, id)
   const raw = new pg.Client({ connectionString: connectionUrls().owner })
   const RECEIVER_FIXTURE = { taxId: '0614-010101-101-1', name: 'Ana Receptora' }
 
@@ -90,11 +101,16 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     sealer: CredentialCipher,
     content: Record<string, unknown>,
     // The signed event of a voided document, sealed with `eventSealer` (its own key, so a case can hold one nobody opens)
-    event?: { sealer: CredentialCipher; content: Record<string, unknown> }
+    event?: { sealer: CredentialCipher; content: Record<string, unknown> },
+    // Written as before the binding (format 1): only with the CHECK of the three columns off (`withoutBoundCheck`)
+    unbound = false
   ): Promise<string> {
+    const dataOf = (aad: string): string | undefined => (unbound ? undefined : aad)
     const order = await createOrder(owner, { storeId: ctx.storeA.id })
+    const id = randomUUID()
     const row = await owner.fiscalDocument.create({
       data: {
+        id,
         organizationId: ctx.orgA.id,
         storeId: ctx.storeA.id,
         orderId: order.id,
@@ -106,12 +122,17 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
         issuerSnapshot: {},
         linesSnapshot: { lines: [] },
         receiverEncrypted: new Uint8Array(
-          sealer.seal({
-            taxId: content['taxId'] ?? 'T-1',
-            ...(content['name'] === undefined ? {} : { name: content['name'] })
-          })
+          sealer.seal(
+            {
+              taxId: content['taxId'] ?? 'T-1',
+              ...(content['name'] === undefined ? {} : { name: content['name'] })
+            },
+            dataOf(receiverAad(id))
+          )
         ),
-        builtPayloadEncrypted: new Uint8Array(sealer.seal({ payload: content })),
+        builtPayloadEncrypted: new Uint8Array(
+          sealer.seal({ payload: content }, dataOf(payloadAad(id)))
+        ),
         totalCents: 1999,
         taxCents: 0,
         // What the table asks of a voided document
@@ -120,7 +141,11 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
           : {}),
         ...(event === undefined
           ? {}
-          : { voidEventEncrypted: new Uint8Array(event.sealer.seal(event.content)) })
+          : {
+              voidEventEncrypted: new Uint8Array(
+                event.sealer.seal(event.content, dataOf(eventAad(id)))
+              )
+            })
       },
       select: { id: true }
     })
@@ -132,21 +157,30 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     const accepted = await makeDocument('accepted', oldCipher, { taxId: 'ACCEPTED-TAX' })
     const voided = await makeDocument('voided', oldCipher, { taxId: 'VOIDED-TAX' })
     const customer = await createCustomer(owner, { storeId: ctx.storeA.id })
+    const fiscalDataId = randomUUID()
+    const customerAad = customerFiscalDataAad(ctx.storeA.id, fiscalDataId)
     await owner.customerFiscalData.create({
       data: {
+        id: fiscalDataId,
         storeId: ctx.storeA.id,
         customerId: customer.id,
-        dataEncrypted: new Uint8Array(oldCipher.seal({ taxId: 'CUSTOMER-TAX' }))
+        dataEncrypted: new Uint8Array(oldCipher.seal({ taxId: 'CUSTOMER-TAX' }, customerAad))
       }
     })
+    const issuerAad = fiscalIssuerCredentialsAad(ctx.orgA.id)
     await owner.fiscalIssuer.update({
       where: { organizationId: ctx.orgA.id },
       data: {
-        credentialsEncrypted: new Uint8Array(oldCipher.seal({ signingKey: 'fake-signing-key' }))
+        credentialsEncrypted: new Uint8Array(
+          oldCipher.seal({ signingKey: 'fake-signing-key' }, issuerAad)
+        )
       }
     })
+    const contingencyId = randomUUID()
+    const contingencyAad = fiscalContingencyResponsibleAad(ctx.orgA.id, contingencyId)
     const contingency = await owner.fiscalContingency.create({
       data: {
+        id: contingencyId,
         organizationId: ctx.orgA.id,
         providerId: 'simulator',
         environment: 'sandbox',
@@ -158,7 +192,9 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
         eventCode: randomUUID(),
         startedAt: new Date(),
         endedAt: new Date(),
-        responsibleEncrypted: new Uint8Array(oldCipher.seal({ name: 'RESPONSIBLE-NAME' }))
+        responsibleEncrypted: new Uint8Array(
+          oldCipher.seal({ name: 'RESPONSIBLE-NAME' }, contingencyAad)
+        )
       },
       select: { id: true }
     })
@@ -171,27 +207,33 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     expect(report.resealed).toBe(6)
     for (const id of [live, accepted, voided]) {
       const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id } })
-      expect(newCipher.open(row.receiverEncrypted)).toBeDefined()
-      expect(newCipher.open(row.builtPayloadEncrypted ?? new Uint8Array())).toBeDefined()
-      expect(() => oldCipher.open(row.receiverEncrypted)).toThrow()
+      expect(newCipher.open(row.receiverEncrypted, receiverAad(id))).toBeDefined()
+      expect(
+        newCipher.open(row.builtPayloadEncrypted ?? new Uint8Array(), payloadAad(id))
+      ).toBeDefined()
+      expect(() => oldCipher.open(row.receiverEncrypted, receiverAad(id))).toThrow()
       expect(row.status).toBe(id === live ? 'queued' : id === accepted ? 'accepted' : 'voided')
     }
     const customerRow = await owner.customerFiscalData.findUniqueOrThrow({
       where: { customerId: customer.id }
     })
-    expect(newCipher.open(customerRow.dataEncrypted)).toEqual({ taxId: 'CUSTOMER-TAX' })
+    expect(newCipher.open(customerRow.dataEncrypted, customerAad)).toEqual({
+      taxId: 'CUSTOMER-TAX'
+    })
     const issuer = await owner.fiscalIssuer.findUniqueOrThrow({
       where: { organizationId: ctx.orgA.id }
     })
-    expect(newCipher.open(issuer.credentialsEncrypted ?? new Uint8Array())).toEqual({
+    expect(newCipher.open(issuer.credentialsEncrypted ?? new Uint8Array(), issuerAad)).toEqual({
       signingKey: 'fake-signing-key'
     })
     const closed = await owner.fiscalContingency.findUniqueOrThrow({
       where: { id: contingency.id }
     })
-    expect(newCipher.open(closed.responsibleEncrypted ?? new Uint8Array())).toEqual({
-      name: 'RESPONSIBLE-NAME'
-    })
+    expect(newCipher.open(closed.responsibleEncrypted ?? new Uint8Array(), contingencyAad)).toEqual(
+      {
+        name: 'RESPONSIBLE-NAME'
+      }
+    )
     // One entry per value, with the kind and the row, and nothing of the content
     expect(audited).toHaveLength(6)
     expect(JSON.stringify(audited)).not.toMatch(/TAX|fake-signing-key|RESPONSIBLE/)
@@ -219,8 +261,12 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
 
     expect(report.resealed).toBeGreaterThanOrEqual(2)
     const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: voided } })
-    expect(newCipher.open(row.voidEventEncrypted ?? new Uint8Array())).toEqual(content)
-    expect(() => oldCipher.open(row.voidEventEncrypted ?? new Uint8Array())).toThrow()
+    expect(newCipher.open(row.voidEventEncrypted ?? new Uint8Array(), eventAad(voided))).toEqual(
+      content
+    )
+    expect(() =>
+      oldCipher.open(row.voidEventEncrypted ?? new Uint8Array(), eventAad(voided))
+    ).toThrow()
     // The receiver, the payload and the event of the document: one entry per kind of value, never a value
     expect(audited.length).toBeGreaterThanOrEqual(2)
     expect(JSON.stringify(audited)).not.toMatch(/EVENT-FIXTURE|aaa\.bbb|VOIDED-EVENT-TAX/)
@@ -239,7 +285,7 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     await owner.$executeRaw`
       WITH header AS (
         INSERT INTO excluded_subject_purchases (id, organization_id, client_key, purchased_on, seller_document_type, seller_encrypted, amount_cents, vat_withheld_cents, income_tax_withheld_cents, operation_type, expense_class, sector, cost_type, created_by)
-        VALUES (${id}, ${ctx.orgA.id}, ${`reseal-${id}`}, '2026-11-01'::date, '2', ${Buffer.from(sealer.seal(content))}::bytea, 1000, 0, 100, '1', '2', '2', '1', 'reseal-suite')
+        VALUES (${id}, ${ctx.orgA.id}, ${`reseal-${id}`}, '2026-11-01'::date, '2', ${Buffer.from(sealer.seal(content, sellerAad(id)))}::bytea, 1000, 0, 100, '1', '2', '2', '1', 'reseal-suite')
         RETURNING id, organization_id)
       INSERT INTO excluded_subject_purchase_lines (id, organization_id, purchase_id, line_no, description, kind, amount_cents)
       SELECT ${randomUUID()}, organization_id, id, 1, 'service', 'service', 1000 FROM header`
@@ -285,8 +331,8 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
       const row = await owner.excludedSubjectPurchase.findUniqueOrThrow({
         where: { id: rotatedId }
       })
-      expect(newCipher.open(row.sellerEncrypted)).toEqual(content)
-      expect(() => oldCipher.open(row.sellerEncrypted)).toThrow()
+      expect(newCipher.open(row.sellerEncrypted, sellerAad(rotatedId))).toEqual(content)
+      expect(() => oldCipher.open(row.sellerEncrypted, sellerAad(rotatedId))).toThrow()
       // Nothing else of the row moved, and what no key opens is byte for byte as it was
       expect(row).toMatchObject({ amountCents: 1000, incomeTaxWithheldCents: 100 })
       const lostAfter = await owner.excludedSubjectPurchase.findUniqueOrThrow({
@@ -323,7 +369,9 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
   it('lets nothing but the function change the sealed seller, and only that column', async () => {
     // Sealed with the current key, so a later run of the rotation finds it current and counts nothing
     const id = await makeExcludedPurchase(newCipher, { documentNumber: '1', name: 'Guarded' })
-    const sealed = Buffer.from(newCipher.seal({ documentNumber: '1', name: 'Guarded' }))
+    const sealed = Buffer.from(
+      newCipher.seal({ documentNumber: '1', name: 'Guarded' }, sellerAad(id))
+    )
     // The owner itself, with no door: refused. With the door's setting on, any other column: refused
     await expect(
       owner.$executeRaw`UPDATE excluded_subject_purchases SET seller_encrypted = ${sealed}::bytea WHERE id = ${id}`
@@ -381,7 +429,8 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
     ).toBe(true)
     expect(
       newCipher.open(
-        (await owner.fiscalDocument.findUniqueOrThrow({ where: { id: fine } })).receiverEncrypted
+        (await owner.fiscalDocument.findUniqueOrThrow({ where: { id: fine } })).receiverEncrypted,
+        receiverAad(fine)
       )
     ).toEqual({ taxId: 'FINE-TAX' })
   })
@@ -898,6 +947,8 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
           )
         )
       await expect(call(Buffer.from('junk'), p, p)).rejects.toMatchObject({ code: '23514' })
+      // A receiver sealed without data (format 1) is not a seal of these columns any more
+      await expect(call(shapedFormat1(), p, p)).rejects.toMatchObject({ code: '23514' })
       await expect(call(shaped(), p, null)).rejects.toMatchObject({ code: '23514' })
       await expect(call(shaped(), null, shaped())).rejects.toMatchObject({ code: '23514' })
     })
@@ -1012,51 +1063,72 @@ describe('The re-seal of the fiscal values after a rotation of the key', () => {
   // same functions of the migration as a rotation, and a value written bound opens only with the data of its own document
   it('with the switch on and no previous key, binds the receiver, the payload and the signed event of a voided document to it, through the guard', async () => {
     const content = { event: { codigoGeneracion: 'BOUND-EVENT' }, signature: 'aaa.bbb.ccc' }
-    const voided = await makeDocument(
-      'voided',
-      newCipher,
-      { taxId: 'BOUND-TAX' },
-      { sealer: newCipher, content }
+    const COLUMNS = [
+      { table: 'fiscal_documents', column: 'receiver_encrypted', nullable: false },
+      { table: 'fiscal_documents', column: 'built_payload_encrypted', nullable: true },
+      { table: 'fiscal_documents', column: 'void_event_encrypted', nullable: true }
+    ]
+    const [first, second, third] = COLUMNS
+    if (first === undefined || second === undefined || third === undefined)
+      throw new Error('columns')
+    // The CHECK of the three columns is off only while the document written before the binding exists and the sweep runs; it is validated again after
+    // the sweep (a value left in format 1 would fail the VALIDATE: the proof that the sweep brought the columns to format 2)
+    await withoutBoundCheck(owner, first, () =>
+      withoutBoundCheck(owner, second, () =>
+        withoutBoundCheck(owner, third, async () => {
+          const voided = await makeDocument(
+            'voided',
+            newCipher,
+            { taxId: 'BOUND-TAX' },
+            { sealer: newCipher, content },
+            true
+          )
+          const binder = new CredentialCipher(newKey, undefined, { bindStored: true })
+
+          const report = await service(binder).run(ctx.orgA.id, unit)
+
+          expect(report).toMatchObject({ enabled: true, failed: {}, conflicts: 0 })
+          const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: voided } })
+          const receiverAad = fiscalDocumentReceiverAad(ctx.orgA.id, voided)
+          for (const bytes of [
+            row.receiverEncrypted,
+            row.builtPayloadEncrypted,
+            row.voidEventEncrypted
+          ]) {
+            expect(isBoundSealed(bytes ?? new Uint8Array())).toBe(true)
+          }
+          expect(binder.open(row.receiverEncrypted, receiverAad)).toMatchObject({
+            taxId: 'BOUND-TAX'
+          })
+          expect(
+            binder.open(
+              row.builtPayloadEncrypted ?? new Uint8Array(),
+              fiscalDocumentPayloadAad(ctx.orgA.id, voided)
+            )
+          ).toEqual({ payload: { taxId: 'BOUND-TAX' } })
+          expect(
+            binder.open(
+              row.voidEventEncrypted ?? new Uint8Array(),
+              fiscalDocumentVoidEventAad(ctx.orgA.id, voided)
+            )
+          ).toEqual(content)
+          // Not by the data of another document, another organization or another column
+          expect(() =>
+            binder.open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgA.id, randomUUID()))
+          ).toThrow()
+          expect(() =>
+            binder.open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgB.id, voided))
+          ).toThrow()
+          expect(() =>
+            binder.open(row.builtPayloadEncrypted ?? new Uint8Array(), receiverAad)
+          ).toThrow()
+          expect(row.status).toBe('voided')
+
+          // A second sweep finds everything bound and writes nothing
+          const again = await service(binder).run(ctx.orgA.id, unit)
+          expect(again).toMatchObject({ resealed: 0, failed: {}, conflicts: 0 })
+        })
+      )
     )
-    const binder = new CredentialCipher(newKey, undefined, { bindStored: true })
-
-    const report = await service(binder).run(ctx.orgA.id, unit)
-
-    expect(report).toMatchObject({ enabled: true, failed: {}, conflicts: 0 })
-    const row = await owner.fiscalDocument.findUniqueOrThrow({ where: { id: voided } })
-    const receiverAad = fiscalDocumentReceiverAad(ctx.orgA.id, voided)
-    for (const bytes of [
-      row.receiverEncrypted,
-      row.builtPayloadEncrypted,
-      row.voidEventEncrypted
-    ]) {
-      expect(isBoundSealed(bytes ?? new Uint8Array())).toBe(true)
-    }
-    expect(binder.open(row.receiverEncrypted, receiverAad)).toMatchObject({ taxId: 'BOUND-TAX' })
-    expect(
-      binder.open(
-        row.builtPayloadEncrypted ?? new Uint8Array(),
-        fiscalDocumentPayloadAad(ctx.orgA.id, voided)
-      )
-    ).toEqual({ payload: { taxId: 'BOUND-TAX' } })
-    expect(
-      binder.open(
-        row.voidEventEncrypted ?? new Uint8Array(),
-        fiscalDocumentVoidEventAad(ctx.orgA.id, voided)
-      )
-    ).toEqual(content)
-    // Not by the data of another document, another organization or another column
-    expect(() =>
-      binder.open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgA.id, randomUUID()))
-    ).toThrow()
-    expect(() =>
-      binder.open(row.receiverEncrypted, fiscalDocumentReceiverAad(ctx.orgB.id, voided))
-    ).toThrow()
-    expect(() => binder.open(row.builtPayloadEncrypted ?? new Uint8Array(), receiverAad)).toThrow()
-    expect(row.status).toBe('voided')
-
-    // A second sweep finds everything bound and writes nothing
-    const again = await service(binder).run(ctx.orgA.id, unit)
-    expect(again).toMatchObject({ resealed: 0, failed: {}, conflicts: 0 })
   })
 })
