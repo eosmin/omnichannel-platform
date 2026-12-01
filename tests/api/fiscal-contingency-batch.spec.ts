@@ -1120,15 +1120,16 @@ describe('The contingency sent in lots (D16)', () => {
             arrived += 1
             if (arrived === 2) release()
             // A second call that never gets here fails the case at once, with the reason, and does not leave the first one hanging
+            let timer: NodeJS.Timeout | undefined
             return Promise.race([
               together,
               new Promise<void>((_, reject) => {
-                setTimeout(
+                timer = setTimeout(
                   () => reject(new Error('the second call never reached the authority')),
-                  5000
-                ).unref()
+                  3000
+                )
               })
-            ])
+            ]).finally(() => clearTimeout(timer))
           },
           answer: index =>
             index === 0 ? ACCEPTED_BY_AUTHORITY(index) : { state: FiscalConsultState.NOT_FOUND }
@@ -1205,6 +1206,44 @@ describe('The contingency sent in lots (D16)', () => {
           status: FiscalDocumentStatus.SUBMITTED,
           claimToken: 'live-step-claim'
         })
+        expect(batchAlerts()).toHaveLength(0)
+        expect(
+          await owner.auditLog.count({
+            where: { action: AuditAction.FISCAL_BATCH_ABANDONED, resourceId: made.id }
+          })
+        ).toBe(0)
+      })
+
+      it('does not close a lot a step touched after it was read, even if the step left its state as it was: it is left as it was and the person is told a step ran', async () => {
+        const { made, lot } = await pendingPastWindow()
+        asked.byIndex = {
+          // A step of the lot fails and backs off after the checks and before the lot is closed: the state of the lot does not change, its
+          // `updated_at` does, and that is the only sign the call of the person has that the lot is no longer as it read it
+          before: async index => {
+            if (index !== 1) return
+            await owner.fiscalContingencyBatch.update({
+              where: { id: lot.id },
+              data: { lastError: 'provider_unavailable', sendAttempts: { increment: 1 } }
+            })
+          },
+          answer: () => ({ state: FiscalConsultState.NOT_FOUND })
+        }
+        const answer = await give(lot.id)
+        expect(answer.status).toBe(409)
+        expect(reasonOf(answer.body)).toBe('batch_step_running')
+        expect(await lotRow(lot.id)).toMatchObject({
+          status: FiscalBatchStatus.PENDING,
+          abandonedAt: null,
+          abandonReason: null,
+          lastError: 'provider_unavailable'
+        })
+        for (const id of made.documentIds) {
+          expect(await row(id)).toMatchObject({
+            status: FiscalDocumentStatus.QUEUED,
+            rejectionReason: null,
+            submission: 1
+          })
+        }
         expect(batchAlerts()).toHaveLength(0)
         expect(
           await owner.auditLog.count({
