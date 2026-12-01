@@ -751,6 +751,15 @@ pnpm db:rls:enforce off      # the way back: NO FORCE + DISABLE on all of them
 - **Revert in one minute:** `pnpm db:rls:enforce off`. The script switches one table per call, each its own transaction with a 5 s `lock_timeout`: if a long transaction holds a table, that table fails alone instead of queueing (a queued `ACCESS EXCLUSIVE` lock blocks every query behind it), it is retried at the end, the tables before it stay switched, and the exit code is 1 while any is left (running it again finishes the job). Policies stay in place, so `on` brings everything back. Rolling back a migration of a group of tables is a different act: it calls `rls_drop_policy` for each table (see `rollbacks/`).
 - **What `off` does not do:** it does not undo the context interceptor. With enforcement off, the interceptor still sets the context and the queries run as before.
 
+### 5.4b The zone of the database sessions (UTC)
+
+Every column of time is `timestamp without time zone` and the application writes it in UTC, so SQL that compares one with `now()` reads it in the zone of the SESSION. Migration `20270328130000_session_utc_dsr_lookups` sets `timezone = 'UTC'` on `platform_app`, `platform_worker` and (when it exists) `platform_replica_ro` for the database (a setting of the role, not a `SET` on the connection, which would leak through PgBouncer in transaction mode), and the api and the worker check it when they start: a session in another zone stops the start with a message that names the role, the zone and the fix.
+
+- **Order of a deploy:** run the migrations BEFORE the build that has the check. A new build against a database that still has no setting on the roles stops at the start (a crash loop until the migration runs). The rollback of the migration goes AFTER the code is rolled back, for the same reason.
+- **Connections that are older than the migration:** a setting of a role reaches only the connections opened after it. The start asks three times (each answer may come from another connection of a pooler) before it stops; if it still fails right after the migration, recycle the pooler (`RELOAD` is not enough, restart or `RECONNECT` its server connections) and start again.
+- **If the check fails by hand:** `ALTER ROLE platform_app IN DATABASE <database> SET timezone = 'UTC'` (and the same for `platform_worker` and `platform_replica_ro`), or remove the `TimeZone` option the connection asks for (`options=-c TimeZone=...` in the URL, `PGTZ`, `PGOPTIONS`, or the settings of PgBouncer for the server connections). The replica is checked too (`DATABASE_REPLICA_URL`).
+- **PgBouncer:** the setting of the role and the check of the start run through a real PgBouncer in transaction mode in the CI job `pooler-tests` (`session-time-zone.integration.spec.ts`, which fails if its URLs do not go through the pooler), not locally; the other suites prove them on direct connections and on a replica URL.
+
 ### 5.5 Seed data
 
 Seeds must be **idempotent** — safe to run repeatedly. The seed is a script, so

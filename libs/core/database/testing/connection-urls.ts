@@ -73,6 +73,12 @@ function throughPooler(url: string): string {
   return parsed.toString()
 }
 
+// The job of the CI that is about the pooler sets REQUIRE_POOLER_URLS: its suites must run through PgBouncer, and a suite that can prove it asks
+// this and fails when `app` and `worker` are direct URLs (a job that lost TEST_POOLER_URL would otherwise pass on a direct connection)
+export function poolerIsRequired(): boolean {
+  return process.env['REQUIRE_POOLER_URLS'] === 'true'
+}
+
 // The admin console, for a test that reads SHOW POOLS. The password is the one of the auth_user that
 // docker-compose.yml and .env.example name
 export function poolerAdminUrl(): string {
