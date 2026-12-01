@@ -92,7 +92,7 @@ describe('A void and a live invoice of one record never coexist (the database)',
     purchaseId,
     5_000_000 + (nextSequence += 1),
     SIMULATOR_PROVIDER_ID,
-    Buffer.from('fixture')
+    unopenableSealed('fixture')
   ]
 
   // A connection of the application role in the context of A, inside a transaction the caller ends
@@ -346,7 +346,7 @@ describe('A void and a live invoice of one record never coexist (the database)',
             id,
             5_000_000 + (nextSequence += 1),
             SIMULATOR_PROVIDER_ID,
-            Buffer.from('fixture')
+            unopenableSealed('fixture')
           ])
         },
         client =>
@@ -377,7 +377,7 @@ describe('A void and a live invoice of one record never coexist (the database)',
             id,
             5_000_000 + (nextSequence += 1),
             SIMULATOR_PROVIDER_ID,
-            Buffer.from('fixture')
+            unopenableSealed('fixture')
           ])
       )
       expect(refused).toBeUndefined()
@@ -394,7 +394,7 @@ describe('A void and a live invoice of one record never coexist (the database)',
             id,
             5_000_000 + (nextSequence += 1),
             SIMULATOR_PROVIDER_ID,
-            Buffer.from('fixture')
+            unopenableSealed('fixture')
           ])
         },
         client =>
