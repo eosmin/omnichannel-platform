@@ -258,6 +258,34 @@ describe('deployed environments', () => {
     ).not.toThrow()
   })
 
+  describe('the storage variables', () => {
+    const production = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      RESEND_API_KEY: 're_key',
+      FRONTEND_URL: 'https://app.example.com',
+      WIDGET_SCRIPT_URL: 'https://cdn.example.com/widget.js',
+      TRUST_PROXY_HOPS: '1'
+    }
+    const cases = ['S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].flatMap(name =>
+      ['development', 'production'].map(nodeEnv => [name, nodeEnv] as const)
+    )
+
+    it.each(cases)('refuse %s empty in %s, naming the variable', (name, nodeEnv) => {
+      const base = nodeEnv === 'production' ? production : validEnv
+      expect(() => parseEnv({ ...base, NODE_ENV: nodeEnv, [name]: '' })).toThrow(new RegExp(name))
+    })
+
+    it.each(cases)('refuse %s missing in %s', (name, nodeEnv) => {
+      const base: Record<string, string> = {
+        ...(nodeEnv === 'production' ? production : validEnv),
+        NODE_ENV: nodeEnv
+      }
+      delete base[name]
+      expect(() => parseEnv(base)).toThrow(new RegExp(name))
+    })
+  })
+
   it.each(['staging', 'production'])('refuse to send through SMTP in %s', nodeEnv => {
     expect(() => parseEnv({ ...validEnv, NODE_ENV: nodeEnv })).toThrow(/RESEND_API_KEY/)
   })
