@@ -25,6 +25,17 @@ overrides:
   # effect 3.22.1 or later by itself.
   '@prisma/config>effect': 3.22.1
 
+  # GHSA-v775-f652-7rv6 (engine.io <6.6.12, denial of service through an upgrade error nobody handles, high) reaches
+  # the websocket gateway of the api through socket.io 4.8.3, which asks for engine.io ~6.6.0. 6.6.13 is inside that
+  # range. Remove this when socket.io or Nest resolves engine.io 6.6.12 or later by itself.
+  engine.io: ~6.6.13
+
+  # GHSA-ghv9-86vm-4v8m (cross-spawn >=7.0.0 <7.1.0, command injection on Windows when spawning batch files,
+  # critical) reaches us through prisma > @prisma/dev > foreground-child, a prisma CLI tool that is never part of the
+  # runtime. Every other user of cross-spawn asks for ^7, so 7.1.2 or later in 7.x covers them all with a single copy.
+  # Remove this when prisma and the rest resolve cross-spawn 7.1.0 or later by themselves.
+  cross-spawn: ^7.1.2
+
 # GHSA-fc5q-39xc-vjpf (picomatch <=4.0.7, ReDoS through single-branch repeated extglobs, high) has no patched version.
 # The paths are @parcel/watcher, which sass (under next) and next-intl use to watch files: a build and dev tool that
 # never matches a pattern a user sent, so it is not on the path of a request. Ignored here so that the audit gate
