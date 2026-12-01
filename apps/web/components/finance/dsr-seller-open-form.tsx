@@ -25,7 +25,8 @@ const FIELDS = {
 // The refusals that leave the form as it was typed: by their code, not by the bare status (a 404 of another cause is not one of them)
 const KEPT_AFTER: readonly string[] = [
   ClientErrorCodes.PERMISSION_DENIED,
-  ClientErrorCodes.RESOURCE_NOT_FOUND
+  // The seller has no purchase: the one 404 this form can get (the routes by id, with RESOURCE_NOT_FOUND, are not called from it)
+  ClientErrorCodes.DSR_SELLER_NOT_FOUND
 ]
 type Problems = Partial<Record<(typeof FIELDS)[keyof typeof FIELDS], true>>
 

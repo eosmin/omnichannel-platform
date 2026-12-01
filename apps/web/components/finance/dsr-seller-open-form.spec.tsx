@@ -134,7 +134,7 @@ describe('the form that opens a request of a seller', () => {
 
   it.each([
     [403, 'PERMISSION_DENIED'],
-    [404, 'RESOURCE_NOT_FOUND']
+    [404, 'DSR_SELLER_NOT_FOUND']
   ])(
     'keeps what was typed after a %s, which changed nothing and is fixed by asking again, and never shows it back',
     async (status, code) => {
