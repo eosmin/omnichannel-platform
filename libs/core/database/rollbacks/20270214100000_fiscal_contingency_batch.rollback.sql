@@ -1,9 +1,33 @@
+-- GUARD: it REFUSES (RAISE EXCEPTION with the count) while rows exist that the rollback would lose or misread; a person decides about them first.
+-- The paragraphs below say what is lost once a person has moved the evidence out on purpose: while the rows exist the script refuses and changes nothing.
 -- Rolls back 20270214100000_fiscal_contingency_batch: drops the lots of a contingency and the column that points at them, and gives the guard the form of 20270213100000.
 -- WHAT IS LOST: the record of every lot sent since the migration (its code, its attempts, what the authority answered). The documents stay with
 -- the verdict they already have (accepted or refused); one still held in a lot goes back to being held by its contingency, and NOTHING queues it: after the rollback an operator
 -- asks the release again for each reported contingency (the daily check of stalled documents lists them) inside the window of 72 hours. The authority keeps the lots and their codes. Safe to run twice.
 -- ORDER: roll the code back with this script or after it (the code reads the table and the column).
 BEGIN;
+-- A guard that waits for a writer holds the locks it already took: every wait of this script (the guard and the DDL after it) gives up after 10 seconds (the whole script is one
+-- transaction, so nothing is half done) and a person runs it again. Every guard of this family takes its locks in one fixed order (the table names in C order) so two of them never wait on each other.
+SET LOCAL lock_timeout = '10s';
+-- Refuses while a lot or a document held in one exists: the lot is the record of what the authority answered
+DO $guard$
+DECLARE
+  lots bigint := 0;
+  docs bigint := 0;
+BEGIN
+  IF to_regclass('public.fiscal_contingency_batches') IS NOT NULL THEN
+    EXECUTE 'LOCK TABLE public.fiscal_contingency_batches IN SHARE ROW EXCLUSIVE MODE';
+    EXECUTE 'SELECT count(*) FROM public.fiscal_contingency_batches' INTO lots;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'batch_id' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.fiscal_documents IN SHARE ROW EXCLUSIVE MODE';
+    EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE batch_id IS NOT NULL' INTO docs;
+  END IF;
+  IF lots > 0 OR docs > 0 THEN
+    RAISE EXCEPTION 'a contingency lot exists (% lot(s), % document(s) held in one): it is legal evidence and is not dropped by a rollback', lots, docs;
+  END IF;
+END
+$guard$;
 CREATE OR REPLACE FUNCTION fiscal_document_guard() RETURNS trigger
 SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN

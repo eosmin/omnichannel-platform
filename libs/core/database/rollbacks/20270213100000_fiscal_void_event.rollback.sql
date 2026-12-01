@@ -1,9 +1,29 @@
+-- GUARD: it REFUSES (RAISE EXCEPTION with the count) while rows exist that the rollback would lose or misread; a person decides about them first.
+-- The paragraphs below say what is lost once a person has moved the evidence out on purpose: while the rows exist the script refuses and changes nothing.
+-- ORDER: roll back 20270210100000 (the code of the event) after this script, and expect it to refuse while an accepted document holds a code.
 -- Rolls back 20270213100000_fiscal_void_event: drops the sealed event of the invalidation and gives the guard the form of 20270210100000.
 -- WHAT IS LOST: the signed event of every document voided since the migration (its signature and its content, sealed). The authority keeps the
 -- event and its seal, and the answer to the invalidation (`void_response`) stays; what cannot be rebuilt is the file the receiver is owed with
 -- the issuer's signature, so a delivery of it needs the event kept again. Safe to run twice.
 -- ORDER: roll the code back with this script or after it (the code reads the column and calls the function).
 BEGIN;
+-- A guard that waits for a writer holds the locks it already took: every wait of this script (the guard and the DDL after it) gives up after 10 seconds (the whole script is one
+-- transaction, so nothing is half done) and a person runs it again. Every guard of this family takes its locks in one fixed order (the table names in C order) so two of them never wait on each other.
+SET LOCAL lock_timeout = '10s';
+-- Refuses while a document holds a sealed invalidation event: it cannot be rebuilt and the receiver is owed it
+DO $guard$
+DECLARE
+  held bigint := 0;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'void_event_encrypted' AND NOT attisdropped) THEN
+    EXECUTE 'LOCK TABLE public.fiscal_documents IN SHARE ROW EXCLUSIVE MODE';
+    EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE void_event_encrypted IS NOT NULL' INTO held;
+    IF held > 0 THEN
+      RAISE EXCEPTION 'the signed invalidation event of % fiscal document(s) exists: it is legal evidence and is not dropped by a rollback', held;
+    END IF;
+  END IF;
+END
+$guard$;
 DROP FUNCTION IF EXISTS fiscal_reseal_void_event(text, text, bytea, bytea);
 CREATE OR REPLACE FUNCTION fiscal_document_guard() RETURNS trigger
 SET search_path = pg_catalog, public, pg_temp AS $$
