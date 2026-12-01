@@ -106,7 +106,6 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
       return
     }
     if (!guard.enter()) return
-    setWarnings([])
     create.mutate(body, {
       onSuccess: saved => {
         toast.success(t('saved'))
