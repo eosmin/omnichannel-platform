@@ -108,9 +108,7 @@ function DecisionForm({
             id: requestId,
             body: { confirm: true, reason: DsrSellerDecisionReasons.IDENTITY_VERIFIED }
           }
-        : kind === DsrSellerDecisions.REJECT
-          ? { kind, id: requestId, body: { reason: chosen } }
-          : { kind, id: requestId, body: { reason: chosen } },
+        : { kind, id: requestId, body: { reason: chosen } },
       {
         onSuccess: () => {
           toast.success(t(`${kind}.done`))
