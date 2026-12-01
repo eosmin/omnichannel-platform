@@ -228,6 +228,34 @@ describe('the erasure of a seller waits for the opening of a request for that se
     expect(await erased(seller.purchaseId)).toBe(false)
   })
 
+  // THE ORDER: the lock is taken BEFORE the rows. While the erasure waits for the lock the worker must hold no row of the purchases, or whoever holds
+  // the lock and needs those rows (a document made for the purchase takes a share of its row through a foreign key) would wait for the worker while the
+  // worker waits for it. The probe is a third connection of the owner (the application role has no UPDATE on the purchases, so it cannot ask for the row
+  // lock itself): with the lock taken after the rows, its NOWAIT fails with 55P03 (lock_not_available).
+  it('holds no row of the purchases while it waits for the lock: another session takes them without waiting', async () => {
+    const seller = await dueSeller()
+    const { api } = await apiHoldsTheLock(seller)
+    const { worker, result, settled } = await startErasure(seller)
+    await waitsOnAdvisoryLock(worker)
+
+    const probe = await connect(urls.owner)
+    await probe.query('BEGIN')
+    try {
+      const rows = await probe.query<{ id: string }>(
+        'SELECT id FROM excluded_subject_purchases WHERE organization_id = $1 AND seller_document_hash = $2 FOR UPDATE NOWAIT',
+        [seller.organizationId, seller.hash]
+      )
+      expect(rows.rows.map(row => row.id)).toEqual([seller.purchaseId])
+    } finally {
+      await probe.query('ROLLBACK')
+    }
+    expect(settled()).toBe(false)
+
+    await api.query('ROLLBACK')
+    expect(await result).toBe(1)
+    await worker.query('COMMIT')
+  })
+
   it('goes on and erases when the api gives the lock up without opening a request', async () => {
     const seller = await dueSeller()
     const { api } = await apiHoldsTheLock(seller)
