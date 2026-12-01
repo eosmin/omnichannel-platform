@@ -257,7 +257,7 @@ describe('Merging customers', () => {
           (await owner.customerFiscalData.findUniqueOrThrow({ where: { id: row.id } }))
             .dataEncrypted
         ).toString()
-      ).toBe('sealed-absorbed')
+      ).toBe(unopenableSealed('sealed-absorbed').toString())
       expect((await unmerge(s.survivor.id)).status).toBe(OK)
       expect(await owners(row.id)).toEqual({ [row.id]: s.absorbed.id })
     })

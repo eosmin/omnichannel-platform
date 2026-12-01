@@ -14,7 +14,7 @@ import {
   newDsrExportPassword,
   sealDsrExportPassword
 } from '@platform/core/compliance'
-import { CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
+import { CredentialCipher } from '@platform/core/crypto'
 import { checkDsrSubject } from '@platform/core/customer-erasure'
 import {
   JobContext,
@@ -35,6 +35,7 @@ import { allStoreIds } from '../schedulers/store-sweep'
 import { collectDsrExport, DsrExportTooLargeError } from './dsr-export-data'
 import { streamDsrZip } from './dsr-export-zip'
 import { DsrNoticeSender } from './dsr-notice-sender.service'
+import { openSealedForExport } from './dsr-open-sealed'
 
 // rls-context: the stores are listed from `stores`; every read and write of a request and of a customer runs inside JobContext.forStore
 
@@ -284,7 +285,7 @@ export class DsrExportRunner {
       const content = await collectDsrExport(tx, storeId, row.subjectCustomerIds, {
         head: key => this.storage.head(key),
         // The fiscal values are sealed with the credentials key (the one being rotated included)
-        open: (sealed, aad) => this.cipher.openRotating(sealed, aad, REFUSE_FORMAT_1).credentials
+        open: openSealedForExport(this.cipher)
       })
       const key = StorageKeys.dsrExport(requestId)
       // The ZIP goes to the bucket as it is made: the files are never held whole. The object first, the row after: a death in between leaves an

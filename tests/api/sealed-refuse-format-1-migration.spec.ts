@@ -177,7 +177,12 @@ describe('The migration that makes the bound columns refuse format 1', () => {
   // One row of the table with only the value under test planted in format 1: the migration, back to its state before (the rollback), must refuse
   // to run and say which column holds it. Inside a transaction that is never committed, with the foreign keys and the other CHECKs of the table
   // off for it (the row is not a real one: every other column takes the value of its default or a plain one for its type)
-  async function plant(table: string, column: string): Promise<void> {
+  async function plant(
+    table: string,
+    column: string,
+    value = `'\\\\x01aabbccddeeff'::bytea`,
+    others: Record<string, string> = {}
+  ): Promise<void> {
     await client.query('SET LOCAL session_replication_role = replica')
     const checks = await client.query<{ conname: string }>(
       `SELECT conname FROM pg_constraint WHERE conrelid = to_regclass($1) AND contype = 'c'`,
@@ -210,12 +215,16 @@ describe('The migration that makes the bound columns refuse format 1', () => {
     const names: string[] = []
     const values: string[] = []
     for (const c of columns.rows) {
-      if (c.column_name === column) continue
+      if (c.column_name === column || c.column_name in others) continue
       names.push(`"${c.column_name}"`)
       values.push(literal(c.data_type, c.udt_name))
     }
     names.push(`"${column}"`)
-    values.push(`'\\x01aabbccddeeff'::bytea`)
+    values.push(value)
+    for (const [name, literal] of Object.entries(others)) {
+      names.push(`"${name}"`)
+      values.push(literal)
+    }
     await client.query(
       `INSERT INTO public."${table}" (${names.join(', ')}) VALUES (${values.join(', ')})`
     )
@@ -239,6 +248,40 @@ describe('The migration that makes the bound columns refuse format 1', () => {
       })
     }
   )
+
+  it('refuses to run for a format 1 seller of a purchase from an excluded subject, and names that column', async () => {
+    await inTransaction(async () => {
+      await client.query(body(ROLLBACK))
+      await plant('excluded_subject_purchases', 'seller_encrypted')
+      await client.query('SAVEPOINT s')
+      const failure = await client.query(body(MIGRATION)).then(
+        () => undefined,
+        (error: unknown) => error as { message: string; code?: string }
+      )
+      await client.query('ROLLBACK TO SAVEPOINT s')
+      expect(failure?.code).toBe('23514')
+      expect(failure?.message).toContain('excluded_subject_purchases.seller_encrypted=1')
+    })
+  })
+
+  it('does not stop for an erased seller: an empty seal with the date of the erasure is what an erasure leaves', async () => {
+    await inTransaction(async () => {
+      await client.query(body(ROLLBACK))
+      await plant('excluded_subject_purchases', 'seller_encrypted', `''::bytea`, {
+        seller_erased_at: 'now()'
+      })
+      // `plant` took every CHECK of the table off to write its row; the one of the seller is put back as the database had it before the migration
+      await client.query(
+        `ALTER TABLE public.excluded_subject_purchases ADD CONSTRAINT chk_excluded_subject_purchases_seller
+         CHECK (seller_erased_at IS NOT NULL OR fiscal_reseal_shape_ok(seller_encrypted))`
+      )
+      await client.query(body(MIGRATION))
+      const kept = await client.query(
+        `SELECT 1 FROM pg_constraint WHERE conname = 'chk_excluded_subject_purchases_seller' AND convalidated`
+      )
+      expect(kept.rowCount).toBe(1)
+    })
+  })
 
   it('runs again on a database where it already ran, and its rollback runs twice and touches no row', async () => {
     await inTransaction(async () => {

@@ -12,7 +12,7 @@ import {
   type SellerIndexKey,
   sealDsrExportPassword
 } from '@platform/core/compliance'
-import { CredentialCipher, REFUSE_FORMAT_1 } from '@platform/core/crypto'
+import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, JobContextGoneError, PrismaService } from '@platform/core/database'
 import { DAY_MS, DsrStatus, DsrType } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
@@ -22,6 +22,7 @@ import { StorageService } from '@platform/core/storage-module'
 
 import { DsrExportTooLargeError } from './dsr-export-data'
 import { streamDsrZip } from './dsr-export-zip'
+import { openSealedForExport } from './dsr-open-sealed'
 import {
   collectSellerExport,
   DSR_SELLER_EXPORT_EXCLUDED,
@@ -284,7 +285,7 @@ export class DsrSellerExportRunner {
         indexKeyId: this.indexKey.id,
         head: key => this.storage.head(key),
         // The sealed seller and receiver are opened with the credentials key (the one being rotated included), here and nowhere else
-        open: (sealed, aad) => this.cipher.openRotating(sealed, aad, REFUSE_FORMAT_1).credentials
+        open: openSealedForExport(this.cipher)
       })
       // The object first, the row after: a death in between leaves an object the next try overwrites (same key) and a request still in progress.
       // The ZIP is encrypted with a password of this request alone; it is sealed here and never written anywhere else (not a log, not the audit

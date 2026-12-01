@@ -49,6 +49,15 @@ describe('buildCarrierContext', () => {
     ).toThrow(CarrierCredentialsUnreadableError)
   })
 
+  it('does not open credentials sealed without the data of their row (format 1): the column holds none any more', () => {
+    expect(() =>
+      buildCarrierContext(
+        { ...base, credentials: cipher.seal({ apiKey: 'k-1' }), contact: null },
+        cipher
+      )
+    ).toThrow(CarrierCredentialsUnreadableError)
+  })
+
   it('opens credentials sealed with the previous key while a rotation is on', () => {
     const rotated = new CredentialCipher(Buffer.alloc(32, 9), Buffer.alloc(32, 7))
     const context = buildCarrierContext(

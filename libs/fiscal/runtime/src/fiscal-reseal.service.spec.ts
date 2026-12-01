@@ -172,6 +172,46 @@ describe('FiscalResealService (what the database run cannot show)', () => {
     expect(JSON.stringify(errors)).not.toMatch(/Receptora|0614/)
   })
 
+  it('does not mask a receiver sealed without the data of its document (format 1): it is counted unreadable and no mask is written', async () => {
+    const queryRaw = jest.fn()
+    const unbound = new Uint8Array(new CredentialCipher(newKey).seal({ name: 'Ana', taxId: 'T-1' }))
+    const documents = {
+      findMany: jest
+        .fn()
+        .mockImplementation((args: { where: { receiverMaskedAt?: null } }) =>
+          Promise.resolve(
+            args.where.receiverMaskedAt === null
+              ? [{ id: 'doc-1', receiverEncrypted: unbound }]
+              : []
+          )
+        ),
+      updateMany: jest.fn()
+    }
+    const empty = { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() }
+    const prisma = {
+      client: {
+        customerFiscalData: empty,
+        fiscalDocument: documents,
+        fiscalIssuer: empty,
+        fiscalContingency: empty,
+        excludedSubjectPurchase: empty,
+        $queryRaw: queryRaw
+      }
+    }
+    const service = new FiscalResealService(
+      prisma as never,
+      new CredentialCipher(newKey),
+      audit as never,
+      logger
+    )
+
+    const report = await service.run('org-1', unit)
+
+    expect(queryRaw).not.toHaveBeenCalled()
+    expect(report.masked).toBe(0)
+    expect(report.maskFailed).toEqual({ key_mismatch: 1 })
+  })
+
   it('masks the healthy receiver behind more unreadable ones than the cap of masks written, and counts each unreadable by code', async () => {
     const stranger = new CredentialCipher(randomBytes(32))
     const lost = new Uint8Array(stranger.seal({ name: 'Nobody', taxId: '0614-010101-101-1' }))

@@ -379,6 +379,24 @@ describe('"Connect with Facebook": the login of a channel', () => {
       expect(own.status).toBe(OK)
     })
 
+    it('does not open a token sealed without the data of its session (format 1): the session is as good as gone', async () => {
+      const { id } = await register(login().oauth)
+      const session = await sessionOf(id)
+      const key = CacheKeys.channel.oauthSession(hashToken(session))
+      const record = JSON.parse((await redis.get(key)) ?? '{}') as { sealed: string }
+      const unbound = app.get(CredentialCipher, { strict: false }).seal({ userToken: USER_TOKEN })
+      expect(unbound[0]).toBe(1)
+      await redis.set(
+        key,
+        JSON.stringify({ ...record, sealed: Buffer.from(unbound).toString('base64') }),
+        'KEEPTTL'
+      )
+
+      const response = await asAdmin().get(ApiRoutes.channels.oauthAssets(session))
+
+      expect(response.status).toBe(NOT_FOUND)
+    })
+
     it('keeps the token of the person sealed, under the digest of the session id', async () => {
       const { id } = await register(login().oauth)
       const session = await sessionOf(id)
