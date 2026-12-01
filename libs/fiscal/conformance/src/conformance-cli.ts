@@ -33,6 +33,8 @@ export interface ConformanceCliIo {
   out(text: string): void
   err(text: string): void
   write(path: string, text: string): void
+  // The moment of the run, for the guard of the first minutes of a month; the process leaves it out and the clock is used
+  now?(): Date
 }
 
 // What the process exits with
@@ -231,6 +233,8 @@ async function run(
     counts[name as keyof SvConformanceCounts] = Number.parseInt(found[2] ?? '', 10)
   }
 
+  // One reading of the clock for the guard of the first minutes of a month and for the dates of the plan
+  const now = io.now?.() ?? new Date()
   let provider: FiscalDocumentProvider
   let issuer: FiscalIssuerInput = SvConformanceDemoIssuer
   let credentials: Record<string, unknown> = {}
@@ -248,7 +252,7 @@ async function run(
       return ConformanceExit.REFUSED
     }
     if (!dryRun) {
-      if (svMonthJustStarted(new Date())) {
+      if (svMonthJustStarted(now)) {
         io.err(
           'this does not run in the first minutes of a month (the documents are dated inside the month of the run)\n'
         )
@@ -291,7 +295,7 @@ async function run(
     issuer,
     batch,
     seed: Number.parseInt(seedText, 10),
-    now: new Date(),
+    now,
     counts,
     correlativeOffset: Number.parseInt(offsetText, 10),
     ...(responsible === undefined ? {} : { responsible })

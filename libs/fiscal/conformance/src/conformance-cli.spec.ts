@@ -42,7 +42,10 @@ const FULL: Record<string, string> = {
   [SvSandboxEnvNames.RESPONSIBLE_ID_NUMBER]: '012345678'
 }
 
-function harness() {
+// A day in the middle of a month: no test of the gates of a real send depends on the day it runs
+const MID_MONTH = new Date('2026-12-15T18:00:00.000Z')
+
+function harness(now: Date = MID_MONTH) {
   const out: string[] = []
   const err: string[] = []
   const files = new Map<string, string>()
@@ -53,7 +56,8 @@ function harness() {
     io: {
       out: (text: string) => out.push(text),
       err: (text: string) => err.push(text),
-      write: (path: string, text: string) => files.set(path, text)
+      write: (path: string, text: string) => files.set(path, text),
+      now: () => now
     },
     everything: () => [...out, ...err, ...files.values()].join('')
   }
@@ -128,6 +132,37 @@ describe('the gates of a real send', () => {
     const h = harness()
     expect(await runConformanceCli(['--provider', 'sv'], rest, h.io)).toBe(ConformanceExit.REFUSED)
     for (const secret of Object.values(SECRETS)) expect(h.everything()).not.toContain(secret)
+  })
+
+  // El Salvador is UTC-6 all year: its midnight is 06:00 UTC, and the guard holds the first 30 minutes of the month
+  it.each([
+    ['the first second of a month', '2026-12-01T06:00:00.000Z'],
+    ['the last millisecond of the window', '2026-12-01T06:29:59.999Z'],
+    ['the first minutes of a year', '2027-01-01T06:10:00.000Z']
+  ])('refuses a real send in %s, before it reads the environment', async (_name, moment) => {
+    const h = harness(new Date(moment))
+    expect(await runConformanceCli(['--provider', 'sv'], FULL, h.io)).toBe(ConformanceExit.REFUSED)
+    expect(h.err.join('')).toContain('first minutes of a month')
+  })
+
+  it.each([
+    ['the last millisecond of the month before', '2026-12-01T05:59:59.999Z'],
+    ['the first millisecond after the window', '2026-12-01T06:30:00.000Z'],
+    ['a day in the middle of the month', '2026-12-15T18:00:00.000Z']
+  ])('does not hold a real send back in %s', async (_name, moment) => {
+    const h = harness(new Date(moment))
+    // Nothing set: the run is refused by the environment, which proves the guard of the month let it by
+    expect(await runConformanceCli(['--provider', 'sv'], {}, h.io)).toBe(ConformanceExit.REFUSED)
+    expect(h.err.join('')).not.toContain('first minutes of a month')
+    expect(h.err.join('')).toContain(SvSandboxEnvNames.API_PASSWORD)
+  })
+
+  it('holds a dry run back for nothing in the first minutes of a month', async () => {
+    const h = harness(new Date('2026-12-01T06:10:00.000Z'))
+    expect(await runConformanceCli(['--provider', 'sv', '--dry-run'], {}, h.io)).toBe(
+      ConformanceExit.OK
+    )
+    expect(h.err.join('')).not.toContain('first minutes of a month')
   })
 
   it('refuses where NODE_ENV is production, with everything set and confirmed', async () => {
