@@ -10,6 +10,7 @@ import { DatabaseRoles, type OwnerClient } from '@platform/core/database-testing
 import {
   ExcludedSubjectConflicts,
   ExcludedSubjectProblems,
+  ExcludedSubjectWarnings,
   FiscalEnvironment,
   FiscalIssueOn
 } from '@platform/core/domain'
@@ -403,6 +404,15 @@ describe('Purchases from an excluded subject (D20b)', () => {
     it('accepts what was written while the organization has no issuer, and checks it once it has one', async () => {
       const before = await record({ vatWithheldCents: 77 })
       expect(before.status).toBe(CREATED)
+      // Saved all the same, and told that nothing checked it: the provider's rules are those of the issuer, and there is none
+      expect((before.body as { warnings?: string[] }).warnings).toEqual([
+        ExcludedSubjectWarnings.NO_ISSUER_TO_CHECK
+      ])
+      // The warning is not part of what was written: reading it again does not carry it (the annex checks it again when the month is made)
+      const stored = before.body as { id: string }
+      expect(
+        (await asAdminA().get(ApiRoutes.excludedSubjectPurchases.byId(stored.id))).body
+      ).not.toHaveProperty('warnings')
       const issuer = await asAdminA()
         .put(ApiRoutes.fiscal.issuer)
         .send({
@@ -421,7 +431,10 @@ describe('Purchases from an excluded subject (D20b)', () => {
         problems: [ExcludedSubjectProblems.VAT_WITHHELD_INVALID]
       })
       expect(JSON.stringify(refused.body)).not.toContain(SELLER.documentNumber)
-      expect((await record({ vatWithheldCents: 0 })).status).toBe(CREATED)
+      const checked = await record({ vatWithheldCents: 0 })
+      expect(checked.status).toBe(CREATED)
+      // With an issuer the rules were applied: nothing to warn about
+      expect((checked.body as { warnings?: string[] }).warnings).toEqual([])
     })
   })
 })

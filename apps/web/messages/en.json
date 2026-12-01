@@ -7978,6 +7978,9 @@
         "title": "Purchases from excluded subjects",
         "description": "Record what you paid to a seller who is not a VAT taxpayer, against the invoice of an excluded subject that you issue. A record cannot be edited or deleted afterwards: a mistake is corrected with a new record.",
         "saved": "The purchase was recorded.",
+        "warnings": {
+          "no_issuer_to_check": "The purchase was saved, but this organization has no fiscal issuer set up: the VAT withheld and the codes were not checked. Set up the issuer before closing the month: the annex checks them again and refuses the whole month if one record fails."
+        },
         "form": {
           "label": "New purchase from an excluded subject",
           "seller": "Seller",

@@ -114,7 +114,10 @@ describe('ExcludedSubjectPurchasesService (the sealed seller)', () => {
       const service = new ExcludedSubjectPurchasesService(
         { transaction: (work: (t: unknown) => Promise<unknown>) => work(tx) } as never,
         {} as never,
-        { excludedSubjectProblems: jest.fn().mockResolvedValue([]) } as never,
+        {
+          excludedSubjectProblems: jest.fn().mockResolvedValue([]),
+          hasIssuer: jest.fn().mockResolvedValue(true)
+        } as never,
         cipher,
         indexKey,
         logger
