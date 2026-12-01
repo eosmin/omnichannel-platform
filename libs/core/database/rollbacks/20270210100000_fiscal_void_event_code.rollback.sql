@@ -1,7 +1,21 @@
+-- GUARD: it REFUSES (RAISE EXCEPTION with the count) while rows exist that the rollback would lose or misread; a person decides about them first.
 -- Rolls back 20270210100000_fiscal_void_event_code: drops the code and the moment of the invalidation event and gives the guard the form of
 -- 20270206100000. Safe to run twice. An invalidation that is sent again then gets the code its request makes, as before (nothing else changes).
 -- ORDER: roll the code back with this script or after it (the code reads the columns).
 BEGIN;
+-- Refuses while a document holds the code of its invalidation event: sending again would make another code
+DO $guard$
+DECLARE
+  held bigint := 0;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.fiscal_documents') AND attname = 'void_event_code' AND NOT attisdropped) THEN
+    EXECUTE 'SELECT count(*) FROM public.fiscal_documents WHERE void_event_code IS NOT NULL OR void_event_at IS NOT NULL' INTO held;
+    IF held > 0 THEN
+      RAISE EXCEPTION 'the invalidation event code of % fiscal document(s) exists: it is not dropped by a rollback', held;
+    END IF;
+  END IF;
+END
+$guard$;
 CREATE OR REPLACE FUNCTION fiscal_document_guard() RETURNS trigger
 SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN

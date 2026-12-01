@@ -1,7 +1,25 @@
+-- GUARD: it REFUSES (RAISE EXCEPTION with the count) while rows exist that the rollback would lose or misread; a person decides about them first.
 -- Rolls back 20270215100000_excluded_subject_purchases: the purchases from excluded subjects and their concepts go with their tables, and so do
 -- their triggers. Nothing else refers to them. Safe to run twice. WARNING: the sealed personal data of the sellers goes with the tables: in
 -- production take a backup of both tables first.
 BEGIN;
+-- Refuses while a purchase from an excluded subject exists: it holds the sealed personal data of the seller and is legal evidence
+DO $guard$
+DECLARE
+  purchases bigint := 0;
+  lines bigint := 0;
+BEGIN
+  IF to_regclass('public.excluded_subject_purchases') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.excluded_subject_purchases' INTO purchases;
+  END IF;
+  IF to_regclass('public.excluded_subject_purchase_lines') IS NOT NULL THEN
+    EXECUTE 'SELECT count(*) FROM public.excluded_subject_purchase_lines' INTO lines;
+  END IF;
+  IF purchases > 0 OR lines > 0 THEN
+    RAISE EXCEPTION 'purchases from excluded subjects exist (% purchase(s), % line(s)): they are legal evidence and are not dropped by a rollback', purchases, lines;
+  END IF;
+END
+$guard$;
 DROP TABLE IF EXISTS "excluded_subject_purchase_lines";
 DROP TABLE IF EXISTS "excluded_subject_purchases";
 DROP FUNCTION IF EXISTS check_excluded_subject_purchase_total();

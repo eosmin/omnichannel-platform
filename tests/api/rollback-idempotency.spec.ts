@@ -73,6 +73,13 @@ describe('Rollbacks that are safe to run twice', () => {
       )
     ).rowCount === 1
 
+  // A rollback that would lose evidence refuses with the count; the refusal is inside a savepoint so the case goes on, and it changes nothing
+  const refuses = async (sql: string, message: RegExp): Promise<void> => {
+    await client.query('SAVEPOINT refusal')
+    await expect(client.query(sql)).rejects.toThrow(message)
+    await client.query('ROLLBACK TO SAVEPOINT refusal')
+  }
+
   it.each(IDEMPOTENT)('%s runs a second time without failing', async (file, table, column) => {
     const sql = body(file)
     expect(sql).not.toMatch(/\b(BEGIN|COMMIT)\b\s*;/i)
@@ -123,6 +130,82 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(await count(functions)).toBe(0)
       await client.query(sql)
       expect(await count(entries)).toBe(before)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+  // 20270210100000: the code of an invalidation event is fixed at its first attempt; sending again would make another one, so the rollback refuses
+  // while a document holds one, with the count
+  it('20270210100000_fiscal_void_event_code.rollback.sql refuses while a document holds an event code, and runs twice when none does', async () => {
+    const sql = body('20270210100000_fiscal_void_event_code.rollback.sql')
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await client.query(
+        `INSERT INTO fiscal_documents (id, organization_id, store_id, order_id, sequence_number, document_type, status, provider_id, environment,
+           issuer_snapshot, lines_snapshot, receiver_encrypted, total_cents, tax_cents, void_reason, voided_by, voided_at, void_event_code, void_event_at, updated_at)
+         VALUES ('rb-vc', 'o', 's', 'od', 987654330, 'pending', 'accepted', 'simulator', 'sandbox', '{}', '{}', '\\x01', 1, 0, NULL, NULL, NULL, 'RB-EVENT-CODE', now(), now())`
+      )
+      await refuses(sql, /invalidation event code of 1 fiscal document\(s\) exists/u)
+      expect(await hasColumn('fiscal_documents', 'void_event_code')).toBe(true)
+      expect(
+        (await client.query(`SELECT void_event_code FROM fiscal_documents WHERE id = 'rb-vc'`)).rows
+      ).toEqual([{ void_event_code: 'RB-EVENT-CODE' }])
+      await client.query(
+        `UPDATE fiscal_documents SET void_event_code = NULL, void_event_at = NULL WHERE id = 'rb-vc'`
+      )
+      await client.query(sql)
+      expect(await hasColumn('fiscal_documents', 'void_event_code')).toBe(false)
+      await client.query(sql)
+    } finally {
+      await client.query('ROLLBACK')
+    }
+  })
+  // 20270221100000 compares what was posted, it does not only count: a 'gross' replacement that has a sale entry (or a fiscal document) would be
+  // read 'net' by the books after the rollback, so it refuses; a 'net' one with an entry, and a 'gross' one with nothing posted, do not stop it
+  it('20270221100000_orders_exchange_credit_mode.rollback.sql refuses for a gross replacement that is posted, not for a net one or an unposted gross one', async () => {
+    const sql = body('20270221100000_orders_exchange_credit_mode.rollback.sql')
+    const seed = async (id: string, mode: string, posted: boolean): Promise<void> => {
+      await client.query(
+        `INSERT INTO orders (id, store_id, customer_id, order_number, subtotal_cents, total_cents, payment_method, created_by, updated_at)
+         VALUES ($1, 's', 'c', $1, 1000, 500, 'cash', 'u', now()), ($1 || '-orig', 's', 'c', $1 || '-orig', 1000, 1000, 'cash', 'u', now())`,
+        [id]
+      )
+      await client.query(
+        `UPDATE orders SET exchange_of_order_id = $1 || '-orig', exchange_credit_mode = $2 WHERE id = $1`,
+        [id, mode]
+      )
+      if (posted) {
+        await client.query(
+          `INSERT INTO journal_entries (id, organization_id, number, entry_date, period_id, type, idempotency_key, total_cents, origin, hash, source_type, source_id)
+           VALUES ('rb-je-' || $1, 'rb-org-' || $1, 1, '2026-11-10', 'rb-p', 'sale', 'order:' || $1 || ':sale', 1, 'system', $2, 'order', $1)`,
+          [id, 'a'.repeat(64)]
+        )
+      }
+    }
+    await client.query('BEGIN')
+    try {
+      await client.query('SET LOCAL session_replication_role = replica')
+      await seed('rb-net', 'net', true)
+      await seed('rb-gross-idle', 'gross', false)
+      await client.query('SAVEPOINT clean')
+      await client.query(sql)
+      expect(await hasColumn('orders', 'exchange_credit_mode')).toBe(false)
+      await client.query('ROLLBACK TO SAVEPOINT clean')
+      await seed('rb-gross', 'gross', true)
+      await refuses(
+        sql,
+        /1 replacement order\(s\) booked gross have a posted sale entry or fiscal document \(2 gross in all\)/u
+      )
+      expect(await hasColumn('orders', 'exchange_credit_mode')).toBe(true)
+      expect(
+        (await client.query(`SELECT 1 FROM orders WHERE exchange_credit_mode = 'gross'`)).rowCount
+      ).toBe(2)
+      // Reversed by hand (the entry removed), it runs
+      await client.query(`DELETE FROM journal_entries WHERE id = 'rb-je-rb-gross'`)
+      await client.query(sql)
+      expect(await hasColumn('orders', 'exchange_credit_mode')).toBe(false)
+      await client.query(sql)
     } finally {
       await client.query('ROLLBACK')
     }
@@ -222,7 +305,7 @@ describe('Rollbacks that are safe to run twice', () => {
   })
   // The rollback of the constancia of the exported annexes drops its two append-only tables with rows in them (the triggers refuse a DELETE, never
   // a DROP) and its function; the second run finds nothing. Rows are written with the foreign keys off for the transaction, never committed.
-  it('20270218100000_fiscal_annex_export_constancy.rollback.sql drops the constancia with its rows, and runs a second time on the result', async () => {
+  it('20270218100000_fiscal_annex_export_constancy.rollback.sql refuses with a constancia, and drops the tables once it is moved out, and runs a second time on the result', async () => {
     const sql = body('20270218100000_fiscal_annex_export_constancy.rollback.sql')
     const present = async (name: string): Promise<boolean> =>
       (await client.query<{ found: string | null }>(`SELECT to_regclass($1) AS found`, [name]))
@@ -239,6 +322,13 @@ describe('Rollbacks that are safe to run twice', () => {
          VALUES ('rb-i1', 'o', 'rb-x1', 'r1', '${'c'.repeat(64)}', true)`
       )
       expect(await present('fiscal_annex_exports')).toBe(true)
+      // With a constancia it REFUSES, with the count, and drops nothing
+      await refuses(sql, /constancia of exported annexes exists \(1 export\(s\), 1 item\(s\)\)/u)
+      expect(await present('fiscal_annex_exports')).toBe(true)
+      expect(await present('fiscal_annex_export_items')).toBe(true)
+      // The person who moved the evidence out removes it on purpose (the triggers are off in this transaction)
+      await client.query('DELETE FROM fiscal_annex_export_items')
+      await client.query('DELETE FROM fiscal_annex_exports')
       // The items of the annex 5 (20270226100000) point at the header: its own rollback goes first in a real rollback (it refuses while a constancia
       // exists, so there the evidence is removed on purpose first); this setup holds none
       await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
@@ -660,7 +750,7 @@ describe('Rollbacks that are safe to run twice', () => {
 
   // The rollback of the hand delivery changes data: the rows recorded by hand go back to not sent, the second run finds none and does not fail
   // on the columns the first one dropped. Rows are written with the foreign keys off for the transaction (the owner), and never committed.
-  it('20270208100000_fiscal_delivery_by_hand.rollback.sql puts the hand deliveries back, and runs a second time on the result', async () => {
+  it('20270208100000_fiscal_delivery_by_hand.rollback.sql refuses while a hand delivery exists, and runs a second time on the result', async () => {
     const sql = body('20270208100000_fiscal_delivery_by_hand.rollback.sql')
     await client.query('BEGIN')
     try {
@@ -672,13 +762,18 @@ describe('Rollbacks that are safe to run twice', () => {
                 ('rb-3', 'o', 's', 'd3', 'o3', 'sent', 'email', NULL, NULL, NULL, NULL),
                 ('rb-4', 'o', 's', 'd4', 'o4', 'not_sent', 'none', 'too_large', NULL, NULL, NULL)`
       )
+      // With deliveries recorded by hand it REFUSES, with the count, and changes nothing
+      await refuses(sql, /2 delivery\(ies\) recorded by hand exist/u)
+      expect(await hasColumn('fiscal_deliveries', 'hand_means')).toBe(true)
+      expect(
+        (await client.query(`SELECT 1 FROM fiscal_deliveries WHERE route = 'manual'`)).rowCount
+      ).toBe(2)
+      await client.query(`DELETE FROM fiscal_deliveries WHERE route = 'manual'`)
       await client.query(sql)
       const rows = await client.query(
         `SELECT id, status, route, reason FROM fiscal_deliveries WHERE id LIKE 'rb-%' ORDER BY id`
       )
       expect(rows.rows).toEqual([
-        { id: 'rb-1', status: 'not_sent', route: 'none', reason: 'no_channel' },
-        { id: 'rb-2', status: 'not_sent', route: 'none', reason: 'files_unavailable' },
         { id: 'rb-3', status: 'sent', route: 'email', reason: null },
         { id: 'rb-4', status: 'not_sent', route: 'none', reason: 'too_large' }
       ])
@@ -711,6 +806,14 @@ describe('Rollbacks that are safe to run twice', () => {
       )
       expect(await hasFunction()).toBe(true)
       expect(await guardNamesColumn()).toBe(true)
+      // With a sealed event it REFUSES, with the count, and drops nothing
+      await refuses(sql, /signed invalidation event of 1 fiscal document\(s\) exists/u)
+      expect(await hasColumn('fiscal_documents', 'void_event_encrypted')).toBe(true)
+      expect(await hasFunction()).toBe(true)
+      // Once the event is moved out (the check allows NULL) the rollback runs
+      await client.query(
+        `UPDATE fiscal_documents SET void_event_encrypted = NULL WHERE id = 'rb-doc'`
+      )
       await client.query(sql)
       expect(await hasColumn('fiscal_documents', 'void_event_encrypted')).toBe(false)
       expect(await hasFunction()).toBe(false)
@@ -763,6 +866,13 @@ describe('Rollbacks that are safe to run twice', () => {
       )
       expect(await hasTable()).toBe(true)
       expect(await guardNamesColumn()).toBe(true)
+      // With a lot and a document held in it, it REFUSES, with the counts, and drops nothing
+      await refuses(sql, /contingency lot exists \(1 lot\(s\), 1 document\(s\) held in one\)/u)
+      expect(await hasTable()).toBe(true)
+      expect(await hasColumn('fiscal_documents', 'batch_id')).toBe(true)
+      // The lot moved out and the document freed, the rollback runs and the document stays
+      await client.query(`UPDATE fiscal_documents SET batch_id = NULL WHERE id = 'rb-doc-b'`)
+      await client.query('DELETE FROM fiscal_contingency_batches')
       await client.query(sql)
       expect(await hasColumn('fiscal_documents', 'batch_id')).toBe(false)
       expect(await hasTable()).toBe(false)
@@ -1026,7 +1136,7 @@ describe('Rollbacks that are safe to run twice', () => {
 
   // The rollback of the purchases from excluded subjects drops both tables and their five functions, with their rows (nothing else refers to
   // them), and the second run finds nothing. Rows are written with the foreign keys and the triggers off for the transaction, never committed.
-  it('20270215100000_excluded_subject_purchases.rollback.sql drops the tables with their rows, and runs a second time on the result', async () => {
+  it('20270215100000_excluded_subject_purchases.rollback.sql refuses while a purchase exists, drops the tables once it is moved out, and runs a second time', async () => {
     const sql = body('20270215100000_excluded_subject_purchases.rollback.sql')
     const found = async (name: string): Promise<boolean> =>
       (await client.query<{ found: string | null }>(`SELECT to_regclass($1) AS found`, [name]))
@@ -1050,6 +1160,13 @@ describe('Rollbacks that are safe to run twice', () => {
       )
       expect(await found('excluded_subject_purchases')).toBe(true)
       expect(await functions()).toBe(5)
+      // With a purchase it REFUSES, with the counts, and drops nothing
+      await refuses(sql, /purchases from excluded subjects exist \(1 purchase\(s\), 1 line\(s\)\)/u)
+      expect(await found('excluded_subject_purchases')).toBe(true)
+      expect(await functions()).toBe(5)
+      // The person who moved the evidence out removes it on purpose (the triggers are off in this transaction)
+      await client.query('DELETE FROM excluded_subject_purchase_lines')
+      await client.query('DELETE FROM excluded_subject_purchases')
       // The invoice of an excluded subject (20270223100000) points at the table: its own rollback goes first in a real rollback, and refuses while an
       // invoice exists. Here no invoice exists, so the dependency is removed as that rollback would
       await client.query(
