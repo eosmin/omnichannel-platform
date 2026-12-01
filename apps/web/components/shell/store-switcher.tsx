@@ -36,9 +36,11 @@ export function StoreSwitcher({
         <Button
           variant="outline"
           // The name of the button holds the words it shows (WCAG 2.5.3): whoever drives the screen by voice says what they see. With a store
-          // chosen it is "<store>: change store"; with none, the visible "Choose a store" is already the name.
+          // chosen it is "<store>: change store"; with none, "Select a store: switch store" (the pages of the organization have no store, and the e2e finds the button by "switch store").
           aria-label={
-            current === undefined ? undefined : t('switchStoreNamed', { store: current.storeName })
+            current === undefined
+              ? t('switchStoreNone')
+              : t('switchStoreNamed', { store: current.storeName })
           }
           className="max-w-full min-w-0"
           {...extra}

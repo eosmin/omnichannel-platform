@@ -53,4 +53,14 @@ describe.each(['es', 'en'] as const)('the store switcher in %s', locale => {
     expect(name).toContain('Tienda Centro')
     expect(name.length).toBeGreaterThan('Tienda Centro'.length + 3)
   })
+
+  // The e2e (and whoever knew the old name) finds the button by the words "switch store", with a store chosen or not
+  it.each([
+    ['with a store chosen', 's1'],
+    ['with none chosen', null]
+  ])('still has the words of its old name in its name, %s', (_case, current) => {
+    renderSwitcher(locale, current)
+    const name = screen.getByRole('button').getAttribute('aria-label') ?? ''
+    expect(name.toLowerCase()).toContain(catalogs[locale].shell.switchStore.toLowerCase())
+  })
 })

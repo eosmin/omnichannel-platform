@@ -2221,6 +2221,7 @@
   "shell": {
     "switchStore": "Switch store",
     "switchStoreNamed": "{store}: switch store",
+    "switchStoreNone": "Select a store: switch store",
     "selectStore": "Select a store",
     "stores": "Stores",
     "manageStores": "Manage stores",

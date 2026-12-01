@@ -2221,6 +2221,7 @@
   "shell": {
     "switchStore": "Cambiar de tienda",
     "switchStoreNamed": "{store}: cambiar de tienda",
+    "switchStoreNone": "Elige una tienda: cambiar de tienda",
     "selectStore": "Elige una tienda",
     "stores": "Tiendas",
     "manageStores": "Administrar tiendas",
