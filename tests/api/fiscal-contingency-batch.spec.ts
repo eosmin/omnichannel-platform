@@ -1,9 +1,10 @@
 import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
+import pg from 'pg'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
-import type { OwnerClient } from '@platform/core/database-testing'
+import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalBatchConsultState,
   FiscalConsultState,
@@ -71,9 +72,16 @@ const control = {
 const asked: {
   consultOne: ((index: number, built: BuiltDocument) => ConsultResult) | null
   calls: number
+  // For calls that overlap: the answer is chosen by the index of the document in its lot (read from the idempotency key of the question, so two
+  // callers that ask at once do not share a counter), and `before` holds the question until the case lets it through
+  byIndex: {
+    before: (index: number) => Promise<void>
+    answer: (index: number) => ConsultResult
+  } | null
 } = {
   consultOne: null,
-  calls: 0
+  calls: 0,
+  byIndex: null
 }
 const sent: FiscalBatchRequest[] = []
 const oneByOne: string[] = []
@@ -114,6 +122,14 @@ function batchProvider(): FiscalDocumentProvider {
       return base.submit(built, ctx)
     },
     consult: (built, ctx) => {
+      const overlapping = asked.byIndex
+      if (overlapping !== null) {
+        const index = Number(ctx.idempotencyKey.split(':').pop())
+        if (!Number.isInteger(index)) {
+          return Promise.reject(new Error('the question carries no index of a document'))
+        }
+        return overlapping.before(index).then(() => overlapping.answer(index))
+      }
       if (asked.consultOne === null) return base.consult(built, ctx)
       const index = asked.calls
       asked.calls += 1
@@ -181,6 +197,7 @@ describe('The contingency sent in lots (D16)', () => {
     oneByOne.length = 0
     asked.consultOne = null
     asked.calls = 0
+    asked.byIndex = null
     alerts.length = 0
   })
 
@@ -1080,6 +1097,183 @@ describe('The contingency sent in lots (D16)', () => {
         (await api(app, ctx.adminB, ctx.storeB).get(ApiRoutes.fiscal.contingency.batch(lot.id)))
           .status
       ).toBe(404)
+    })
+
+    // The guards of the lot given up that two people (a double click, two tabs) or a step in flight test at the same instant. Each case holds
+    // the overlap with something the case controls (a question to the authority that waits, a row held by another connection), never with a sleep.
+    describe('when something else touches the lot while it is given up', () => {
+      const batchAlerts = () =>
+        alerts.filter(alert => alert.kind === FiscalContingencyAlertKind.BATCH_ABANDONED)
+
+      it('does every effect once when two calls give up the same lot at the same time: one alert, one audit entry, one settlement of each document, and never a 5xx', async () => {
+        const { made, lot } = await pendingPastWindow()
+        // Both calls are held at the first question to the authority: it comes after the checks of the lot (so both passed them while the lot
+        // was still pending) and before anything changes. The case lets them go together once both are there.
+        let arrived = 0
+        let release: () => void = () => undefined
+        const together = new Promise<void>(resolve => {
+          release = resolve
+        })
+        asked.byIndex = {
+          before: index => {
+            if (index !== 0) return Promise.resolve()
+            arrived += 1
+            if (arrived === 2) release()
+            // A second call that never gets here fails the case at once, with the reason, and does not leave the first one hanging
+            return Promise.race([
+              together,
+              new Promise<void>((_, reject) => {
+                setTimeout(
+                  () => reject(new Error('the second call never reached the authority')),
+                  5000
+                ).unref()
+              })
+            ])
+          },
+          answer: index =>
+            index === 0 ? ACCEPTED_BY_AUTHORITY(index) : { state: FiscalConsultState.NOT_FOUND }
+        }
+        const answers = await Promise.all([give(lot.id), give(lot.id)])
+        expect(arrived).toBe(2)
+        // The one that lost is told the lot is as it asked (200) or that a step ran meanwhile (409): never a failure of the server
+        for (const answer of answers) expect([OK, 409]).toContain(answer.status)
+        expect(answers.filter(answer => answer.status === OK).length).toBeGreaterThanOrEqual(1)
+        for (const answer of answers.filter(item => item.status === 409)) {
+          expect(reasonOf(answer.body)).toBe('batch_step_running')
+        }
+        // The lot, and each document settled once
+        expect(await lotRow(lot.id)).toMatchObject({
+          status: FiscalBatchStatus.ABANDONED,
+          abandonReason: 'window_over'
+        })
+        const accepted = await row(made.documentIds[0] as string)
+        expect(accepted).toMatchObject({
+          status: FiscalDocumentStatus.ACCEPTED,
+          externalNumber: 'HELD-0',
+          claimToken: null,
+          attempts: 1
+        })
+        expect(await row(made.documentIds[1] as string)).toMatchObject({
+          status: FiscalDocumentStatus.REJECTED,
+          rejectionReason: FiscalRejectionReasons.BATCH_ABANDONED,
+          claimToken: null,
+          submission: 2,
+          attempts: 0
+        })
+        // Told once, and written once in the audit trail
+        expect(batchAlerts()).toHaveLength(1)
+        const entries = await waitForAuditEntries(owner, {
+          action: AuditAction.FISCAL_BATCH_ABANDONED,
+          resourceId: made.id
+        })
+        expect(entries).toHaveLength(1)
+        // Another call afterwards finds it given up and is told so, with nothing more done
+        expect(reasonOf((await give(lot.id)).body)).toBe('batch_already_abandoned')
+        expect(batchAlerts()).toHaveLength(1)
+      })
+
+      it('does not close the lot while one of its documents is still held by a step that is alive: it is left as it was, with nothing refused, told or written', async () => {
+        const { made, lot } = await pendingPastWindow()
+        const [firstId, secondId] = made.documentIds as [string, string]
+        asked.byIndex = {
+          // A step of the lot claims the second document after the checks and before the lot is closed: it is in flight, with a claim that is
+          // not over, and the person's call must not refuse it nor close the lot over it
+          before: async index => {
+            if (index !== 1) return
+            await owner.fiscalDocument.update({
+              where: { id: secondId },
+              data: { status: FiscalDocumentStatus.SUBMITTED, claimToken: 'live-step-claim' }
+            })
+          },
+          answer: () => ({ state: FiscalConsultState.NOT_FOUND })
+        }
+        const answer = await give(lot.id)
+        expect(answer.status).toBe(409)
+        expect(reasonOf(answer.body)).toBe('batch_step_running')
+        expect(await lotRow(lot.id)).toMatchObject({
+          status: FiscalBatchStatus.PENDING,
+          abandonedAt: null,
+          abandonReason: null
+        })
+        // The document that was free to refuse is not refused either: all of it is undone together
+        expect(await row(firstId)).toMatchObject({
+          status: FiscalDocumentStatus.QUEUED,
+          rejectionReason: null,
+          submission: 1
+        })
+        expect(await row(secondId)).toMatchObject({
+          status: FiscalDocumentStatus.SUBMITTED,
+          claimToken: 'live-step-claim'
+        })
+        expect(batchAlerts()).toHaveLength(0)
+        expect(
+          await owner.auditLog.count({
+            where: { action: AuditAction.FISCAL_BATCH_ABANDONED, resourceId: made.id }
+          })
+        ).toBe(0)
+      })
+
+      it('makes the settlement of a document wait for whoever else holds its row, and applies the verdict only afterwards, once', async () => {
+        const { made, lot } = await pendingPastWindow()
+        const [firstId] = made.documentIds as [string, string]
+        asked.consultOne = index =>
+          index === 0 ? ACCEPTED_BY_AUTHORITY(index) : { state: FiscalConsultState.NOT_FOUND }
+        // Another connection holds the row of the first document in the way a write of a table that points at it does (a key share): it does
+        // not stop a plain update of the row, but it does stop the lock the settlement takes to read the document before it claims it
+        const holder = new pg.Client({ connectionString: connectionUrls().owner })
+        const watcher = new pg.Client({ connectionString: connectionUrls().owner })
+        let pending: Promise<{ status: number }> | null = null
+        try {
+          await holder.connect()
+          await watcher.connect()
+          const holderPid = (
+            (await holder.query('SELECT pg_backend_pid() AS pid')).rows[0] as { pid: number }
+          ).pid
+          await holder.query('BEGIN')
+          await holder.query('SELECT id FROM fiscal_documents WHERE id = $1 FOR KEY SHARE', [
+            firstId
+          ])
+          let finished = false
+          const call = give(lot.id).then(answer => {
+            finished = true
+            return answer
+          })
+          pending = call
+          // The call reaches the settlement and WAITS on the row: seen in the database (a session blocked by the holder), never assumed from
+          // the time it takes
+          const waiting = async (): Promise<boolean> => {
+            const seen = await watcher.query(
+              'SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid))',
+              [holderPid]
+            )
+            return (seen.rowCount ?? 0) > 0
+          }
+          let blocked = false
+          for (let tries = 0; tries < 200 && !finished && !blocked; tries += 1) {
+            blocked = await waiting()
+            if (!blocked) await new Promise(resolve => setTimeout(resolve, 50))
+          }
+          expect(blocked).toBe(true)
+          // While it waits nothing was decided
+          expect(finished).toBe(false)
+          expect((await row(firstId)).status).toBe(FiscalDocumentStatus.QUEUED)
+          await holder.query('ROLLBACK')
+          const answer = await call
+          expect(answer.status).toBe(OK)
+          expect(await row(firstId)).toMatchObject({
+            status: FiscalDocumentStatus.ACCEPTED,
+            externalNumber: 'HELD-0',
+            attempts: 1
+          })
+          expect(batchAlerts()).toHaveLength(1)
+        } finally {
+          await holder.query('ROLLBACK').catch(() => undefined)
+          // The call that was waiting ends before the next case starts, whatever happened above
+          if (pending !== null) await pending.catch(() => undefined)
+          await holder.end().catch(() => undefined)
+          await watcher.end().catch(() => undefined)
+        }
+      })
     })
   })
 
