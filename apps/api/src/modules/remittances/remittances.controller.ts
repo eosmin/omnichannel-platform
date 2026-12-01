@@ -104,6 +104,7 @@ export class RemittancesController {
 
   // Deciding a surplus moves money in the books (E5b): remittances:manage here, and the permission to move money in the service. The decider is the
   // person of the request, never a value of the body.
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.surplusDecide(':holdId'))
   @HttpCode(HttpStatusCodes.OK)
@@ -128,6 +129,7 @@ export class RemittancesController {
   }
 
   // A draft by hand: the connection and, when the agent has them, the lines
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.list)
   @HttpCode(HttpStatusCodes.CREATED)
@@ -141,6 +143,7 @@ export class RemittancesController {
   }
 
   // A draft nobody wants; a confirmed remittance is never deleted (it is voided)
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @NoTenantTransaction(
     'removes the file of the draft from the bucket: the rows go in one short unit of the service, and the bucket is called after it with no context open'
@@ -154,6 +157,7 @@ export class RemittancesController {
     await this.remittances.discard(store.id, remittanceId)
   }
 
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.lines(':id'))
   @HttpCode(HttpStatusCodes.CREATED)
@@ -165,6 +169,7 @@ export class RemittancesController {
     return this.remittances.addLines(store.id, remittanceId, body)
   }
 
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Patch(ApiRoutes.remittances.lineById(':id', ':lineId'))
   updateLine(
@@ -176,6 +181,7 @@ export class RemittancesController {
     return this.remittances.updateLine(store.id, remittanceId, lineId, body)
   }
 
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.confirm(':id'))
   @HttpCode(HttpStatusCodes.OK)
@@ -191,6 +197,7 @@ export class RemittancesController {
 
   // Writing off the difference of a guide that did not match its remittance moves money in the books (TDD_18 §4.2 E7): it asks for
   // remittances:manage and, in the service, for the permission to move money. The amount is not in the request: the books work it out
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.writeOff(':shipmentId'))
   @HttpCode(HttpStatusCodes.OK)
@@ -204,6 +211,7 @@ export class RemittancesController {
   }
 
   // Voiding a confirmed remittance is a HIGH-tier action (TDD_09 §11.1): the screen asks twice, and the entry says who did it
+  @NoStore()
   @RequirePermissions(Permissions.REMITTANCES_MANAGE)
   @Post(ApiRoutes.remittances.void(':id'))
   @HttpCode(HttpStatusCodes.OK)
