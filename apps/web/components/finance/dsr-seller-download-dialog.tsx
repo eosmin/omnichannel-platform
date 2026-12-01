@@ -13,9 +13,9 @@ import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
 
 // The file of a request for a seller's data, encrypted, and its password. Asking for it is its own action (each ask is audited and signs a new
-// link of a few minutes), so the dialog opens on a button and not on the answer. The password is shown ONCE: it lives in the state of this
-// component only (never storage, the cache, the address or the history), the mutation drops it as soon as it ends, and it is cleared when the
-// page is left or the dialog closes. The reviewer gives it to the seller by a channel other than the one that carries the link.
+// link of a few minutes), so the dialog opens on a button and not on the answer. The dialog does not keep the password: it lives in the state of
+// this component only (never storage, the cache, the address or the history), the mutation drops it as soon as it ends, and it is cleared when
+// the page is left or the dialog closes. Asking again (until the file expires) signs a new link and gives the same password. The reviewer gives it to the seller by a channel other than the one that carries the link.
 export function DsrSellerDownloadDialog({
   storeId,
   requestId,

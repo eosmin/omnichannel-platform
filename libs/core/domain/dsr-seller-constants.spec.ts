@@ -1,5 +1,10 @@
 import {
   createDsrSellerRequestSchema,
+  DSR_SELLER_DECISION_REASONS,
+  DsrSellerDecisionReasons,
+  dsrSellerApproveSchema,
+  dsrSellerDecisionSchema,
+  dsrSellerRejectSchema,
   DsrSellerLimits,
   retentionEndsOn,
   settleUnreadableSellerSchema
@@ -75,5 +80,36 @@ describe('retentionEndsOn', () => {
 
   it('never ends before the years it names when the day has no counterpart', () => {
     expect(retentionEndsOn(new Date('2028-02-29T00:00:00.000Z'), 10)).toBe('2038-03-01')
+  })
+})
+
+describe('the reason of each decision on the request of a seller (reason x action)', () => {
+  it('approves only with "identity verified", with the box ticked', () => {
+    for (const reason of DSR_SELLER_DECISION_REASONS) {
+      expect(dsrSellerApproveSchema.safeParse({ confirm: true, reason }).success).toBe(
+        reason === DsrSellerDecisionReasons.IDENTITY_VERIFIED
+      )
+    }
+    expect(
+      dsrSellerApproveSchema.safeParse({
+        confirm: false,
+        reason: DsrSellerDecisionReasons.IDENTITY_VERIFIED
+      }).success
+    ).toBe(false)
+  })
+
+  it('rejects with every reason but "identity verified"', () => {
+    for (const reason of DSR_SELLER_DECISION_REASONS) {
+      expect(dsrSellerRejectSchema.safeParse({ reason }).success).toBe(
+        reason !== DsrSellerDecisionReasons.IDENTITY_VERIFIED
+      )
+    }
+  })
+
+  it('closes with every reason of the list, and with nothing outside it', () => {
+    for (const reason of DSR_SELLER_DECISION_REASONS) {
+      expect(dsrSellerDecisionSchema.safeParse({ reason }).success).toBe(true)
+    }
+    expect(dsrSellerDecisionSchema.safeParse({ reason: 'free text' }).success).toBe(false)
   })
 })

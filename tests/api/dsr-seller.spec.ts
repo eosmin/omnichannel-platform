@@ -220,7 +220,7 @@ describe('The data requests of the seller of a purchase from an excluded subject
         // One open request per seller: the next spelling is the same seller
         await api(app, ctx.adminA, ctx.storeA)
           .post(ApiRoutes.compliance.dsrSellerReject((response.body as RequestBody).id))
-          .send({ reason: REASON })
+          .send({ reason: DsrSellerDecisionReasons.REQUEST_WITHDRAWN })
       }
     })
 
@@ -444,7 +444,7 @@ describe('The data requests of the seller of a purchase from an excluded subject
     const reject = (id: string, actor: Actor = ctx.adminA) =>
       api(app, actor, ctx.storeA)
         .post(ApiRoutes.compliance.dsrSellerReject(id))
-        .send({ reason: REASON })
+        .send({ reason: DsrSellerDecisionReasons.REQUEST_WITHDRAWN })
     const close = (id: string, actor: Actor = ctx.adminA, reason: string = REASON) =>
       api(app, actor, ctx.storeA).post(ApiRoutes.compliance.dsrSellerClose(id)).send({ reason })
     // The file the worker makes (its content is proved in dsr-seller-export.spec.ts): closing to hand the data over waits for it
@@ -458,6 +458,8 @@ describe('The data requests of the seller of a purchase from an excluded subject
       const { id } = await inReview()
       const self = await approve(id, ctx.adminA)
       expect(self.status).toBe(FORBIDDEN)
+      // Its own code, not the generic "no permission": the person is an administrator and the text must say who has to decide
+      expect(codeOf(self.body)).toBe(ErrorCodes.DSR_SELLER_SAME_PERSON)
       const approved = await approve(id, secondAdmin)
       expect(approved.status).toBe(OK)
       expect((approved.body as RequestBody).status).toBe(DsrStatus.IN_PROGRESS)
@@ -492,6 +494,52 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect((approved.body as { notes: string }).notes).toBe(
         DsrSellerDecisionReasons.IDENTITY_VERIFIED
       )
+    })
+
+    // The matrix reason x action: approving takes only "identity verified", rejecting takes every reason but that one, closing takes them all.
+    // A refused reason changes nothing in the row
+    describe.each(Object.values(DsrSellerDecisionReasons))('the reason %s', reason => {
+      const approves = reason === DsrSellerDecisionReasons.IDENTITY_VERIFIED
+      const send = (action: 'approve' | 'reject' | 'close', id: string, actor: Actor) =>
+        api(app, actor, ctx.storeA)
+          .post(
+            action === 'approve'
+              ? ApiRoutes.compliance.dsrSellerApprove(id)
+              : action === 'reject'
+                ? ApiRoutes.compliance.dsrSellerReject(id)
+                : ApiRoutes.compliance.dsrSellerClose(id)
+          )
+          .send(action === 'approve' ? { confirm: true, reason } : { reason })
+
+      it(`${approves ? 'approves' : 'refuses to approve'} with it`, async () => {
+        const { id } = await inReview()
+        const response = await send('approve', id, secondAdmin)
+        expect(response.status).toBe(approves ? OK : BAD_REQUEST)
+        const row = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })
+        expect(row.status).toBe(approves ? DsrStatus.IN_PROGRESS : DsrStatus.MANUAL_REVIEW)
+        if (!approves) {
+          expect(row.notes).toBeNull()
+          expect(row.approvals).toEqual([])
+        }
+      })
+
+      it(`${approves ? 'refuses to reject' : 'rejects'} with it`, async () => {
+        const { id } = await inReview()
+        const response = await send('reject', id, ctx.adminA)
+        expect(response.status).toBe(approves ? BAD_REQUEST : OK)
+        const row = await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id } })
+        expect(row.status).toBe(approves ? DsrStatus.MANUAL_REVIEW : DsrStatus.REJECTED)
+        if (approves) expect(row.notes).toBeNull()
+      })
+
+      it('closes with it', async () => {
+        const { id } = await inReview()
+        expect((await approve(id, secondAdmin)).status).toBe(OK)
+        await withFile(id)
+        const response = await send('close', id, secondAdmin)
+        expect(response.status).toBe(OK)
+        expect((response.body as RequestBody).status).toBe(DsrStatus.COMPLETED)
+      })
     })
 
     it('refuses the decisions to a person without both permissions', async () => {
@@ -541,7 +589,10 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(codeOf((await close(id)).body)).toBe(ErrorCodes.DSR_NOT_REVIEWABLE)
       expect((await approve(id, secondAdmin)).status).toBe(OK)
       // The person who opened the request does not end it
-      expect((await close(id, ctx.adminA)).status).toBe(FORBIDDEN)
+      const selfClose = await close(id, ctx.adminA)
+      expect(selfClose.status).toBe(FORBIDDEN)
+      // Its own code: the text of the screen says the person cannot close it either, and a generic "no permission" would say something else
+      expect(codeOf(selfClose.body)).toBe(ErrorCodes.DSR_SELLER_SAME_PERSON)
       // Handing the data over needs the file: without it the closing is a 409 and the request stays open
       const early = await close(id, secondAdmin)
       expect(early.status).toBe(CONFLICT)

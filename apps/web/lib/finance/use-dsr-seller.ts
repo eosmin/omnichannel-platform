@@ -31,6 +31,7 @@ import type {
   CreateDsrSellerRequestBody,
   DsrSellerApproveBody,
   DsrSellerDecisionBody,
+  DsrSellerRejectBody,
   SettleUnreadableSellerBody
 } from '@platform/core/domain'
 
@@ -78,7 +79,8 @@ export function useDsrSellerDecision(
   DsrSellerRequestView,
   Error,
   | { kind: 'approve'; id: string; body: DsrSellerApproveBody }
-  | { kind: 'reject' | 'close'; id: string; body: DsrSellerDecisionBody }
+  | { kind: 'reject'; id: string; body: DsrSellerRejectBody }
+  | { kind: 'close'; id: string; body: DsrSellerDecisionBody }
 > {
   const queryClient = useQueryClient()
   return useMutation({

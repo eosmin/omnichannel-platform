@@ -335,6 +335,8 @@ export const ErrorCodes = {
   // A seller's request that is closed to hand the data over has no file yet (the export of the worker has not ended): closing waits for it, or
   // the closing says in its reason that nothing is handed over (DSR-seller PR 2b)
   DSR_SELLER_EXPORT_REQUIRED: 'DSR_SELLER_EXPORT_REQUIRED',
+  // The person who opened a seller's request tries to approve or close it: two different people take part (DSR-seller, WEB-01)
+  DSR_SELLER_SAME_PERSON: 'DSR_SELLER_SAME_PERSON',
   // The file of a seller's request is asked for before it exists, after it expired, or on a request that is not approved
   DSR_SELLER_EXPORT_NOT_READY: 'DSR_SELLER_EXPORT_NOT_READY',
 

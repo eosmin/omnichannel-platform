@@ -8351,7 +8351,7 @@ describe('Tenant isolation', () => {
       {
         name: 'reject',
         path: ApiRoutes.compliance.dsrSellerReject,
-        body: { reason: 'identity_verified' }
+        body: { reason: 'request_withdrawn' }
       },
       {
         name: 'close',
@@ -8446,7 +8446,7 @@ describe('Tenant isolation', () => {
       ).toBe(404)
       const crossed = await api(app, ctx.adminA, ctx.storeA)
         .post(ApiRoutes.compliance.dsrSellerReject(customer.id))
-        .send({ reason: 'identity_verified' })
+        .send({ reason: 'request_withdrawn' })
       expect(crossed.status).toBe(404)
       expect(
         (await owner.dataSubjectRequest.findUniqueOrThrow({ where: { id: customer.id } })).status
