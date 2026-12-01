@@ -151,6 +151,7 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(
         (await client.query(`SELECT void_event_code FROM fiscal_documents WHERE id = 'rb-vc'`)).rows
       ).toEqual([{ void_event_code: 'RB-EVENT-CODE' }])
+      // The check of the table ties the code to its moment (both set or both null), so the code alone is what the guard reads
       await client.query(
         `UPDATE fiscal_documents SET void_event_code = NULL, void_event_at = NULL WHERE id = 'rb-vc'`
       )
@@ -237,7 +238,7 @@ describe('Rollbacks that are safe to run twice', () => {
         (await client.query(`SELECT 1 FROM orders WHERE exchange_credit_mode = 'gross'`)).rowCount
       ).toBe(2)
       // Reversed by hand (the entry removed), it runs
-      await client.query(`DELETE FROM journal_entries WHERE id = 'rb-je-rb-gross'`)
+      await client.query('DELETE FROM journal_entries WHERE id = ANY($1)', [['rb-je-rb-gross']])
       await client.query(sql)
       expect(await hasColumn('orders', 'exchange_credit_mode')).toBe(false)
       await client.query(sql)
@@ -361,17 +362,17 @@ describe('Rollbacks that are safe to run twice', () => {
       await refuses(sql, /constancia of exported annexes exists \(1 export\(s\), 1 item\(s\)\)/u)
       // Each table is a leg of the guard and refuses on its own
       await client.query('SAVEPOINT legs')
-      await client.query('DELETE FROM fiscal_annex_export_items')
+      await client.query('DELETE FROM fiscal_annex_export_items WHERE id = ANY($1)', [['rb-i1']])
       await refuses(sql, /\(1 export\(s\), 0 item\(s\)\)/u)
       await client.query('ROLLBACK TO SAVEPOINT legs')
-      await client.query('DELETE FROM fiscal_annex_exports')
+      await client.query('DELETE FROM fiscal_annex_exports WHERE id = ANY($1)', [['rb-x1']])
       await refuses(sql, /\(0 export\(s\), 1 item\(s\)\)/u)
       await client.query('ROLLBACK TO SAVEPOINT legs')
       expect(await present('fiscal_annex_exports')).toBe(true)
       expect(await present('fiscal_annex_export_items')).toBe(true)
       // The person who moved the evidence out removes it on purpose (the triggers are off in this transaction)
-      await client.query('DELETE FROM fiscal_annex_export_items')
-      await client.query('DELETE FROM fiscal_annex_exports')
+      await client.query('DELETE FROM fiscal_annex_export_items WHERE id = ANY($1)', [['rb-i1']])
+      await client.query('DELETE FROM fiscal_annex_exports WHERE id = ANY($1)', [['rb-x1']])
       // The items of the annex 5 (20270226100000) point at the header: its own rollback goes first in a real rollback (it refuses while a constancia
       // exists, so there the evidence is removed on purpose first); this setup holds none
       await client.query('DROP TABLE IF EXISTS fiscal_annex_export_purchase_items')
@@ -811,7 +812,7 @@ describe('Rollbacks that are safe to run twice', () => {
       expect(
         (await client.query(`SELECT 1 FROM fiscal_deliveries WHERE route = 'manual'`)).rowCount
       ).toBe(2)
-      await client.query(`DELETE FROM fiscal_deliveries WHERE route = 'manual'`)
+      await client.query('DELETE FROM fiscal_deliveries WHERE id = ANY($1)', [['rb-1', 'rb-2']])
       await client.query(sql)
       const rows = await client.query(
         `SELECT id, status, route, reason FROM fiscal_deliveries WHERE id LIKE 'rb-%' ORDER BY id`
@@ -916,14 +917,14 @@ describe('Rollbacks that are safe to run twice', () => {
       await client.query(`UPDATE fiscal_documents SET batch_id = NULL WHERE id = 'rb-doc-b'`)
       await refuses(sql, /\(1 lot\(s\), 0 document\(s\) held in one\)/u)
       await client.query('ROLLBACK TO SAVEPOINT legs')
-      await client.query('DELETE FROM fiscal_contingency_batches')
+      await client.query('DELETE FROM fiscal_contingency_batches WHERE id = ANY($1)', [['rb-b']])
       await refuses(sql, /\(0 lot\(s\), 1 document\(s\) held in one\)/u)
       await client.query('ROLLBACK TO SAVEPOINT legs')
       expect(await hasTable()).toBe(true)
       expect(await hasColumn('fiscal_documents', 'batch_id')).toBe(true)
       // The lot moved out and the document freed, the rollback runs and the document stays
       await client.query(`UPDATE fiscal_documents SET batch_id = NULL WHERE id = 'rb-doc-b'`)
-      await client.query('DELETE FROM fiscal_contingency_batches')
+      await client.query('DELETE FROM fiscal_contingency_batches WHERE id = ANY($1)', [['rb-b']])
       await client.query(sql)
       expect(await hasColumn('fiscal_documents', 'batch_id')).toBe(false)
       expect(await hasTable()).toBe(false)
@@ -1215,17 +1216,21 @@ describe('Rollbacks that are safe to run twice', () => {
       await refuses(sql, /purchases from excluded subjects exist \(1 purchase\(s\), 1 line\(s\)\)/u)
       // Each table is a leg of the guard and refuses on its own
       await client.query('SAVEPOINT legs')
-      await client.query('DELETE FROM excluded_subject_purchase_lines')
+      await client.query('DELETE FROM excluded_subject_purchase_lines WHERE id = ANY($1)', [
+        ['rb-espl1']
+      ])
       await refuses(sql, /\(1 purchase\(s\), 0 line\(s\)\)/u)
       await client.query('ROLLBACK TO SAVEPOINT legs')
-      await client.query('DELETE FROM excluded_subject_purchases')
+      await client.query('DELETE FROM excluded_subject_purchases WHERE id = ANY($1)', [['rb-esp1']])
       await refuses(sql, /\(0 purchase\(s\), 1 line\(s\)\)/u)
       await client.query('ROLLBACK TO SAVEPOINT legs')
       expect(await found('excluded_subject_purchases')).toBe(true)
       expect(await functions()).toBe(5)
       // The person who moved the evidence out removes it on purpose (the triggers are off in this transaction)
-      await client.query('DELETE FROM excluded_subject_purchase_lines')
-      await client.query('DELETE FROM excluded_subject_purchases')
+      await client.query('DELETE FROM excluded_subject_purchase_lines WHERE id = ANY($1)', [
+        ['rb-espl1']
+      ])
+      await client.query('DELETE FROM excluded_subject_purchases WHERE id = ANY($1)', [['rb-esp1']])
       // The invoice of an excluded subject (20270223100000) points at the table: its own rollback goes first in a real rollback, and refuses while an
       // invoice exists. Here no invoice exists, so the dependency is removed as that rollback would
       await client.query(
@@ -1891,6 +1896,90 @@ describe('Rollbacks that are safe to run twice', () => {
         expect(await column()).toBe(0)
       } finally {
         await client.query('ROLLBACK')
+      }
+    })
+  })
+})
+
+// The seven guards that refuse a rollback count rows under a lock: a writer that slips a row in after the count would be dropped by the
+// statements that follow. Each guard is run alone (its DO block, in an open transaction, never committed) on one connection, and a second raw
+// connection tries to write to each table the guard counts: the write must wait for the lock and give up by its own lock_timeout. A guard without
+// its LOCK lets the write through and the case fails. The rest of the rollback is not run on purpose: a DROP COLUMN takes a stronger lock and would hide a missing one.
+const GUARDED = [
+  ['20270208100000_fiscal_delivery_by_hand.rollback.sql', ['fiscal_deliveries']],
+  ['20270210100000_fiscal_void_event_code.rollback.sql', ['fiscal_documents']],
+  ['20270213100000_fiscal_void_event.rollback.sql', ['fiscal_documents']],
+  [
+    '20270214100000_fiscal_contingency_batch.rollback.sql',
+    ['fiscal_contingency_batches', 'fiscal_documents']
+  ],
+  [
+    '20270215100000_excluded_subject_purchases.rollback.sql',
+    ['excluded_subject_purchase_lines', 'excluded_subject_purchases']
+  ],
+  [
+    '20270218100000_fiscal_annex_export_constancy.rollback.sql',
+    ['fiscal_annex_export_items', 'fiscal_annex_exports']
+  ],
+  [
+    '20270221100000_orders_exchange_credit_mode.rollback.sql',
+    ['fiscal_documents', 'journal_entries', 'orders']
+  ]
+] as const
+
+const guardOf = (file: string): string => {
+  const found = /DO \$guard\$[\s\S]*?\$guard\$;/u.exec(body(file))
+  if (found === null) throw new Error(`${file} has no guard`)
+  return found[0]
+}
+
+describe('The guards of the rollbacks lock what they count', () => {
+  it('takes the locks of every guard in one fixed order, so two of them never wait on each other', () => {
+    const all = GUARDED.map(([file]) =>
+      [...guardOf(file).matchAll(/LOCK TABLE public\.(\w+) IN SHARE ROW EXCLUSIVE MODE/gu)].map(
+        match => match[1] ?? ''
+      )
+    )
+    // Each guard locks exactly the tables it counts, in the order of the names (C order)
+    GUARDED.forEach(([, tables], index) => {
+      expect(all[index]).toEqual([...tables].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)))
+    })
+  })
+
+  it('gives up waiting for a writer instead of holding its locks for ever', () => {
+    for (const [file] of GUARDED) {
+      expect(body(file)).toMatch(/SET LOCAL lock_timeout = '\d+s';[\s\S]*DO \$guard\$/u)
+    }
+  })
+
+  describe.each(GUARDED)('%s', (file, tables) => {
+    let guard: pg.Client
+    let writer: pg.Client
+    beforeAll(async () => {
+      guard = new pg.Client({ connectionString: connectionUrls().owner })
+      writer = new pg.Client({ connectionString: connectionUrls().owner })
+      await Promise.all([guard.connect(), writer.connect()])
+    })
+    afterAll(async () => {
+      await Promise.all([guard.end(), writer.end()])
+    })
+
+    it.each(tables)('makes a write to %s wait', async table => {
+      await guard.query('BEGIN')
+      try {
+        await guard.query(guardOf(file))
+        await writer.query('BEGIN')
+        try {
+          // A short lock_timeout turns the wait into an error the case can read. The INSERT takes its lock when it is planned, whatever rows it writes
+          await writer.query(`SET LOCAL lock_timeout = '300ms'`)
+          await expect(
+            writer.query(`INSERT INTO ${table} SELECT * FROM ${table} WHERE false`)
+          ).rejects.toMatchObject({ code: '55P03' })
+        } finally {
+          await writer.query('ROLLBACK')
+        }
+      } finally {
+        await guard.query('ROLLBACK')
       }
     })
   })

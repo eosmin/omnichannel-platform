@@ -4,6 +4,9 @@
 -- old check is put back after the new one is removed. The whole script is one transaction.
 -- ORDER: roll the code back with this script or after it (the code reads the columns).
 BEGIN;
+-- A guard that waits for a writer holds the locks it already took: it gives up after 10 seconds (the whole script is one transaction, so nothing is half done)
+-- and a person runs it again. Every guard of this family takes its locks in one fixed order (the table names in C order) so two of them never wait on each other.
+SET LOCAL lock_timeout = '10s';
 -- Refuses while a delivery recorded by hand exists: the script would reopen the duty it closed
 DO $guard$
 DECLARE
