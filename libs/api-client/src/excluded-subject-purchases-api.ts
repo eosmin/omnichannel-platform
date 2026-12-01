@@ -41,7 +41,9 @@ const purchaseSchema = z.object({
   createdAt: z.string(),
   // Set once the record was voided (final): the reason of the closed list and when
   void: z.object({ reason: z.string(), voidedAt: z.string() }).nullable(),
-  lines: z.array(lineSchema)
+  lines: z.array(lineSchema),
+  // Only in the answer of the capture: what the saved record says about itself, as codes (an api that does not say it reads as none)
+  warnings: z.array(z.string()).default([])
 })
 export type ExcludedSubjectPurchaseView = z.output<typeof purchaseSchema>
 

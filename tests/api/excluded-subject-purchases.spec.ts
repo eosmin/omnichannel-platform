@@ -10,6 +10,7 @@ import { DatabaseRoles, type OwnerClient } from '@platform/core/database-testing
 import {
   ExcludedSubjectConflicts,
   ExcludedSubjectProblems,
+  ExcludedSubjectWarnings,
   FiscalEnvironment,
   FiscalIssueOn
 } from '@platform/core/domain'
@@ -401,27 +402,55 @@ describe('Purchases from an excluded subject (D20b)', () => {
     })
 
     it('accepts what was written while the organization has no issuer, and checks it once it has one', async () => {
-      const before = await record({ vatWithheldCents: 77 })
+      // Another organization has its issuer: it is no issuer of this one, so this one is still told
+      const issuerBody = (legalName: string, taxId: string) => ({
+        providerId: SIMULATOR_PROVIDER_ID,
+        legalName,
+        taxId,
+        address: { line1: 'x' },
+        environment: FiscalEnvironment.SANDBOX,
+        issueOn: FiscalIssueOn.DELIVERED,
+        credentials: { signingKey: 'not-a-real-signing-key-1234567890' }
+      })
+      expect(
+        (
+          await asAdminB()
+            .put(ApiRoutes.fiscal.issuer)
+            .send(issuerBody('Other Organization Issuer', 'EX-ISSUER-B'))
+        ).status
+      ).toBe(OK)
+      const sent = body({ vatWithheldCents: 77 })
+      const before = await asAdminA().post(ApiRoutes.excludedSubjectPurchases.create).send(sent)
       expect(before.status).toBe(CREATED)
+      // Saved all the same, and told that nothing checked it: the provider's rules are those of the issuer, and there is none
+      expect((before.body as { warnings?: string[] }).warnings).toEqual([
+        ExcludedSubjectWarnings.NO_ISSUER_TO_CHECK
+      ])
+      // The warning is not part of what was written: reading it again does not carry it (the annex checks it again when the month is made)
+      const stored = before.body as { id: string }
+      expect(
+        (await asAdminA().get(ApiRoutes.excludedSubjectPurchases.byId(stored.id))).body
+      ).not.toHaveProperty('warnings')
       const issuer = await asAdminA()
         .put(ApiRoutes.fiscal.issuer)
-        .send({
-          providerId: SIMULATOR_PROVIDER_ID,
-          legalName: 'Excluded Issuer',
-          taxId: 'EX-ISSUER',
-          address: { line1: 'x' },
-          environment: FiscalEnvironment.SANDBOX,
-          issueOn: FiscalIssueOn.DELIVERED,
-          credentials: { signingKey: 'not-a-real-signing-key-1234567890' }
-        })
+        .send(issuerBody('Excluded Issuer', 'EX-ISSUER'))
       expect(issuer.status).toBe(OK)
+      // The same request again, now that there is an issuer: it is the record that was saved, and the warning is the one of the issuer of
+      // this call (none), not a repeat of the first answer. The record is not checked again: it was saved before the issuer existed
+      const replay = await asAdminA().post(ApiRoutes.excludedSubjectPurchases.create).send(sent)
+      expect(replay.status).toBe(CREATED)
+      expect((replay.body as { id: string }).id).toBe((before.body as { id: string }).id)
+      expect((replay.body as { warnings?: string[] }).warnings).toEqual([])
       const refused = await record({ vatWithheldCents: 77 })
       expect(refused.status).toBe(BAD_REQUEST)
       expect(errorOf(refused).metadata).toMatchObject({
         problems: [ExcludedSubjectProblems.VAT_WITHHELD_INVALID]
       })
       expect(JSON.stringify(refused.body)).not.toContain(SELLER.documentNumber)
-      expect((await record({ vatWithheldCents: 0 })).status).toBe(CREATED)
+      const checked = await record({ vatWithheldCents: 0 })
+      expect(checked.status).toBe(CREATED)
+      // With an issuer the rules were applied: nothing to warn about
+      expect((checked.body as { warnings?: string[] }).warnings).toEqual([])
     })
   })
 })

@@ -8015,6 +8015,9 @@
         "title": "Compras a sujetos excluidos",
         "description": "Registra lo que pagaste a un vendedor que no es contribuyente del IVA, contra la factura de sujeto excluido que tú emites. Un registro no se edita ni se borra después: un error se corrige con un registro nuevo.",
         "saved": "La compra quedó registrada.",
+        "warnings": {
+          "no_issuer_to_check": "La compra quedó registrada, pero esta organización no tiene un emisor fiscal configurado: la retención de IVA y los códigos no se verificaron. Configura el emisor antes de cerrar el mes: el anexo vuelve a revisarlos y rechaza el mes entero si un registro no cumple."
+        },
         "form": {
           "label": "Nueva compra a un sujeto excluido",
           "seller": "Vendedor",
