@@ -190,6 +190,18 @@ describe('the surplus holds: what an application role can do', () => {
     ]) {
       await refused(() => insertFor(hold, over))
     }
+    // Only the shipment is wrong: a real one, of another line (the facts of a line with no hold yet, so nothing else stops the insert but the comparison)
+    const unbound = await aLine()
+    await refused(() =>
+      insertFor(
+        {
+          remittanceId: unbound.remittanceId,
+          lineId: unbound.line.id,
+          shipmentId: hold.shipmentId
+        },
+        {}
+      )
+    )
     // A line that is not one a hold may be born of: of a remittance still a draft, left out of the confirmation, or with no amount expected
     for (const bent of [{ draft: true }, { excluded: true }, { expectedCents: null }]) {
       const line = await aLine(bent)
