@@ -2,6 +2,7 @@
 
 import {
   type InfiniteData,
+  type QueryClient,
   useInfiniteQuery,
   type UseInfiniteQueryResult,
   useMutation,
@@ -12,6 +13,7 @@ import {
 } from '@tanstack/react-query'
 
 import {
+  ApiError,
   approveDsrSellerRequest,
   closeDsrSellerRequest,
   createDsrSellerRequest,
@@ -34,8 +36,17 @@ import type {
   DsrSellerRejectBody,
   SettleUnreadableSellerBody
 } from '@platform/core/domain'
+import { ClientErrorCodes } from '@platform/core/errors'
 
 import { apiClient } from '../api'
+
+// A refusal for lack of permission means what the screen thinks the person may do is out of date (a role changed while it was open): the
+// profile is read again, and the buttons and the gates that come from it follow. Nothing else changes: the form keeps what was typed.
+function readPermissionsAgainOnDenial(queryClient: QueryClient, error: unknown): void {
+  if (error instanceof ApiError && error.code === ClientErrorCodes.PERMISSION_DENIED) {
+    void queryClient.invalidateQueries({ queryKey: QueryKeys.session })
+  }
+}
 
 export const DsrSellerDecisions = { APPROVE: 'approve', REJECT: 'reject', CLOSE: 'close' } as const
 export type DsrSellerDecisionKind = (typeof DsrSellerDecisions)[keyof typeof DsrSellerDecisions]
@@ -66,6 +77,7 @@ export function useCreateDsrSellerRequest(
       createDsrSellerRequest(apiClient, storeId, body),
     gcTime: 0,
     retry: false,
+    onError: error => readPermissionsAgainOnDenial(queryClient, error),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSeller(storeId) })
   })
@@ -94,6 +106,7 @@ export function useDsrSellerDecision(
     },
     gcTime: 0,
     retry: false,
+    onError: error => readPermissionsAgainOnDenial(queryClient, error),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSeller(storeId) })
   })
@@ -127,6 +140,7 @@ export function useSettleDsrSellerIndexMark(
     gcTime: 0,
     // Defence in depth: the client of the app already tries no mutation again
     retry: false,
+    onError: error => readPermissionsAgainOnDenial(queryClient, error),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSellerIndex(storeId) })
   })
@@ -138,9 +152,20 @@ export function useSettleDsrSellerIndexMark(
 export function useDsrSellerExportDownload(
   storeId: string
 ): UseMutationResult<DsrSellerExportDownloadView, Error, string> {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (requestId: string) => downloadDsrSellerExport(apiClient, storeId, requestId),
     gcTime: 0,
-    retry: false
+    retry: false,
+    onError: error => {
+      readPermissionsAgainOnDenial(queryClient, error)
+      // The file went (it expired, or the bucket lost it) while the list said it stood: the list is read again and says what there is now
+      if (
+        error instanceof ApiError &&
+        error.code === ClientErrorCodes.DSR_SELLER_EXPORT_NOT_READY
+      ) {
+        void queryClient.invalidateQueries({ queryKey: QueryKeys.purchases.dsrSeller(storeId) })
+      }
+    }
   })
 }

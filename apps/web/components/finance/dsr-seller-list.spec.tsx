@@ -55,8 +55,13 @@ const request = (id: string, status: string, extra: object = {}): object => ({
   rejectionReason: null,
   retainedRecordsSummary: null,
   notes: null,
+  fileExpiresAt: null,
   ...extra
 })
+const DAY_MS = 24 * 60 * 60 * 1000
+// The file stands for days after it is made, and is gone after its date
+const standing = (): object => ({ fileExpiresAt: new Date(Date.now() + 3 * DAY_MS).toISOString() })
+const gone = (): object => ({ fileExpiresAt: new Date(Date.now() - DAY_MS).toISOString() })
 const serve = (...rows: object[]): void => {
   mockPage.mockResolvedValue({ data: rows, nextCursor: null, hasMore: false })
 }
@@ -208,23 +213,48 @@ describe('the list of the requests of the sellers', () => {
     ])
   })
 
-  it('offers the file only to a request that stands (approved or closed), and nothing is asked until the dialog is confirmed', async () => {
+  it('offers the file only while there is one: not before it is made, not after it expired, not on a request that handed nothing over', async () => {
     serve(
-      request('a1111111-0000', String(DsrStatus.IN_PROGRESS)),
-      request('b2222222-0000', String(DsrStatus.COMPLETED)),
+      request('a1111111-0000', String(DsrStatus.IN_PROGRESS), standing()),
+      request('b2222222-0000', String(DsrStatus.COMPLETED), standing()),
       request('c3333333-0000', String(DsrStatus.MANUAL_REVIEW)),
-      request('d4444444-0000', String(DsrStatus.REJECTED))
+      request('d4444444-0000', String(DsrStatus.REJECTED)),
+      // Approved and not made yet (the file is made once a day)
+      request('e5555555-0000', String(DsrStatus.IN_PROGRESS)),
+      // Closed with nothing delivered, and one whose file expired
+      request('f6666666-0000', String(DsrStatus.COMPLETED)),
+      request('g7777777-0000', String(DsrStatus.COMPLETED), gone())
     )
     renderList()
     await screen.findAllByRole('row')
-    expect(screen.getAllByRole('button', { name: /^actions\.download/ })).toHaveLength(2)
-    fireEvent.click(screen.getAllByRole('button', { name: /^actions\.download/ })[0] as HTMLElement)
+    const downloads = screen.getAllByRole('button', { name: /^actions\.download/ })
+    expect(downloads).toHaveLength(2)
+    expect(downloads[0]?.textContent).toContain('a1111111')
+    expect(downloads[1]?.textContent).toContain('b2222222')
+    fireEvent.click(downloads[0] as HTMLElement)
     expect(await screen.findByRole('dialog')).toBeTruthy()
     expect(screen.queryByTestId('dsr-seller-password')).toBeNull()
   })
 
+  it('says what the file is doing in its row: being made, ready until a day, expired on a day, and nothing for a closed request with none', async () => {
+    serve(
+      request('a1111111-0000', String(DsrStatus.IN_PROGRESS)),
+      request('b2222222-0000', String(DsrStatus.IN_PROGRESS), standing()),
+      request('c3333333-0000', String(DsrStatus.COMPLETED), gone()),
+      request('d4444444-0000', String(DsrStatus.COMPLETED)),
+      request('e5555555-0000', String(DsrStatus.MANUAL_REVIEW))
+    )
+    renderList()
+    await screen.findAllByRole('row')
+    expect(screen.getAllByText('file.preparing')).toHaveLength(1)
+    expect(screen.getAllByText(/^file\.ready:/)).toHaveLength(1)
+    expect(screen.getAllByText(/^file\.expired:/)).toHaveLength(1)
+    // The day is the one the api sent, drawn by the formatter
+    expect(screen.getByText(/^file\.ready:/).textContent).toContain('"day":"20')
+  })
+
   const openFile = async (): Promise<void> => {
-    serve(request('a1111111-0000', String(DsrStatus.IN_PROGRESS)))
+    serve(request('a1111111-0000', String(DsrStatus.IN_PROGRESS), standing()))
     renderList()
     fireEvent.click(await screen.findByRole('button', { name: /^actions\.download/ }))
     await screen.findByRole('dialog')

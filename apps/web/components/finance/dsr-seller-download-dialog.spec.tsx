@@ -17,7 +17,13 @@ jest.mock('@platform/api-client', () => ({
   downloadDsrSellerExport: (...args: unknown[]): unknown => mockDownload(...args)
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
-jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'generic-error' }))
+const mockErrorText = jest.fn((_error: unknown, _options?: unknown): string => 'generic-error')
+jest.mock('../../lib/use-error-text', () => ({
+  useErrorText:
+    () =>
+    (error: unknown, options?: unknown): string =>
+      mockErrorText(error, options)
+}))
 jest.mock('next-intl', () => ({
   useFormatter: () => ({ dateTime: (date: Date) => date.toISOString().slice(0, 10) }),
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
@@ -178,5 +184,15 @@ describe('the dialog that hands over the file of a seller request and its passwo
     mockDownload.mockResolvedValueOnce(answer)
     ask()
     await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(2))
+  })
+
+  it('says that ALL the permissions are needed when the api refuses for lack of them', async () => {
+    mockDownload.mockRejectedValue(
+      new ApiError(403, 'PERMISSION_DENIED', 'x', null, { required: ['a:b', 'c:d'] })
+    )
+    renderDialog()
+    ask()
+    await screen.findByRole('alert')
+    expect(mockErrorText).toHaveBeenCalledWith(expect.any(ApiError), { allOf: true })
   })
 })

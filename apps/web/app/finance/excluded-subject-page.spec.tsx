@@ -106,7 +106,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   permissions = [ClientPermissions.FINANCE_MANAGE_PURCHASES]
   mockFetchPage.mockResolvedValue({ data: [row], nextCursor: null, hasMore: false })
-  mockCreate.mockResolvedValue(row)
+  mockCreate.mockResolvedValue({ ...row, warnings: [] })
   mockIssuer.mockResolvedValue({ providerId: 'prov' })
   mockProviders.mockResolvedValue([])
 })
@@ -258,6 +258,51 @@ describe('the purchases from an excluded subject page', () => {
       'disabled',
       true
     )
+  })
+})
+
+describe('what a saved record says about itself', () => {
+  const NOTICE = 'no_issuer_to_check'
+
+  it('says apart that nothing checked the record when the answer carries the warning', async () => {
+    mockCreate.mockResolvedValue({ ...row, warnings: ['no_issuer_to_check'] })
+    renderPage()
+    fillValid()
+    save()
+    expect((await screen.findByTestId('xs-warnings')).textContent).toContain(NOTICE)
+    expect(screen.getByTestId('xs-warnings').getAttribute('role')).toBe('status')
+  })
+
+  it('takes it away as soon as the form is edited again', async () => {
+    mockCreate.mockResolvedValue({ ...row, warnings: ['no_issuer_to_check'] })
+    renderPage()
+    fillValid()
+    save()
+    await screen.findByTestId('xs-warnings')
+    type('sellerName', 'Another Seller')
+    expect(screen.queryByTestId('xs-warnings')).toBeNull()
+  })
+
+  it('shows nothing when the answer carries no warning', async () => {
+    renderPage()
+    fillValid()
+    save()
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mockFetchPage.mock.calls.length).toBeGreaterThan(1))
+    expect(screen.queryByTestId('xs-warnings')).toBeNull()
+  })
+
+  it('takes the warning of a record away when the next one is saved without it', async () => {
+    mockCreate.mockResolvedValueOnce({ ...row, warnings: ['no_issuer_to_check'] })
+    renderPage()
+    fillValid()
+    save()
+    await screen.findByTestId('xs-warnings')
+    mockCreate.mockResolvedValueOnce({ ...row, warnings: [] })
+    fillValid()
+    save()
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByTestId('xs-warnings')).toBeNull())
   })
 })
 

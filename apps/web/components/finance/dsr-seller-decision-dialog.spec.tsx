@@ -4,6 +4,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
+import { ApiError } from '@platform/api-client'
 import { DsrSellerDecisionReasons } from '@platform/core/domain'
 
 import { DsrSellerDecisions, type DsrSellerDecisionKind } from '../../lib/finance/use-dsr-seller'
@@ -23,7 +24,13 @@ jest.mock('@platform/api-client', () => ({
 }))
 jest.mock('../../lib/api', () => ({ apiClient: { marker: 'client' } }))
 jest.mock('../../lib/toast', () => ({ toast: { success: jest.fn() } }))
-jest.mock('../../lib/use-error-text', () => ({ useErrorText: () => () => 'refused' }))
+const mockErrorText = jest.fn((_error: unknown, _options?: unknown): string => 'refused')
+jest.mock('../../lib/use-error-text', () => ({
+  useErrorText:
+    () =>
+    (error: unknown, options?: unknown): string =>
+      mockErrorText(error, options)
+}))
 jest.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key
 }))
@@ -89,5 +96,20 @@ describe('the reasons a decision on the request of a seller offers (reason x act
     renderDialog(DsrSellerDecisions.REJECT)
     fireEvent.click(screen.getByRole('button', { name: 'reject.submit' }))
     expect(mockReject).not.toHaveBeenCalled()
+  })
+
+  it('says that ALL the permissions are needed when the api refuses for lack of them', async () => {
+    mockApprove.mockRejectedValue(
+      new ApiError(403, 'PERMISSION_DENIED', 'x', null, { required: ['a:b', 'c:d'] })
+    )
+    renderDialog(DsrSellerDecisions.APPROVE)
+    fireEvent.change(screen.getByRole('combobox'), {
+      target: { value: DsrSellerDecisionReasons.IDENTITY_VERIFIED }
+    })
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'approve.submit' }))
+    await waitFor(() =>
+      expect(mockErrorText).toHaveBeenCalledWith(expect.any(ApiError), { allOf: true })
+    )
   })
 })

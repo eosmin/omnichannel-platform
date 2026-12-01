@@ -5,7 +5,7 @@ import { type FormEvent, type ReactElement, useEffect, useRef, useState } from '
 
 import { ApiError } from '@platform/api-client'
 import { createDsrSellerRequestSchema, DsrSellerLimits } from '@platform/core/domain'
-import { HttpStatusCodes } from '@platform/core/errors'
+import { ClientErrorCodes, HttpStatusCodes } from '@platform/core/errors'
 
 import { PurchaseCodedFields, purchaseCatalogOf } from '../../lib/finance/purchase-catalogs'
 import { useCreateDsrSellerRequest } from '../../lib/finance/use-dsr-seller'
@@ -22,6 +22,12 @@ const FIELDS = {
   NUMBER: 'seller-document-number',
   PROOF: 'identity-proof'
 } as const
+// The refusals that leave the form as it was typed: by their code, not by the bare status (a 404 of another cause is not one of them)
+const KEPT_AFTER: readonly string[] = [
+  ClientErrorCodes.PERMISSION_DENIED,
+  // The seller has no purchase: the one 404 this form can get (the routes by id, with RESOURCE_NOT_FOUND, are not called from it)
+  ClientErrorCodes.DSR_SELLER_NOT_FOUND
+]
 type Problems = Partial<Record<(typeof FIELDS)[keyof typeof FIELDS], true>>
 
 // Opens the request of a seller for their data. The type and the number of the document and the proof of identity are the data of a natural
@@ -98,12 +104,14 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
         toast.success(t('done'))
       },
       onError: error => {
-        // Nothing the person typed is kept after a refusal either: the proof and the number are typed again
-        wipe()
+        // After a refusal that did nothing and that asking again can fix (no permission, or no purchase of that seller) the form keeps what was
+        // typed: the proof is a text of 10 to 500 characters and it would be written again for nothing. It lives in this state only, as it did
+        // before it was sent. After any other refusal nothing typed is kept: the proof and the number are typed again.
+        if (!(error instanceof ApiError && KEPT_AFTER.includes(error.code))) wipe()
         setRefusal(
           error instanceof ApiError && error.status === HttpStatusCodes.TOO_MANY_REQUESTS
             ? t('tooMany')
-            : errorText(error)
+            : errorText(error, { allOf: true })
         )
       },
       // The mutation (and the variables it holds: the number and the proof) is dropped from the cache the moment it ends, mounted or not

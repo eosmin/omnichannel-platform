@@ -31,6 +31,7 @@ import { Button } from '../ui/button'
 
 import { ExcludedSubjectCodedField } from './excluded-subject-coded-field'
 import { ExcludedSubjectLinesEditor } from './excluded-subject-lines-editor'
+import { ExcludedSubjectWarnings } from './excluded-subject-warnings'
 import { TextField } from './fields'
 
 // The capture of a purchase from an excluded subject. What the person types about the seller (a natural person) lives only in this component:
@@ -48,6 +49,7 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(new Date()))
   // The problems of the shape found when sending, and what the api refused: both go away with the next edit
   const [problems, setProblems] = useState<Problem[]>([])
+  const [warnings, setWarnings] = useState<string[]>([])
   const [refusal, setRefusal] = useState<{ text: string; field: Field | null } | null>(null)
   const [focusTick, setFocusTick] = useState(0)
   // Something was typed and not recorded: leaving the page asks first
@@ -70,6 +72,7 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
   }, [focusTick])
 
   const set = (patch: Partial<Draft>): void => {
+    setWarnings([])
     setDraft(current => ({ ...current, ...patch }))
     setProblems([])
     setRefusal(null)
@@ -104,8 +107,10 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
     }
     if (!guard.enter()) return
     create.mutate(body, {
-      onSuccess: () => {
+      onSuccess: saved => {
         toast.success(t('saved'))
+        // Saved all the same: what nobody could check is said apart, on the screen until the form is edited again (a toast would be gone before it is read)
+        setWarnings(saved.warnings)
         setDraft(emptyDraft(new Date()))
         setTouched(false)
         setProblems([])
@@ -300,6 +305,7 @@ export function ExcludedSubjectForm({ storeId }: { storeId: string }): ReactElem
       </dl>
       <p className="text-muted-foreground text-xs">{t('figures.incomeTaxNote')}</p>
 
+      <ExcludedSubjectWarnings codes={warnings} />
       {alertText === null ? null : (
         <p
           role="alert"

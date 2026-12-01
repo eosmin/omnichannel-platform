@@ -22,6 +22,19 @@ export class FiscalPurchaseDocumentService {
     this.logger.setContext(FiscalPurchaseDocumentService.name)
   }
 
+  // Whether the organization has an issuer: without one no provider's rule is applied to what is written, and the person is told
+  async hasIssuer(
+    tx: Pick<PrismaTransaction, 'fiscalIssuer'>,
+    organizationId: string
+  ): Promise<boolean> {
+    return (
+      (await tx.fiscalIssuer.findUnique({
+        where: { organizationId },
+        select: { providerId: true }
+      })) !== null
+    )
+  }
+
   // The same for a purchase from an excluded subject (D20b): what the provider's manual finds wrong in what was written
   async excludedSubjectProblems(
     tx: Pick<PrismaTransaction, 'fiscalIssuer'>,

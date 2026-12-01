@@ -22,6 +22,8 @@ import {
   ExcludedSubjectConflicts,
   ExcludedSubjectDatabaseGuards,
   ExcludedSubjectProblems,
+  type ExcludedSubjectWarning,
+  ExcludedSubjectWarnings,
   ExcludedSubjectResourceTypes,
   maskReceiverName,
   maskReceiverTaxId,
@@ -89,6 +91,8 @@ export interface ExcludedSubjectPurchaseView {
   // Set once the record was voided (final): the reason of the closed list and when. The record stays: it may have been declared
   void: { reason: string; voidedAt: string } | null
   lines: { lineNo: number; description: string; kind: string; amountCents: number }[]
+  // Only in the answer of the capture: what the saved record says about itself (see `ExcludedSubjectWarnings`); a record read later carries none
+  warnings?: ExcludedSubjectWarning[]
 }
 export interface ExcludedSubjectPurchasePage {
   data: ExcludedSubjectPurchaseView[]
@@ -193,6 +197,14 @@ export class ExcludedSubjectPurchasesService {
     const made = await this.prisma.transaction(async tx => {
       // Two requests with one key at once do not both pass: the second waits here until the first has committed, then finds it
       await lockScope(tx, `${organizationId}:excluded_subject:${body.idempotencyKey}`)
+      // Said with the answer: without an issuer nobody checked the record. It is the issuer as of this call, so a replay after the issuer was set up
+      // does not repeat it (the annex checks the record again anyway)
+      const warnings: ExcludedSubjectWarning[] = (await this.documents.hasIssuer(
+        tx,
+        organizationId
+      ))
+        ? []
+        : [ExcludedSubjectWarnings.NO_ISSUER_TO_CHECK]
       const earlier = await tx.excludedSubjectPurchase.findUnique({
         where: {
           organizationId_clientKey: { organizationId, clientKey: body.idempotencyKey }
@@ -207,7 +219,7 @@ export class ExcludedSubjectPurchasesService {
             conflict: ExcludedSubjectConflicts.KEY_REUSED
           })
         }
-        return { row: earlier, replayed: true }
+        return { row: earlier, replayed: true, warnings }
       }
       const problems = await this.documents.excludedSubjectProblems(tx, organizationId, {
         purchasedOn: body.purchasedOn,
@@ -285,7 +297,7 @@ export class ExcludedSubjectPurchasesService {
         where: { id, organizationId },
         select: SELECT
       })
-      return { row, replayed: false }
+      return { row, replayed: false, warnings }
     })
     if (!made.replayed) {
       // The figures and the codes, never the name or the document of the seller (a person's data stays out of the trail)
@@ -308,7 +320,7 @@ export class ExcludedSubjectPurchasesService {
         userAgent: actor.userAgent
       })
     }
-    return view(made.row, this.sellerOf(made.row))
+    return { ...view(made.row, this.sellerOf(made.row)), warnings: made.warnings }
   }
 
   // Voids a record (D20b-3): final (one void per record; to correct it, capture a new record with a new key). The record stays, the annex 5 and

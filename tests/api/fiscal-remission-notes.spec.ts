@@ -27,6 +27,7 @@ import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
 import { queueOf } from '../helpers/queue'
 import { unopenableSealed } from '../helpers/sealed-fixture'
+import { pinSessionZone } from '../helpers/session-zone'
 import { inStoreContext } from '../helpers/tenant-context'
 
 const OK = 200
@@ -52,8 +53,11 @@ describe('The remission note of a dispatch (D3b-2)', () => {
   let ctx: TestContext
   let documents: FiscalDocumentsService
   let emitter: EventEmitter2
+  let restoreZone: () => void = () => undefined
 
   beforeAll(async () => {
+    // Sessions outside UTC: the lease of an invalidation and the sweep of the notes must not read the clock of the session
+    restoreZone = pinSessionZone()
     owner = ownerClient()
     app = await createTestApp()
     ctx = await seedTestContext(owner, app, prefix)
@@ -67,6 +71,7 @@ describe('The remission note of a dispatch (D3b-2)', () => {
     await cleanUp(owner, prefix)
     await app.close()
     await owner.$disconnect()
+    restoreZone()
   })
 
   const jobs = () => queueOf(app, QueueNames.HEAVY_PROCESSING).jobs
@@ -562,6 +567,28 @@ describe('The remission note of a dispatch (D3b-2)', () => {
         data: { voidClaimUntil: new Date(Date.now() - 60_000) }
       })
       expect((await told(shipment.id, noteId)).count).toBe(1)
+    })
+
+    // The lease is written by the invalidation itself (in SQL) and read by this sweep: a session whose clock is not UTC must not make the sweep see the
+    // lease of a note that is being voided right now as one that is long over (the suite runs its sessions in El Salvador, tests/helpers/session-zone.ts)
+    it('tells nothing for a note while the invalidation of that very note is in flight, whatever the zone of the session', async () => {
+      const { shipment, noteId } = await cancelledWithAcceptedNote()
+      const provider = app.get(FiscalProviderRegistry).find(SIMULATOR_PROVIDER_ID)
+      if (provider === undefined) throw new Error('the simulator is not registered')
+      let toldWhileInFlight: number | undefined
+      const spy = jest.spyOn(provider, 'void').mockImplementation(async () => {
+        toldWhileInFlight = (await told(shipment.id, noteId)).count
+        return { voided: true, reason: '020' }
+      })
+      try {
+        const res = await api(app, ctx.adminA, ctx.storeA)
+          .post(ApiRoutes.fiscal.documents.void(noteId))
+          .send({ reason: 'the guide was cancelled' })
+        expect(res.status).toBe(OK)
+      } finally {
+        spy.mockRestore()
+      }
+      expect(toldWhileInFlight).toBe(0)
     })
 
     it('tells it with no date when the provider cannot tell one, or fails on the document, and the other notes are still told', async () => {

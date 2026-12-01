@@ -65,6 +65,15 @@ export const ExcludedSubjectProblems = {
   OPERATION_TYPE_INVALID: 'operation_type_invalid',
   CLASSIFICATION_INVALID: 'classification_invalid'
 } as const
+// What a saved purchase says about itself without being refused: codes for the client, never a value. The purchase is saved all the same.
+export const ExcludedSubjectWarnings = {
+  // The organization has no issuer, so no provider checked the figures and the codes (the VAT withheld among them): the annex of the month
+  // checks them again and refuses the month with a record that fails, so it is better known now
+  NO_ISSUER_TO_CHECK: 'no_issuer_to_check'
+} as const
+export type ExcludedSubjectWarning =
+  (typeof ExcludedSubjectWarnings)[keyof typeof ExcludedSubjectWarnings]
+
 export type ExcludedSubjectProblem =
   (typeof ExcludedSubjectProblems)[keyof typeof ExcludedSubjectProblems]
 

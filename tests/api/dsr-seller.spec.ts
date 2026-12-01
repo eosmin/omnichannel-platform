@@ -52,6 +52,7 @@ interface RequestBody {
   status: string
   purchaseIds: string[]
   approvals: { userId: string }[]
+  fileExpiresAt: string | null
   retainedRecordsSummary: {
     legalBasis: string
     inference: boolean
@@ -723,6 +724,30 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect(after.status).toBe(DsrStatus.REJECTED)
       expect(after.sellerDocumentHash).toBeNull()
       expect(after.completedAt).not.toBeNull()
+    })
+
+    it('says until when the file stands: nothing while it is not made, its date once it is, and nothing for a date with no file under it', async () => {
+      const { id } = await inReview()
+      const read = async (): Promise<RequestBody> =>
+        (await asAdmin().get(ApiRoutes.compliance.dsrSellerById(id))).body as RequestBody
+      expect((await approve(id, secondAdmin)).status).toBe(OK)
+      expect((await read()).fileExpiresAt).toBeNull()
+      // A date without a file (the key is what says there is one) is not a file
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { resultExpiresAt: new Date(Date.now() + DAY_MS) }
+      })
+      expect((await read()).fileExpiresAt).toBeNull()
+      const until = new Date(Date.now() + 3 * DAY_MS)
+      await owner.dataSubjectRequest.update({
+        where: { id },
+        data: { resultKey: `dsr-exports/${id}.zip`, resultExpiresAt: until }
+      })
+      expect((await read()).fileExpiresAt).toBe(until.toISOString())
+      const listed = (await asAdmin().get(ApiRoutes.compliance.dsrSeller)).body as {
+        data: RequestBody[]
+      }
+      expect(listed.data.find(row => row.id === id)?.fileExpiresAt).toBe(until.toISOString())
     })
 
     it('lists and reads the requests of the organization, filtered by state', async () => {

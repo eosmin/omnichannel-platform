@@ -111,13 +111,13 @@ export class DsrExportDownloadService {
       // earlier mails of a notice asked for again can not hand the file over a second time); a second click, a scanner racing the person or a
       // sibling link finds nothing left. A token that is not live spends nothing, so a dead link never burns a live one. NOTE: the lookup of `resolve_dsr_export_download` already needs a live token, so the `own` condition is defense in depth: it is reached only by a token that died between the lookup and this statement (a window of milliseconds, with a sibling of a later date still live), and no test of the route can drive it.
       const spent = await this.prisma.client.$queryRaw<{ token_hash: string }[]>`
-        UPDATE verification_tokens SET used_at = now()
+        UPDATE verification_tokens SET used_at = (now() AT TIME ZONE 'UTC')
         WHERE type = ${VerificationTokenType.DSR_EXPORT_DOWNLOAD} AND subject = ${found.id}
-          AND used_at IS NULL AND expires_at > now()
+          AND used_at IS NULL AND expires_at > (now() AT TIME ZONE 'UTC')
           AND EXISTS (
             SELECT 1 FROM verification_tokens own
             WHERE own.token_hash = ${tokenHash} AND own.type = ${VerificationTokenType.DSR_EXPORT_DOWNLOAD}
-              AND own.subject = ${found.id} AND own.used_at IS NULL AND own.expires_at > now())
+              AND own.subject = ${found.id} AND own.used_at IS NULL AND own.expires_at > (now() AT TIME ZONE 'UTC'))
         RETURNING token_hash`
       if (!spent.some(row => row.token_hash === tokenHash)) return null
       const request = await readRequest()
