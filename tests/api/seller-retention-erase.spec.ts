@@ -608,9 +608,27 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     }
   })
 
+  const refusedWithTheErasure = async (change: string): Promise<void> => {
+    const live = await makeRow(hashOf())
+    const now = "date_trunc('milliseconds', now() AT TIME ZONE 'UTC')"
+    await raw.query('BEGIN')
+    try {
+      await raw.query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
+      await expect(
+        raw.query(
+          `UPDATE excluded_subject_purchases SET seller_encrypted = decode('', 'hex'), seller_document_hash = NULL, seller_erased_at = ${now}, ${change} WHERE id = $1`,
+          [live]
+        )
+      ).rejects.toThrow(/EXCLUDED_SUBJECT_IMMUTABLE/u)
+    } finally {
+      await raw.query('ROLLBACK')
+    }
+    const kept = await row(live)
+    expect(kept.sellerErasedAt).toBeNull()
+    expect(kept.sellerDocumentHash).not.toBeNull()
+  }
+
   it.each([
-    ['id', "id = 'moved'"],
-    ['organization_id', "organization_id = 'moved'"],
     ['client_key', "client_key = 'moved'"],
     ['purchased_on', 'purchased_on = purchased_on + 1'],
     ['seller_document_type', "seller_document_type = '99'"],
@@ -628,23 +646,22 @@ describe('The erasure of a seller after the retention of their purchases', () =>
   ] as const)(
     'refuses an erasure that also changes %s in the same statement',
     async (_column, change) => {
-      const live = await makeRow(hashOf())
-      const now = "date_trunc('milliseconds', now() AT TIME ZONE 'UTC')"
-      await raw.query('BEGIN')
-      try {
-        await raw.query("SELECT set_config('app.fiscal_seller_erase', 'on', true)")
-        await expect(
-          raw.query(
-            `UPDATE excluded_subject_purchases SET seller_encrypted = decode('', 'hex'), seller_document_hash = NULL, seller_erased_at = ${now}, ${change} WHERE id = $1`,
-            [live]
-          )
-        ).rejects.toThrow(/EXCLUDED_SUBJECT_IMMUTABLE/u)
-      } finally {
-        await raw.query('ROLLBACK')
-      }
-      const kept = await row(live)
-      expect(kept.sellerErasedAt).toBeNull()
-      expect(kept.sellerDocumentHash).not.toBeNull()
+      await refusedWithTheErasure(change)
+    }
+  )
+
+  // The two columns that tie the purchase to its concepts are refused twice: by the tuple of the guard of the purchase and, if that tuple stopped
+  // comparing them, by the guard of the concepts (trg_excluded_subject_purchase_lines_immutable, the function forbid_excluded_subject_purchase_change):
+  // the foreign keys that cascade a new id or organization into the lines update them, and that update is refused with the same message. A mutant that
+  // makes the tuple blind (comparing NEW with itself) therefore survives on these two and falls on the other fourteen. The same trigger of the
+  // concepts is proved for the delete of a concept in excluded-subject-purchases.spec.ts ('never changes or deletes a purchase or its concepts').
+  it.each([
+    ['id', "id = 'moved'"],
+    ['organization_id', "organization_id = 'moved'"]
+  ] as const)(
+    'refuses an erasure that also changes %s in the same statement (the purchase and its concepts both refuse)',
+    async (_column, change) => {
+      await refusedWithTheErasure(change)
     }
   )
 
