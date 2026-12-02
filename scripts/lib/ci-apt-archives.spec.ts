@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -96,10 +97,13 @@ describe('ci-verify-apt-archives.sh', () => {
 
   it('empties the folder, and succeeds, when a package cannot be hashed', () => {
     const good = put(NAME, BYTES)
+    // Vouched with the tool that works: a failure still takes it
+    const other = put('lib_1_amd64.deb', BYTES)
+    const second = line('lib_1_amd64.deb', `SHA512:${digest('sha512', BYTES)}`)
     // A sha256sum that fails, ahead of the real one
     writeFileSync(join(dir, 'sha256sum'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
     const index = join(dir, 'uris.txt')
-    writeFileSync(index, `${line(NAME, `SHA256:${digest('sha256', BYTES)}`)}\n`)
+    writeFileSync(index, `${line(NAME, `SHA256:${digest('sha256', BYTES)}`)}\n${second}\n`)
 
     const withFakeFirst = 'PATH="$1:$PATH" exec bash "$2" "$3" "$1"'
     const out = execFileSync('bash', ['-c', withFakeFirst, 'bash', dir, SCRIPT, index], {
@@ -107,7 +111,8 @@ describe('ci-verify-apt-archives.sh', () => {
     })
 
     expect(existsSync(good)).toBe(false)
-    expect(out).toContain('0 reused, 1 discarded')
+    expect(existsSync(other)).toBe(false)
+    expect(out).toContain('0 reused, 2 discarded')
   })
 
   it.each([
@@ -122,6 +127,38 @@ describe('ci-verify-apt-archives.sh', () => {
 
     expect(() => lstatSync(link)).toThrow()
     expect(out).toContain('0 reused, 1 discarded')
+  })
+
+  it('discards a directory named as a package, and still checks the rest', () => {
+    const folder = join(dir, 'a_1_amd64.deb')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'inside'), BYTES)
+    const bad = put(NAME, BYTES.replace('real', 'evil'))
+    // Sorted after the directory: only a check that went on to the end keeps it
+    const good = put('lib_1_amd64.deb', BYTES)
+
+    const out = run([
+      line(NAME, `SHA256:${digest('sha256', BYTES)}`),
+      line('lib_1_amd64.deb', `SHA256:${digest('sha256', BYTES)}`),
+      line('a_1_amd64.deb', `SHA256:${digest('sha256', BYTES)}`)
+    ])
+
+    expect(existsSync(folder)).toBe(false)
+    expect(existsSync(bad)).toBe(false)
+    expect(existsSync(good)).toBe(true)
+    expect(out).toContain('1 reused, 2 discarded')
+  })
+
+  it('removes links and directories too when there is no index', () => {
+    const link = join(dir, NAME)
+    symlinkSync(join(dir, 'nowhere'), link)
+    mkdirSync(join(dir, 'a_1_amd64.deb'))
+
+    const out = execFileSync('bash', [SCRIPT, join(dir, 'no-index'), dir], { encoding: 'utf8' })
+
+    expect(() => lstatSync(link)).toThrow()
+    expect(existsSync(join(dir, 'a_1_amd64.deb'))).toBe(false)
+    expect(out).toContain('0 reused, 2 discarded')
   })
 
   it('does nothing with an empty folder', () => {

@@ -249,6 +249,9 @@ jobs:
         run: echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
       - name: Restore the packages of ffmpeg
         id: ffmpeg-cache
+        timeout-minutes: 3
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2 # a download that hangs is a miss, not a failure
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.apt-ffmpeg/*.deb
@@ -287,6 +290,8 @@ jobs:
           if [ -f "$check" ] && ! grep -q ', 0 discarded' "$check"; then
             echo "stale=true" >> "$GITHUB_OUTPUT"
           fi
+          # Without the summary of the check, what was restored was never checked: nothing is saved
+          grep -q '^apt archives: ' "$check" 2>/dev/null || exit 0
           list=$(find "$HOME/.apt-ffmpeg" -maxdepth 1 -name '*.deb' -printf '%f\n' | LC_ALL=C sort)
           if [ -n "$list" ]; then
             digest=$(sha256sum <<< "$list" | cut -c1-16)

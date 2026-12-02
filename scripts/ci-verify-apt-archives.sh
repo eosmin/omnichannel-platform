@@ -16,7 +16,7 @@ discard_all() {
   count=0
   for file in "$folder"/*.deb; do
     [ -e "$file" ] || [ -L "$file" ] || continue
-    rm -f -- "$file"
+    rm -rf -- "$file"
     count=$((count + 1))
   done
   echo "apt archives: 0 reused, $count discarded"
@@ -33,8 +33,8 @@ for file in "$folder"/*.deb; do
   [ -e "$file" ] || [ -L "$file" ] || continue
   name=${file##*/}
   expected=$(awk -v name="$name" '/^\047/ && $2 == name { print $4; exit }' "$index")
-  # apt writes plain files: a link is never one of them
-  [ -L "$file" ] && expected=''
+  # apt writes plain files: a link or a directory is never one of them
+  { [ -L "$file" ] || [ -d "$file" ]; } && expected=''
   case "$expected" in
     SHA256:*) actual="SHA256:$(sha256sum <"$file" | cut -d' ' -f1)" ;;
     SHA512:*) actual="SHA512:$(sha512sum <"$file" | cut -d' ' -f1)" ;;
@@ -45,7 +45,7 @@ for file in "$folder"/*.deb; do
     reused=$((reused + 1))
   else
     echo "discarding $name"
-    rm -f -- "$file"
+    rm -rf -- "$file"
     discarded=$((discarded + 1))
   fi
 done
