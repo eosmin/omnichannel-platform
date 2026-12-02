@@ -51,7 +51,7 @@ export function AnalyticsReportsPage(): ReactElement {
         <div className="flex flex-col gap-1">
           <Link
             href={AppPaths.store.analytics(storeId)}
-            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs"
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-xs pointer-coarse:min-h-11"
           >
             <ArrowLeft aria-hidden className="size-3" />
             {t('back')}

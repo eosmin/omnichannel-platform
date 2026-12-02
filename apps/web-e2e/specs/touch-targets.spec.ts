@@ -3,6 +3,7 @@ import { type BrowserContext, type Locator, type Page, type Route } from '@playw
 import { AppPaths, StoreSettingsSections } from '@platform/api-client'
 
 import en from '../../web/messages/en.json' with { type: 'json' }
+import analytics from '../../web/messages/routes/analytics.en.json' with { type: 'json' }
 import { newConversationIn, storeIdNamed, withWhatsAppChannel } from '../support/database'
 import { signIn } from '../support/login'
 import { expect, reachServicesFromOwnAddress, test } from '../support/test'
@@ -102,6 +103,13 @@ test.describe.serial('touch targets on a phone', () => {
     await page.goto(AppPaths.store.settings(storeId))
     await expectTouchable(
       page.getByRole('navigation', { name: en.settings.nav.store.label }).getByRole('link')
+    )
+  })
+
+  test('the link that goes back from the reports to the analytics', async () => {
+    await page.goto(AppPaths.store.analyticsReports(storeId))
+    await expectTouchable(
+      page.getByRole('main').getByRole('link', { name: analytics.analytics.reports.back })
     )
   })
 

@@ -54,7 +54,7 @@ export function RowResolveButton({
           <button
             type="button"
             aria-label={t('resolveRowMore', { name })}
-            className={`${BUTTON_CLASS} w-5 rounded-r-md pointer-coarse:w-11`}
+            className={`${BUTTON_CLASS} w-6 rounded-r-md pointer-coarse:w-11`}
             {...extra}
           >
             <ChevronDown aria-hidden className="size-3" />
