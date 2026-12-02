@@ -156,11 +156,17 @@ export interface CreatePickupBatchParams {
 }
 
 // One shipment of a batch: a guide, or the carrier's refusal of that shipment alone (TDD_17 §4.5: partial
-// success is normal). A refusal of the whole call is a CarrierRejectedError, not a batch of refusals.
-export const PickupBatchOutcomes = { CREATED: 'created', REJECTED: 'rejected' } as const
+// success is normal). A refusal of the whole call is a CarrierRejectedError, not a batch of refusals. `unknown` is a
+// shipment whose guide may exist and cannot be told apart in the answer: the platform sends it to review, never retries it.
+export const PickupBatchOutcomes = {
+  CREATED: 'created',
+  REJECTED: 'rejected',
+  UNKNOWN: 'unknown'
+} as const
 export type PickupBatchEntry =
   | { outcome: typeof PickupBatchOutcomes.CREATED; shipment: CreateShipmentResult }
   | { outcome: typeof PickupBatchOutcomes.REJECTED; message: string }
+  | { outcome: typeof PickupBatchOutcomes.UNKNOWN }
 
 export interface PickupBatchResult {
   pickupRef: string

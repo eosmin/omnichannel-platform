@@ -333,6 +333,11 @@ export class C807Plugin implements CarrierPlugin {
     const parsed = createdSchema.safeParse(answer)
     if (!parsed.success) throw new CarrierUnavailableError('C807 answered with an unexpected body')
 
+    // A guide whose order number matches nothing sent may belong to any order that got none: those are not refused,
+    // because a refusal can be retried and the retry would make the guide a second time
+    const asked = new Set(sent.map(item => item.reference))
+    const stray = parsed.data.guias.some(guide => !asked.has(text(guide.orden)))
+
     // The labels are asked for a few at a time: one request each would hold the call for as long as the batch is big, and all
     // at once would trip the rate limit of the carrier
     await inGroups(sent, C807Limits.LABEL_CONCURRENCY, async ({ index, reference }) => {
@@ -341,10 +346,12 @@ export class C807Plugin implements CarrierPlugin {
         .sort((a, b) => a.guia.localeCompare(b.guia))
       const first = mine[0]
       if (!first) {
-        entries[index] = {
-          outcome: PickupBatchOutcomes.REJECTED,
-          message: 'C807 did not make a guide for this order'
-        }
+        entries[index] = stray
+          ? { outcome: PickupBatchOutcomes.UNKNOWN }
+          : {
+              outcome: PickupBatchOutcomes.REJECTED,
+              message: 'C807 did not make a guide for this order'
+            }
         return
       }
       const label = await this.labelOf(
@@ -362,7 +369,7 @@ export class C807Plugin implements CarrierPlugin {
       }
     })
     const shipments = entries.filter((entry): entry is PickupBatchEntry => entry !== null)
-    if (!shipments.some(entry => entry.outcome === PickupBatchOutcomes.CREATED)) {
+    if (shipments.every(entry => entry.outcome === PickupBatchOutcomes.REJECTED)) {
       throw new CarrierRejectedError('C807 made no guide for the batch')
     }
     return { pickupRef: parsed.data.recolecta, shipments }
