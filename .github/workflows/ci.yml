@@ -850,6 +850,9 @@ jobs:
           # One cache scope per image, so that the two builds do not evict each other
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,scope=${{ matrix.app }},mode=max
+          # The runtime stage runs `apk upgrade`: its line never changes, so a cached layer would keep the packages of the day
+          # it was built, with the vulnerabilities fixed since. It is built again every time; the other stages stay cached
+          no-cache-filters: runtime
       # The scan reads the operating system and the base image: the dependencies are inside the
       # bundle, where it cannot see them (Dependabot covers those). So also run the image, in the
       # mode it has where it is deployed, which no other job does.

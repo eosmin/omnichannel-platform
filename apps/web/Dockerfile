@@ -37,6 +37,8 @@ RUN pnpm exec nx run web:build \
 
 FROM ${RUNTIME_IMAGE} AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+# A build with a cache must not reuse this stage (`--no-cache-filter runtime`, as CI does): the upgrade below would keep
+# the packages of the day its layer was first built
 RUN apk upgrade --no-cache
 # The server only runs node: no package managers
 RUN rm -rf /usr/local/lib/node_modules /opt/yarn* \

@@ -98,7 +98,8 @@ FROM native-${APP} AS native
 # The bundle holds every dependency, so the image needs no node_modules: only Node and the files
 FROM ${RUNTIME_IMAGE} AS runtime
 ENV NODE_ENV=production TZ=UTC
-# Operating system fixes published after the base image was built
+# Operating system fixes published after the base image was built. A build with a cache must not reuse this stage
+# (`--no-cache-filter runtime`, as CI does): the layer would keep the packages of the day it was first built
 RUN apk upgrade --no-cache
 # The service only runs node: the package managers that ship with the base image (npm, npx,
 # corepack, yarn) are not needed and carry vulnerabilities of their own
