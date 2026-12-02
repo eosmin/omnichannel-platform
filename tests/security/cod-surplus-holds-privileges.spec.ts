@@ -177,8 +177,12 @@ describe('the surplus holds: what an application role can do', () => {
     }
     const refused = async (promise: () => Promise<unknown>): Promise<void> => {
       await application.query('BEGIN')
-      await expect(promise()).rejects.toThrow(/COD_SURPLUS_HOLD_UNBOUND/u)
-      await application.query('ROLLBACK')
+      try {
+        await expect(promise()).rejects.toThrow(/COD_SURPLUS_HOLD_UNBOUND/u)
+      } finally {
+        // A failed check leaves the transaction open: close it so the cases after this one are not spoiled by it
+        await application.query('ROLLBACK')
+      }
     }
     // A made-up amount, ids that name nothing, the organization of another store and a cap the connection does not have: each one is refused
     for (const over of [
