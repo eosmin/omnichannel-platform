@@ -20,7 +20,8 @@ export const PRIVATE_REFERENCE_PATTERNS: readonly { name: string; pattern: RegEx
   // which the pattern above reports
   {
     name: 'home directory path',
-    pattern: /(?<!\b[A-Za-z]:|https?:\/\/[^\s"'`()]*)\/Users\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
+    pattern:
+      /(?<!\b[A-Za-z]:|https?:\/\/[^\s"'`()?&=,;<>]*)\/Users\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
   },
   // A Linux home. `/home/` is also a route of a web page, so a word or a host before it is not one,
   // except a compiler flag or an escape. `node` and `runner` are users of containers
