@@ -359,6 +359,17 @@ describe('HeavyProcessingProcessor', () => {
       }
     )
 
+    it('binds the fiscal values although the binding of the credentials failed, and rejects with the failures', async () => {
+      bindFiscalWithoutBooks.mockClear()
+      bindSealed.mockRejectedValueOnce(new Error('credentials'))
+      await expect(bind({ organizationId: ORG_ID })).rejects.toThrow('credentials')
+      expect(bindFiscalWithoutBooks).toHaveBeenCalledWith(ORG_ID)
+
+      bindSealed.mockRejectedValueOnce(new Error('credentials'))
+      bindFiscalWithoutBooks.mockRejectedValueOnce(new Error('fiscal'))
+      await expect(bind({ organizationId: ORG_ID })).rejects.toBeInstanceOf(AggregateError)
+    })
+
     it('hands the organization to the binding of the sealed values', async () => {
       bindSealed.mockClear()
       await bind({ organizationId: ORG_ID })

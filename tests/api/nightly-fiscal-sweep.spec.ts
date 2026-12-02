@@ -250,6 +250,25 @@ describe('The nightly jobs of the sealed values and the fiscal columns', () => {
     })
   })
 
+  it('logs a binding that stopped at its cap, and rejects one the database failed', async () => {
+    const prisma = createGuardedWorkerPrisma()
+    const report = { enabled: true, failed: {}, maskFailed: {}, masked: 0, truncated: true }
+    const run = jest.fn().mockResolvedValueOnce(report).mockRejectedValueOnce(new Error('db'))
+    const resealer = new FiscalResealer(
+      { run } as unknown as FiscalResealService,
+      prisma,
+      new JobContext(prisma),
+      logger
+    )
+    const errors = jest.spyOn(logger, 'error')
+
+    await resealer.bindWithoutBooks(ctx.orgA.id)
+    expect(errors).toHaveBeenCalledTimes(1)
+    errors.mockRestore()
+
+    await expect(resealer.bindWithoutBooks(ctx.orgA.id)).rejects.toThrow('db')
+  })
+
   it('queues and writes nothing with the switch off and no previous key', async () => {
     await unchecked(async () => {
       try {

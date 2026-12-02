@@ -74,7 +74,7 @@ export class FiscalResealer {
     if (maskFailed > 0 || report.truncated) {
       this.logger.warn(
         { organizationId, maskFailed: report.maskFailed, truncated: report.truncated },
-        'some masked receivers were not calculated'
+        'some masked receivers were not calculated, or the run stopped at its cap'
       )
     }
     if (report.enabled || report.masked > 0 || failed > 0 || maskFailed > 0) {

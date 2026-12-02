@@ -86,7 +86,8 @@ kept in the environment.
    `RESEAL_CREDENTIALS`, every organization, and the fiscal values of those with no books). Check in the worker log, per organization, with
    `resealed`, `failed` and `truncated`: `the fiscal values were checked for the previous key` and `the sealed credentials were checked for the
    previous key`.
-4. **Read the failures.** A job that fails with `sealed fiscal values were not sealed again` or `sealed values were not sealed again` names its cause by code in the log
+4. **Read the failures.** A job that fails with `fiscal values were not sealed again or masked`, `sealed values were not sealed again` or, when both
+   steps of one job failed, `the re-seal of the credentials and of the fiscal values failed`, names its cause by code in the log
    (`a sealed fiscal value was not sealed again` or `a sealed value was not sealed again`, with `failure`, `what` and the ids of the row, never a value):
    - Both jobs log the same codes; the credentials job names the column in `what` (a target id from the table above).
    - `key_mismatch`: opens with neither key. A wrong previous key, or a row that was altered. The row is LEFT AS IT WAS (nothing is lost).
@@ -143,8 +144,9 @@ except the backup.
 - The owner of the function `fiscal_reseal_document` (the role of the migrations) also passes the door if it sets the setting by hand: the
   same level of power as being able to disable the trigger. The door is closed to `platform_app` and `platform_worker`.
 
-- An organization that sets up its books between 04:30 and 04:45 UTC is not swept for fiscal values that night (the books job did not queue it yet,
-  and the 04:45 job leaves it to the books job). The next night has it; two clean nights (step 5) cover this.
+- An organization that sets up its books after the 04:30 UTC enqueue and before its sweep job (04:45 or 05:15 UTC) is processed is not swept for
+  fiscal values that night: the books job did not queue it, and the sweep job leaves it to the books job. The next night has it; two clean nights
+  (step 5) cover this.
 - The credentials job seals again at most `CredentialsReseal.MAX_VALUES_PER_TARGET` values of each column per organization and night, the fiscal
   one at most `FiscalReseal.MAX_VALUES_PER_KIND` values of each kind (the values already
   current are only skipped and do not count): a larger organization takes more than one night, and `truncated: true` says the run stopped
@@ -288,7 +290,8 @@ is: the build with the switch off writes exactly what the old build wrote.
 4. **Read the report.** The sweep writes one line per organization and run: `the sealed values were bound to their rows` (all done) or
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
    the data, by column; `truncated` means the run stopped at its cap and the next night goes on). Repeat the next nights until `pendingBinding`
-   is empty and `failed` is `{}` in every organization.
+   is empty and `failed` is `{}` in every organization. The fiscal values of an organization with no books have their own error line, `fiscal values
+   are still not bound to their rows` (`failed`, `truncated`): look for it too.
    A request of the public form of the data requests that reaches a worker replica of the old build after the switch is on is dropped (the job
    does not open); the worker says `a data request job does not open and was dropped` in its log, with nothing of the request. That is one more reason
    to check that no old worker replica is left before turning the switch on: the order is the new worker in every replica first, and only then the
@@ -303,7 +306,7 @@ is: the build with the switch off writes exactly what the old build wrote.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
 
-**Fiscal values (S18 PR 3).** The tax data of a customer and the credentials of the issuer follow the same switch: deploy every pod of the api and of the worker before turning it on, because from then on editing an issuer or the data of a customer writes format 2 and a pod of the old build cannot open it. Going back to an older build needs those values sealed again in format 1 first. The fiscal sweep runs inside the nightly check of the books of each organization (not at 05:15 UTC), and logs once per organization.
+**Fiscal values (S18 PR 3).** The tax data of a customer and the credentials of the issuer follow the same switch: deploy every pod of the api and of the worker before turning it on, because from then on editing an issuer or the data of a customer writes format 2 and a pod of the old build cannot open it. Going back to an older build needs those values sealed again in format 1 first. The fiscal sweep runs inside the nightly check of the books of an organization that has them, and for one without books inside the 05:15 UTC sweep (the 04:45 UTC re-seal while a previous key is held); it logs once per organization.
 
 **Fiscal documents (S18 PR 3-B).** The receiver, the built payload and the signed event of a void of every fiscal document follow the same switch, with one purpose each. The api writes the first two on EVERY issue (and the worker the third and the payload of a contingency), so with the switch on every new document is format 2 at once: deploy every pod, api AND worker, with this build BEFORE turning the switch on, and seal these columns again in format 1 BEFORE going back to an older build (a pod of the old build cannot open them). The sweep binds the old documents (a document counts as current only when its receiver AND its payload are bound). During a rotation of the key seal first and calculate masks after: the nightly run does it in that order, but a receiver that only the previous key opens is counted in `maskFailed` until the re-seal has passed over it (it is not a failure of the rotation). A receiver that cannot be opened is an operations matter, not a data loss: a substitute or a remission note made again refuses with `receiver_unreadable`, a credit note is refused with the same reason and is retried by a person once the key or the value is restored; repair it with the re-seal before the deadline of an invalidation that needs a substitute.
 
