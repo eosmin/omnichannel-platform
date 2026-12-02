@@ -17,13 +17,18 @@ import {
   sealedAad
 } from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
-import type { OwnerClient } from '@platform/core/database-testing'
+import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
 import { readRememberedKeyState } from '@platform/core/http'
 import { FiscalResealService } from '@platform/fiscal/runtime'
 
 import type { SweepArgs } from '../../apps/worker/src/cli/sealed-sweep.args'
 import { sweepPorts } from '../../apps/worker/src/cli/sealed-sweep.ports'
 import { runSealedSweep, type SweepExit } from '../../apps/worker/src/cli/sealed-sweep.runner'
+import {
+  DATABASE_IDENTITY_SQL,
+  type DatabaseIdentity,
+  sealedSweepVerdict
+} from '../../apps/worker/src/cli/sealed-sweep.verdict'
 import { CredentialsResealService } from '../../apps/worker/src/credentials/credentials-reseal.service'
 import { FinanceReconcileScheduler } from '../../apps/worker/src/schedulers/finance-reconcile.scheduler'
 import { REDIS_URL } from '../../libs/core/redis/src/testing/test-env'
@@ -322,6 +327,30 @@ describe('The sweep of the sealed values on demand', () => {
     expect(Date.now() - started).toBeLessThan(6000)
     for (const line of lines) expect(line).not.toContain(fingerprintOf(mistyped))
     await owner.webhook.delete({ where: { id: webhook } })
+  })
+
+  it('counts what is left of the database it swept, with the count of the format 1: 1 while a value is, and 2 for another database', async () => {
+    const owners = connectionUrls().owner
+    const worker = createGuardedWorkerPrisma()
+    const verdictOf = (ownerUrl: string): Promise<SweepExit> =>
+      sealedSweepVerdict({
+        ownerUrl,
+        identityOfTheSweep: async () =>
+          (await worker.client.$queryRawUnsafe<DatabaseIdentity[]>(DATABASE_IDENTITY_SQL))[0],
+        write: line => lines.push(line)
+      })
+    const another = new URL(owners)
+    another.pathname = '/postgres'
+
+    await unchecked(async () => {
+      const a = await plant(ctx.orgA.id, ctx.storeA.id)
+      expect(await verdictOf(owners)).toBe(1)
+      expect(lines).toContain('webhooks.secret=1')
+      expect(await verdictOf(another.toString())).toBe(2)
+      expect(await run({})).toBe(0)
+      expect(await verdictOf(owners)).toBe(0)
+      await remove([a])
+    })
   })
 
   it('writes one audit entry for every value, also past the queue of the audit service', async () => {

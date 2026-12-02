@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common'
 
-import { env } from '@platform/core/config/env'
+import { env, envSource } from '@platform/core/config/env'
 import { DatabaseModule, utcSessionUrl } from '@platform/core/database'
 import { LoggerModule } from '@platform/core/logger'
 
@@ -27,3 +27,6 @@ import { isRequireContextOn } from './rls-context-platform.module'
   ]
 })
 export class CommandPlatformModule {}
+
+// The variables a command reads outside the validated schema of its service (the apps do not read the env themselves)
+export const commandEnvSource = envSource

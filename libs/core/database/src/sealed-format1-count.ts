@@ -1,3 +1,4 @@
+// rls-context: the count refuses to answer when row level security may hide a row from its role (`hiddenRowsStatement`), so it needs no context
 // The count behind `pnpm sealed:count-format1`: how many values of each bound sealed column are not format 2. It is what an operator reads BEFORE
 // `prisma migrate deploy` of `20270328100000_sealed_refuse_format_1`: that migration refuses to run while one value is left, but `prisma migrate
 // deploy` does not show why (the script has its own BEGIN, the RAISE leaves the transaction aborted and Prisma fails to save its log; the evidence is

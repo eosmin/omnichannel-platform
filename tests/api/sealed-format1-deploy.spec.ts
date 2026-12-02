@@ -5,9 +5,9 @@ import { env } from 'node:process'
 
 import pg from 'pg'
 
+import { runFormat1Count } from '@platform/core/database/sealed-format1-count'
 import { connectionUrls, DatabaseRoles } from '@platform/core/database-testing'
 
-import { runFormat1Count } from '../../scripts/lib/sealed-format1-count'
 import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-sealed-row'
 
 const MIGRATION_NAME = '20270328100000_sealed_refuse_format_1'

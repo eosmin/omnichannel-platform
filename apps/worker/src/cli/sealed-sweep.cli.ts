@@ -5,7 +5,7 @@ import { AuditService } from '@platform/core/audit-module'
 import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { SEALED_BINDING_ENABLED } from '@platform/core/domain'
-import { readDeployedKeyState } from '@platform/core/http'
+import { commandEnvSource as envSource, readDeployedKeyState } from '@platform/core/http'
 import { FiscalResealService } from '@platform/fiscal/runtime'
 
 import { CredentialsResealService } from '../credentials/credentials-reseal.service'
@@ -14,7 +14,11 @@ import { parseSweepArgs, SWEEP_USAGE } from './sealed-sweep.args'
 import { SealedSweepModule } from './sealed-sweep.module'
 import { sweepPorts } from './sealed-sweep.ports'
 import { runSealedSweep, type SweepExit } from './sealed-sweep.runner'
-import { sealedSweepVerdict } from './sealed-sweep.verdict'
+import {
+  DATABASE_IDENTITY_SQL,
+  type DatabaseIdentity,
+  sealedSweepVerdict
+} from './sealed-sweep.verdict'
 
 const write = (line: string): void => {
   process.stdout.write(`${line}\n`)
@@ -44,7 +48,17 @@ export async function sealedSweep(argv: readonly string[]): Promise<SweepExit> {
         switchOn: app.get<boolean>(SEALED_BINDING_ENABLED, { strict: false }),
         previousKey: cipher.hasPreviousKey,
         deployedKey: () => readDeployedKeyState(cipher),
-        verdict: () => sealedSweepVerdict(write),
+        verdict: () =>
+          sealedSweepVerdict({
+            ownerUrl: envSource(['DIRECT_DATABASE_URL'])['DIRECT_DATABASE_URL'],
+            identityOfTheSweep: async () => {
+              const [identity] = await app
+                .get(PrismaService)
+                .client.$queryRawUnsafe<DatabaseIdentity[]>(DATABASE_IDENTITY_SQL)
+              return identity
+            },
+            write
+          }),
         write
       })
     )
