@@ -3896,7 +3896,7 @@ Owner decision (2026-10-30): the interface of Steps 3.1 to 5.x stays functional 
 
 - [ ] **Left by the focus and description fixes of the seller data screens (rule 12):** (a) after the api refuses a new request or answers with a failure the focus falls to the page (a refusal found by the form itself does move it to the first field); (b) the form that opens a request has no time limit while the api does not answer.
 
-- [ ] **Left by the phone layout fixes (rule 12):** (a) the cookie banner still covers the bottom of a page until it is answered (at 400 px, the button of the sign-in form), its own change after the checkbox labels merge; (b) the top bar was reasoned with the flex rules alone, not measured in the running app, and at 360 px a long name of a page can still be cut.
+- [ ] **Left by the phone layout fixes (rule 12):** (a) the cookie banner stays over the bottom of the window until it is answered: the page and the inbox leave it room, which was not measured in the running app; (b) the top bar was reasoned with the flex rules alone, not measured in the running app, and at 360 px a long name of a page can still be cut.
 
 **TDD:** `TDD_09 §16`, `§17`, `TDD_08 §4.4`
 **Done when:** every page of the app is checked in light and dark mode, on desktop and on a phone, with no hardcoded colors outside the tokens, the Lighthouse budgets pass, and the README shows the screenshots.

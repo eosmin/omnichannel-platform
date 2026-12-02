@@ -55,6 +55,26 @@ export default function CookieConsentUi({ openPanelOnMount }: CookieConsentUiPro
   const [panelOpen, setPanelOpen] = useState(openPanelOnMount)
   const [draft, setDraft] = useState<Categories>(NONE_ALLOWED)
   const sending = useRef(false)
+  const banner = useRef<HTMLElement>(null)
+  const showsBanner = read && choice === null
+
+  // The banner is fixed over the bottom of the window: while it shows, its room is published (`--cookie-room`, read by globals.css
+  // and by the frame of the inbox), so that what it covers (the button of a form on a phone) can be reached without answering first
+  useEffect(() => {
+    const box = banner.current
+    if (!showsBanner || box === null) return
+    const root = document.documentElement.style
+    const make = (): void =>
+      root.setProperty('--cookie-room', `calc(${String(box.offsetHeight)}px + 1rem)`)
+    make()
+    // Its height changes with the width of the window and the size of the text
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(make)
+    watch?.observe(box)
+    return () => {
+      watch?.disconnect()
+      root.removeProperty('--cookie-room')
+    }
+  }, [showsBanner])
 
   // One request at a time. What the cookie holds when a request ends is what rules: an answer given while a request was in flight
   // is sent next, and a request that ended for an answer that is no longer the one in the cookie never marks the newer one as sent.
@@ -124,8 +144,9 @@ export default function CookieConsentUi({ openPanelOnMount }: CookieConsentUiPro
 
   return (
     <>
-      {read && choice === null ? (
+      {showsBanner ? (
         <section
+          ref={banner}
           aria-labelledby={titleId}
           className="bg-background fixed inset-x-4 bottom-4 z-40 mx-auto flex max-w-2xl flex-col gap-3 rounded-lg border p-4 shadow-lg"
         >
