@@ -32,6 +32,7 @@ import {
 import {
   isLockTimeoutError,
   isPoolConnectTimeoutError,
+  isPoolerSaturatedError,
   isTransactionWaitError
 } from '@platform/core/errors'
 import { MetricNames } from '@platform/core/metrics'
@@ -300,9 +301,13 @@ interface Reads {
   }[]
 }
 
-// The database asking for a pause: a lock that timed out, or a pool with no connection free in time
+// The database asking for a pause: a lock that timed out, or a pool (ours or the pooler's) with no connection free in time. The query did
+// not run, so reading again is safe
 const isTransient = (error: unknown): boolean =>
-  isLockTimeoutError(error) || isTransactionWaitError(error) || isPoolConnectTimeoutError(error)
+  isLockTimeoutError(error) ||
+  isTransactionWaitError(error) ||
+  isPoolConnectTimeoutError(error) ||
+  isPoolerSaturatedError(error)
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

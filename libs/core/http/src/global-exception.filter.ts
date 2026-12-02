@@ -16,6 +16,7 @@ import {
   HttpHeaders,
   HttpStatusCodes,
   isDatabaseUnreachableError,
+  isPoolerSaturatedError,
   isLockTimeoutError,
   isPoolConnectTimeoutError,
   isRedisUnavailableError,
@@ -229,9 +230,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return
     }
 
-    // The pool had no connection free in time (ApiPoolConnectTimeout): a route that reads outside a tenant transaction (the public ones)
+    // The pool had no connection free in time (ApiPoolConnectTimeout), or the pooler behind it had none to give: a route that reads outside a tenant transaction (the public ones)
     // gets the same busy answer as one that waits inside it, instead of a request that hangs. Nothing was run, so the caller can come back
-    if (isPoolConnectTimeoutError(exception)) {
+    if (isPoolConnectTimeoutError(exception) || isPoolerSaturatedError(exception)) {
       this.logger.warn(
         { route: this.routeOf(request) },
         'a request gave up waiting for a database connection'

@@ -278,6 +278,7 @@ services:
       RESERVE_POOL_TIMEOUT: 3
       SERVER_IDLE_TIMEOUT: 600
       MAX_DB_CONNECTIONS: 100
+      QUERY_WAIT_TIMEOUT: 15
       IGNORE_STARTUP_PARAMETERS: extra_float_digits
       STATS_USERS: pgbouncer
     depends_on:
@@ -759,6 +760,20 @@ Every column of time is `timestamp without time zone` and the application writes
 - **Connections that are older than the migration:** a setting of a role reaches only the connections opened after it. The start asks three times (each answer may come from another connection of a pooler) before it stops; if it still fails right after the migration, recycle the pooler (`RELOAD` is not enough, restart or `RECONNECT` its server connections) and start again.
 - **If the check fails by hand:** `ALTER ROLE platform_app IN DATABASE <database> SET timezone = 'UTC'` (and the same for `platform_worker` and `platform_replica_ro`), or remove the `TimeZone` option the connection asks for (`options=-c TimeZone=...` in the URL, `PGTZ`, `PGOPTIONS`, or the settings of PgBouncer for the server connections). The replica is checked too (`DATABASE_REPLICA_URL`).
 - **PgBouncer:** the setting of the role and the check of the start run through a real PgBouncer in transaction mode in the CI job `pooler-tests` (`session-time-zone.integration.spec.ts`, which fails if its URLs do not go through the pooler), not locally; the other suites prove them on direct connections and on a replica URL.
+
+### 5.4c What the pooler gives up on
+
+Set `query_wait_timeout = 15` (`QUERY_WAIT_TIMEOUT` of the image) on every PgBouncer, the one of the deployed platform included. It is how long a query waits for a server connection. With the default of 120 s a request outside a transaction hangs for two minutes while the server pool is full: the connect timeout of the api (`DATABASE_POOL_CONNECT_TIMEOUT_MS`) does not cover that wait, because the client already has its connection to the pooler. 15 s is the length of a tenant transaction and stays under what a client or a proxy in front of the api waits. It reaches the worker too: a job that gets no server connection in that time fails and follows the retries of its queue (the `analytics` queue has one attempt: its job is not run again).
+
+What the api answers to what PgBouncer says (all with SQLSTATE `08P01`, read by their whole text, `libs/core/domain/errors/database-errors.ts`):
+
+| PgBouncer says | Answer |
+|---|---|
+| `query_wait_timeout`, `no more connections allowed (max_client_conn)`, `client connections exceeded (max_db_client_connections)` or `(max_user_client_connections)` | `503 DATABASE_BUSY` |
+| `server login has been failing, cached error: ... (server_login_retry)`, `client_login_timeout (server down)` | `503 DEPENDENCY_UNAVAILABLE` |
+| `query_timeout`, `server conn crashed?`, or the connection closed with a query in flight | `500`: the query may have run, so it is not offered as safe to repeat |
+
+`query_timeout` stays off for that reason. `server_login_retry` (15 s) and `client_login_timeout` (60 s) keep their defaults: after the database comes back the pooler can answer the cached error for up to `server_login_retry`, and the connect timeout of the api is shorter than `client_login_timeout`. A database that refuses logins while the pooler is up can show as `DATABASE_BUSY` too (the clients that wait get `query_wait_timeout`). After an upgrade of PgBouncer, check these texts again.
 
 ### 5.5 Seed data
 

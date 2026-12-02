@@ -440,6 +440,37 @@ describe('GlobalExceptionFilter, a database lock that was waited for too long', 
     expect(Sentry.captureException).not.toHaveBeenCalled()
   })
 
+  it('answers a pooler that is full with 503 DATABASE_BUSY, and one with no database with 503 DEPENDENCY_UNAVAILABLE', () => {
+    const fromPooler = (code: string, message: string) => ({
+      code,
+      meta: { driverAdapterError: { cause: { originalCode: '08P01', originalMessage: message } } },
+      message: `Database error. Code: 08P01. Message: ${message}`
+    })
+    for (const [error, code] of [
+      [fromPooler('P2010', 'query_wait_timeout'), ErrorCodes.DATABASE_BUSY],
+      [
+        fromPooler('P2039', 'no more connections allowed (max_client_conn)'),
+        ErrorCodes.DATABASE_BUSY
+      ],
+      [
+        fromPooler(
+          'P2039',
+          'server login has been failing, cached error: connect failed (server_login_retry)'
+        ),
+        ErrorCodes.DEPENDENCY_UNAVAILABLE
+      ]
+    ] as const) {
+      const { response } = run(error)
+
+      expect(response.status).toHaveBeenCalledWith(503)
+      expect(response.json.mock.calls[0]?.[0]).toMatchObject({
+        error: { code, metadata: { retryAfterSeconds: 5 } }
+      })
+      expect(JSON.stringify(response.json.mock.calls)).not.toContain('08P01')
+    }
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
   it('answers 503 DEPENDENCY_UNAVAILABLE when the database does not take the connection, as a warning', () => {
     for (const error of [
       { code: '53300', message: 'too many connections for role "platform_app"' },

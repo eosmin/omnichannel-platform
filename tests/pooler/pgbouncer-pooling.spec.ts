@@ -27,6 +27,7 @@ const EXPECTED_CONFIG: Record<string, string> = {
   reserve_pool_size: '5',
   reserve_pool_timeout: '3',
   server_idle_timeout: '600',
+  query_wait_timeout: '15',
   max_db_connections: '100',
   ignore_startup_parameters: 'extra_float_digits',
   auth_type: 'scram-sha-256'

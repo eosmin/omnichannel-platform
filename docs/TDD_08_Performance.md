@@ -441,6 +441,7 @@ reserve_pool_size = 5
 reserve_pool_timeout = 3
 server_idle_timeout = 600
 max_db_connections = 100         ; Must be <= Postgres max_connections
+query_wait_timeout = 15          ; Seconds a query waits for a server connection (default 120)
 ignore_startup_parameters = extra_float_digits
 auth_type = scram-sha-256
 ```

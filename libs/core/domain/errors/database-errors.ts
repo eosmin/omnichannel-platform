@@ -64,8 +64,51 @@ export function isPoolConnectTimeoutError(error: unknown, depth = 0): boolean {
 const DATABASE_UNREACHABLE_CODES: readonly string[] = ['53300', '57P03']
 const DATABASE_NOT_REACHABLE_KIND = 'DatabaseNotReachable'
 
-// Whether a database error is the server not taking the connection. Found in the same places and to the same depth as the checks above,
-// and the message is NOT read.
+// PgBouncer says everything it refuses with the one SQLSTATE 08P01 (protocol_violation), so only its own text tells the cases apart. A
+// text is read only in the record that carries that SQLSTATE, and whole (the texts of PgBouncer 1.25 and 1.26): a part of a message, or
+// a message with another code, could be text a user typed and would turn a bug into a retryable answer that is never reported
+const POOLER_SQLSTATE = '08P01'
+// It has no server connection to give in time (query_wait_timeout) or takes no more clients. The query never reached the database
+const POOLER_SATURATED_MESSAGES: ReadonlySet<string> = new Set([
+  'query_wait_timeout',
+  'no more connections allowed (max_client_conn)',
+  'client connections exceeded (max_db_client_connections)',
+  'client connections exceeded (max_user_client_connections)'
+])
+// It cannot get a connection from the database. The cached error in the middle is whatever the database answered it, so only the fixed
+// ends are read
+const POOLER_NO_SERVER_MESSAGE = 'client_login_timeout (server down)'
+const POOLER_LOGIN_FAILING = {
+  PREFIX: 'server login has been failing, cached error: ',
+  SUFFIX: ' (server_login_retry)'
+} as const
+
+// What a pooler says in this record, if it carries its SQLSTATE
+function poolerMessagesOf(record: Record<string, unknown>): string[] {
+  if (record['code'] !== POOLER_SQLSTATE && record['originalCode'] !== POOLER_SQLSTATE) return []
+  return [record['message'], record['originalMessage']].filter(
+    (message): message is string => typeof message === 'string'
+  )
+}
+
+// Whether a pooler gave up on a client because it is full: the caller can come back, as for a lock
+export function isPoolerSaturatedError(error: unknown, depth = 0): boolean {
+  if (depth > MAX_DEPTH || typeof error !== 'object' || error === null) return false
+  const record = error as Record<string, unknown>
+  if (poolerMessagesOf(record).some(message => POOLER_SATURATED_MESSAGES.has(message))) return true
+  return CAUSE_KEYS.some(key => isPoolerSaturatedError(record[key], depth + 1))
+}
+
+function isPoolerWithoutServer(message: string): boolean {
+  return (
+    message === POOLER_NO_SERVER_MESSAGE ||
+    (message.startsWith(POOLER_LOGIN_FAILING.PREFIX) &&
+      message.endsWith(POOLER_LOGIN_FAILING.SUFFIX))
+  )
+}
+
+// Whether a database error is the server not taking the connection, asked directly or through a pooler. The codes are found in the same
+// places and to the same depth as the checks above; a message is read only for what a pooler says
 export function isDatabaseUnreachableError(error: unknown, depth = 0): boolean {
   if (depth > MAX_DEPTH || typeof error !== 'object' || error === null) return false
   const record = error as Record<string, unknown>
@@ -74,6 +117,7 @@ export function isDatabaseUnreachableError(error: unknown, depth = 0): boolean {
     return true
   }
   if (record['kind'] === DATABASE_NOT_REACHABLE_KIND) return true
+  if (poolerMessagesOf(record).some(isPoolerWithoutServer)) return true
   return CAUSE_KEYS.some(key => isDatabaseUnreachableError(record[key], depth + 1))
 }
 

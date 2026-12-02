@@ -46,6 +46,9 @@ services:
       RESERVE_POOL_TIMEOUT: 3
       SERVER_IDLE_TIMEOUT: 600
       MAX_DB_CONNECTIONS: 100
+      # How long a query waits for a server connection before the pooler gives up and the api answers 503. The default (120 s)
+      # holds a request far past the time its caller waits; it applies to the worker too, where the job follows the retries of its queue (TDD_03 5.4c)
+      QUERY_WAIT_TIMEOUT: 15
       IGNORE_STARTUP_PARAMETERS: extra_float_digits
       # SHOW POOLS and SHOW STATS (read-only) for the pgbouncer role, the one the monitoring uses
       STATS_USERS: pgbouncer
