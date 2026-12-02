@@ -936,6 +936,74 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     expect(await eraser().run(organizationId)).toMatchObject({ erasedRows: 0, held: 1 })
   })
 
+  const erasedEntries = (organizationId: string): Promise<{ metadata: unknown }[]> =>
+    owner.auditLog.findMany({
+      where: { action: AuditAction.DSR_SELLER_ERASED, resourceId: organizationId },
+      select: { metadata: true }
+    })
+
+  // A process that is killed runs no `finally`: the second erasure of the run never answers, so nothing after the first commit happens
+  it('keeps the record of each erasure that committed when the process dies between two sellers, and a second run adds only the rest', async () => {
+    const organizationId = await freshOrganization()
+    for (let seller = 0; seller < 3; seller += 1) await makeRow(hashOf(), { organizationId })
+    const real = app.get(JobContext)
+    let units = 0
+    let died: () => void = () => undefined
+    const death = new Promise<void>(resolve => (died = resolve))
+    const dying = {
+      inOrganization: <T>(...args: Parameters<JobContext['inOrganization']>): Promise<T> => {
+        units += 1
+        // 1: the page, 2: the first seller, 3: the second one
+        if (units < 3) return real.inOrganization(...args) as Promise<T>
+        died()
+        return new Promise<T>(() => undefined)
+      }
+    } as unknown as JobContext
+
+    void new SellerRetentionEraser(
+      app.get(PrismaService),
+      dying,
+      app.get(AuditService),
+      logger
+    ).run(organizationId)
+    await death
+
+    expect((await erasedEntries(organizationId)).map(entry => entry.metadata)).toEqual([
+      { sellers: 1, purchases: 1 }
+    ])
+
+    expect(await eraser().run(organizationId)).toMatchObject({ erasedSellers: 2, failed: 0 })
+    await eraser().run(organizationId)
+    expect((await erasedEntries(organizationId)).map(entry => entry.metadata)).toEqual(
+      Array.from({ length: 3 }, () => ({ sellers: 1, purchases: 1 }))
+    )
+  })
+
+  it('does not erase a seller whose record cannot be written: the two commit together or not at all', async () => {
+    const organizationId = await freshOrganization()
+    const id = await makeRow(hashOf(), { organizationId })
+    const name = `refuse_audit_${randomBytes(6).toString('hex')}`
+    await raw.query(
+      `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+    )
+    await raw.query(
+      `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.resource_id = '${organizationId}') EXECUTE FUNCTION ${name}()`
+    )
+    try {
+      expect(await eraser().run(organizationId)).toMatchObject({
+        erasedSellers: 0,
+        erasedRows: 0,
+        failed: 1
+      })
+      expect((await row(id)).sellerErasedAt).toBeNull()
+    } finally {
+      await raw.query(`DROP TRIGGER ${name} ON audit_logs`)
+      await raw.query(`DROP FUNCTION ${name}()`)
+    }
+    expect(await eraser().run(organizationId)).toMatchObject({ erasedSellers: 1, failed: 0 })
+    expect(await erasedEntries(organizationId)).toHaveLength(1)
+  })
+
   // The job of one organization (the reconcile of the index) is what runs the erasure in production: without the call nothing would be erased
   describe('the reconcile of the index runs the erasure', () => {
     const sweeper = (erasing: SellerRetentionEraser): SellerIndexSweeper =>

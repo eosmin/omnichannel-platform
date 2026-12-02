@@ -87,6 +87,21 @@ export class AuditService implements OnModuleDestroy {
     this.writeDetached(entry)
   }
 
+  // For an action that must never exist without its record (an irreversible one run by a job): the row is written NOW on the open
+  // transaction, so the two commit together or not at all, even if the process is killed. Unlike `log` it THROWS, which rolls the
+  // action back. It refuses to run outside a transaction, where the row would commit on its own.
+  async logInTransaction(entry: AuditEntry): Promise<void> {
+    if (this.prisma.currentTenantContext() === undefined) {
+      throw new Error('an audit entry of a transaction needs an open transaction')
+    }
+    try {
+      await this.prisma.client.auditLog.createMany({ data: [toRow(entry)] })
+    } catch (error) {
+      this.fail(AUDIT_FAILURE_REASONS.WRITE_FAILED, entry.action, error)
+      throw error
+    }
+  }
+
   // ONLY for the entry of a request that is going to FAIL (a 403, a refused key): written on a transaction of its own, outside the one
   // of the request, so the rollback that follows the refusal does not take the record with it. Never for a success: what a request
   // does goes through `log`, which commits or rolls back with it, so that a reverted action is never audited. Same row (`toRow`), the

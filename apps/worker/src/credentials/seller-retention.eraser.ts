@@ -61,12 +61,7 @@ export class SellerRetentionEraser {
       failed: 0,
       truncated: false
     }
-    // The entry of the audit is written whatever ends the run: a later page that fails must not leave committed erasures with no trace
-    try {
-      return await this.erasePages(organizationId, pageSize, maxHashes, report)
-    } finally {
-      this.record(organizationId, report)
-    }
+    return this.erasePages(organizationId, pageSize, maxHashes, report)
   }
 
   private async erasePages(
@@ -94,7 +89,9 @@ export class SellerRetentionEraser {
           const erased = await this.unit(organizationId, async () => {
             const answer = await this.prisma.client.$queryRaw<{ n: number }[]>`
               SELECT fiscal_erase_seller_after_retention(${organizationId}, ${hash}) AS n`
-            return answer[0]?.n ?? 0
+            const rows = answer[0]?.n ?? 0
+            if (rows > 0) await this.record(organizationId, rows)
+            return rows
           })
           if (erased < 0) {
             // The lock of the organization (or a row) is held by somebody else and every other hash of this run would wait the same 5 s behind it: a slot
@@ -129,17 +126,16 @@ export class SellerRetentionEraser {
     return report
   }
 
-  // The entry of the audit is written after the units resolved (an entry for a rolled-back erasure would be false evidence), only when something went
-  private record(organizationId: string, report: SellerRetentionReport): void {
-    if (report.erasedRows > 0) {
-      this.audit.log({
-        action: AuditAction.DSR_SELLER_ERASED,
-        actor: { system: true },
-        organizationId,
-        resourceType: DsrResourceTypes.SELLER_RETENTION,
-        resourceId: organizationId,
-        metadata: { sellers: report.erasedSellers, purchases: report.erasedRows }
-      })
-    }
+  // One entry per seller, written in the unit that erases it: both commit or neither does, so a process killed between two sellers
+  // leaves no erasure without its record, and an erased row is never listed (nor recorded) again. Counts only
+  private record(organizationId: string, purchases: number): Promise<void> {
+    return this.audit.logInTransaction({
+      action: AuditAction.DSR_SELLER_ERASED,
+      actor: { system: true },
+      organizationId,
+      resourceType: DsrResourceTypes.SELLER_RETENTION,
+      resourceId: organizationId,
+      metadata: { sellers: 1, purchases }
+    })
   }
 }

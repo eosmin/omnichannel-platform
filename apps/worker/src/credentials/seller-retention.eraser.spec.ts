@@ -26,7 +26,7 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
       {
         inOrganization: (_org: string, work: () => Promise<unknown>) => work()
       } as unknown as JobContext,
-      { log } as unknown as AuditService,
+      { logInTransaction: log } as unknown as AuditService,
       logger
     )
     return {
@@ -53,14 +53,20 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
   })
 
   it('counts a positive answer as erased', async () => {
-    const { eraser } = build([[{ hash: HASH }], [{ n: 2 }]])
+    const { eraser, log } = build([[{ hash: HASH }], [{ n: 2 }]])
     const report = await eraser.run(ORGANIZATION)
     expect(report).toMatchObject({ erasedSellers: 1, erasedRows: 2, held: 0, failed: 0 })
+    expect(log.mock.calls).toEqual([
+      [expect.objectContaining({ metadata: { sellers: 1, purchases: 2 } })]
+    ])
   })
 
   it('stops the run of the organization at the first -1 (lock not taken in time): held, not failed, warned, and the next hashes are not asked', async () => {
     const second = `s1111aaaa:${'b'.repeat(64)}`
-    const { eraser, queryRaw, logger } = build([[{ hash: HASH }, { hash: second }], [{ n: -1 }]])
+    const { eraser, log, queryRaw, logger } = build([
+      [{ hash: HASH }, { hash: second }],
+      [{ n: -1 }]
+    ])
     const report = await eraser.run(ORGANIZATION)
     expect(report).toMatchObject({
       considered: 1,
@@ -71,6 +77,7 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
     })
     // one query for the page and one for the first hash: the second is never asked
     expect(queryRaw).toHaveBeenCalledTimes(2)
+    expect(log).not.toHaveBeenCalled()
     expect(logger.warn).toHaveBeenCalledTimes(1)
     expect(logger.error).not.toHaveBeenCalled()
   })
