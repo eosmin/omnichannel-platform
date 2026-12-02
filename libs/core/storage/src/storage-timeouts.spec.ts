@@ -441,7 +441,10 @@ describe('a store that can not be reached', () => {
     'ETIMEDOUT',
     'EADDRNOTAVAIL',
     'ENETDOWN',
-    'EHOSTDOWN'
+    'EHOSTDOWN',
+    'EPERM',
+    'EACCES',
+    'EAI_FAIL'
   ])('is not available on %s, and the address is not said', async code => {
     const system = Object.assign(new Error(`connect ${code} secret-host:9000`), { code })
     for (const run of [

@@ -17,7 +17,11 @@ import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
 
-import { HttpStatusCodes, StorageUnavailableError } from '@platform/core/errors'
+import {
+  HttpStatusCodes,
+  isStorageUnavailableError,
+  StorageUnavailableError
+} from '@platform/core/errors'
 import {
   attachmentDisposition,
   type BucketProtectionReport,
@@ -76,7 +80,7 @@ function statusOf(error: unknown): number | undefined {
 // What the handler of the SDK, or its abort, raises when a limit is reached, what the system says when the store can not be reached (its
 // message names the host and port, so it goes no further), and what the store answers when it can not do its part (a
 // full disk, an error of its own, 5xx; too many requests, 503 or 429). Only a code goes with it: never the message or the body of the
-// answer. A refusal (any other 4xx) is left as it is
+// answer. A refusal (any other 4xx) stays what it is: the client already reduced it (`reduceRefusals`)
 function unavailable(error: unknown, signal?: AbortSignal): unknown {
   const { name, code } = error as { name?: string; code?: string }
   const status = statusOf(error)
@@ -390,7 +394,7 @@ export class StorageService implements OnApplicationShutdown {
   // name of the error: the gauge says only that the protection is not shown to be on
   private unanswered(protection: string, error: unknown): typeof BucketProtectionStates.UNKNOWN {
     this.logger.warn(
-      `the bucket did not answer about ${protection}: ${(error as { name?: string }).name ?? 'unknown error'}`
+      `the bucket did not answer about ${protection}: ${isStorageUnavailableError(error) ? error.reason : ((error as { name?: string }).name ?? 'unknown error')}`
     )
     return BucketProtectionStates.UNKNOWN
   }

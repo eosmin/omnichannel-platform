@@ -3,6 +3,7 @@ import { type DynamicModule, Module } from '@nestjs/common'
 
 import { StorageRequestTimeouts, type StorageTimeouts } from '@platform/core/storage'
 
+import { reduceRefusals } from './refusal-middleware'
 import { StorageHttpHandler } from './storage-http-handler'
 import { S3_CLIENT, STORAGE_BUCKET, STORAGE_TIMEOUTS } from './storage.constants'
 import { StorageService } from './storage.service'
@@ -19,7 +20,7 @@ export interface StorageModuleOptions {
 
 export function createS3Client(options: StorageModuleOptions): S3Client {
   const timeouts = options.timeouts ?? StorageRequestTimeouts.DEFAULTS
-  return new S3Client({
+  const client = new S3Client({
     region: options.region,
     credentials: { accessKeyId: options.accessKeyId, secretAccessKey: options.secretAccessKey },
     ...(options.endpoint === undefined ? {} : { endpoint: options.endpoint }),
@@ -32,6 +33,8 @@ export function createS3Client(options: StorageModuleOptions): S3Client {
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED'
   })
+  reduceRefusals(client)
+  return client
 }
 
 @Module({})
