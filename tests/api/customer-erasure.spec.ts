@@ -27,6 +27,7 @@ const OK = 200
 const FORBIDDEN = 403
 const NOT_FOUND = 404
 const CONFLICT = 409
+const SERVER_ERROR = 500
 
 // The name, the address and the phone of a person: none of them may be copied into the audit entry
 const NAME = 'Maria Elena Quintanilla'
@@ -182,6 +183,38 @@ describe('The erasure of a customer', () => {
       expect(consents).toHaveLength(1)
       expect(consents[0]).toMatchObject({ ipAddress: null, userAgent: null })
       expect(consents[0]?.revokedAt).not.toBeNull()
+    })
+
+    // The erasure cannot be undone, so it never exists without its record (Step 7.3). The database refuses the insert, as a broken
+    // audit table would
+    it('erases nothing when its audit entry cannot be written, and erases and records it once it can', async () => {
+      const customer = await fullCustomer()
+      const name = `refuse_audit_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+      try {
+        await owner.$executeRawUnsafe(
+          `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+        )
+        await owner.$executeRawUnsafe(
+          `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.resource_id = '${customer.id}') EXECUTE FUNCTION ${name}()`
+        )
+
+        const refused = await eraser_(customer.id)
+
+        expect(refused.status).toBe(SERVER_ERROR)
+        const row = await owner.customer.findUniqueOrThrow({ where: { id: customer.id } })
+        expect(row).toMatchObject({ erasedAt: null, name: NAME, email: EMAIL })
+        expect(await owner.customerNote.count({ where: { customerId: customer.id } })).toBe(1)
+      } finally {
+        await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON audit_logs`)
+        await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+      }
+
+      expect((await eraser_(customer.id)).status).toBe(OK)
+      expect(
+        await owner.auditLog.count({
+          where: { action: AuditAction.CUSTOMER_ERASED, resourceId: customer.id }
+        })
+      ).toBe(1)
     })
 
     it('answers what it did and what it kept, with no personal data', async () => {

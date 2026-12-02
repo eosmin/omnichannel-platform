@@ -62,9 +62,15 @@ describe('the sweep of the data erasures that are due', () => {
   let failMail = false
   // The real service writes the rows (in the transaction of the work); the spy only records what was asked
   let realAudit: AuditService
+  // Every entry asked for, whichever of the two ways, lands in `log.mock.calls` of the cases that count them
   const audit = {
-    log: jest.fn<void, [Parameters<AuditService['log']>[0]]>(entry => realAudit.log(entry))
+    log: jest.fn<void, [Parameters<AuditService['log']>[0]]>(entry => realAudit.log(entry)),
+    logInTransaction: jest.fn<Promise<void>, [Parameters<AuditService['log']>[0]]>(entry =>
+      realAudit.logInTransaction(entry)
+    )
   }
+  const recorded = () =>
+    [...audit.log.mock.calls, ...audit.logInTransaction.mock.calls].map(call => call[0])
   const logger = { setContext: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() }
 
   beforeAll(async () => {
@@ -88,6 +94,7 @@ describe('the sweep of the data erasures that are due', () => {
     }
     erasure = new CustomerErasureService(
       prisma,
+      new JobContext(prisma),
       audit as unknown as AuditService,
       { publish: jest.fn() } as unknown as DomainEvents,
       queueOf(jobs) as unknown as never,
@@ -139,6 +146,7 @@ describe('the sweep of the data erasures that are due', () => {
     published.length = 0
     failMail = false
     audit.log.mockClear()
+    audit.logInTransaction.mockClear()
     logger.error.mockClear()
     jest.restoreAllMocks()
   })
@@ -313,7 +321,7 @@ describe('the sweep of the data erasures that are due', () => {
     ])
     expect(JSON.stringify(toThem[0]?.data)).not.toContain(mine.customerIds[0] ?? 'x')
     // The audit holds the request and counts, the actor is the system, and no address or name
-    const entries = audit.log.mock.calls.map(call => call[0])
+    const entries = recorded()
     expect(entries.filter(e => e.action === AuditAction.DSR_ERASURE_COMPLETED)).toHaveLength(1)
     expect(
       entries.filter(
@@ -422,9 +430,7 @@ describe('the sweep of the data erasures that are due', () => {
     expect(await erasedCount(mine.customerIds)).toBe(1)
     expect((await rowOf(mine.id)).erasureAttempts).toBe(1)
     expect(mails.filter(mail => mail.options.jobId === dsrResultMailJobId(mine.id))).toHaveLength(1)
-    const erased = audit.log.mock.calls.filter(
-      call => (call[0] as { action: string }).action === AuditAction.CUSTOMER_ERASED
-    )
+    const erased = recorded().filter(entry => entry.action === AuditAction.CUSTOMER_ERASED)
     expect(erased).toHaveLength(1)
   })
 
@@ -464,9 +470,7 @@ describe('the sweep of the data erasures that are due', () => {
     expect((await rowOf(mine.id)).notifyToEncrypted).not.toBeNull()
     expect(await erasedCount(mine.customerIds)).toBe(0)
     expect(mails).toHaveLength(0)
-    const returned = audit.log.mock.calls.filter(
-      call => (call[0] as { action: string }).action === AuditAction.DSR_ERASURE_RETURNED
-    )
+    const returned = recorded().filter(entry => entry.action === AuditAction.DSR_ERASURE_RETURNED)
     expect(returned).toHaveLength(1)
     expect(JSON.stringify(returned)).not.toContain('@example.com')
     // It is not a candidate any more
@@ -553,10 +557,8 @@ describe('the sweep of the data erasures that are due', () => {
         where: { action: AuditAction.DSR_ERASURE_RETURNED, resourceId: mine.id }
       })
     ).toBe(1)
-    const returned = audit.log.mock.calls
-      .map(call => call[0] as { action: string; metadata?: { openWork?: { orders: number } } })
-      .find(entry => entry.action === AuditAction.DSR_ERASURE_RETURNED)
-    expect(returned?.metadata?.openWork?.orders).toBe(1)
+    const returned = recorded().find(entry => entry.action === AuditAction.DSR_ERASURE_RETURNED)
+    expect(returned?.metadata?.openWork).toMatchObject({ orders: 1 })
   })
 
   it('ends the erasure even when the closing mail cannot be queued, keeps the address, and sends the mail the next night', async () => {
@@ -852,6 +854,224 @@ describe('the sweep of the data erasures that are due', () => {
       expect(row.noticeAttempts).toBe(1)
       expect(dsrNoticeStatusOf(row)).toBe('sent')
       expect(published.filter(item => item.event === Events.DSR_NOTICE_FAILED)).toHaveLength(0)
+    })
+  })
+
+  // The record of an erasure, or of a request given back, commits with what it records or nothing happens (Step 7.3)
+  describe('when the audit entry cannot be written', () => {
+    // The database refuses the insert, as a broken audit table would: no mock of the audit service in the way
+    async function refusing<T>(condition: string, work: () => Promise<T>): Promise<T> {
+      const name = `refuse_audit_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+      try {
+        await owner.$executeRawUnsafe(
+          `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+        )
+        await owner.$executeRawUnsafe(
+          `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION ${name}()`
+        )
+        return await work()
+      } finally {
+        await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON audit_logs`)
+        await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+      }
+    }
+    const entriesOf = (action: string, resourceIds: string[]) =>
+      owner.auditLog.count({ where: { action, resourceId: { in: resourceIds } } })
+    // Nothing of an earlier case may be a candidate: these cases count what one run takes
+    const quiet = () =>
+      owner.dataSubjectRequest.updateMany({
+        where: {
+          storeId: { in: [ctx.storeA.id, ctx.storeA2.id, ctx.storeB.id] },
+          status: DsrStatus.IN_PROGRESS
+        },
+        data: { status: DsrStatus.CANCELLED, erasureDueAt: null }
+      })
+    beforeEach(quiet)
+
+    it.each([
+      ['the erasure of a customer', AuditAction.CUSTOMER_ERASED],
+      ['the end of the request', AuditAction.DSR_ERASURE_COMPLETED]
+    ])(
+      'erases no one and ends nothing when the record of %s is refused, and does both the next night',
+      async (_name, action) => {
+        const mine = await requestOfStoreA([addressOf('rec'), addressOf('rec2')])
+
+        const report = await refusing(
+          `NEW.action = '${action}' AND NEW.store_id = '${ctx.storeA.id}'`,
+          () => sweeper.run()
+        )
+
+        expect(report).toMatchObject({ completed: 0, failed: 1 })
+        expect(await erasedCount(mine.customerIds)).toBe(0)
+        expect((await rowOf(mine.id)).status).toBe(DsrStatus.IN_PROGRESS)
+        expect(mails).toHaveLength(0)
+        expect(await entriesOf(AuditAction.CUSTOMER_ERASED, mine.customerIds)).toBe(0)
+        expect(await entriesOf(AuditAction.DSR_ERASURE_COMPLETED, [mine.id])).toBe(0)
+
+        await releaseLease(mine.id)
+        expect(await sweeper.run()).toMatchObject({ completed: 1, failed: 0 })
+        expect(await entriesOf(AuditAction.CUSTOMER_ERASED, mine.customerIds)).toBe(2)
+        expect(await entriesOf(AuditAction.DSR_ERASURE_COMPLETED, [mine.id])).toBe(1)
+      }
+    )
+
+    it.each([
+      ['given back on its checks', {}],
+      ['given back with its tries spent', { attempts: ComplianceConfig.DSR_ERASE_MAX_ATTEMPTS }]
+    ])('keeps a request in progress when it cannot be recorded as %s', async (_name, extra) => {
+      const mine = await requestOfStoreA([addressOf('back')], extra)
+      await owner.customer.update({
+        where: { id: mine.customerIds[0] ?? '' },
+        data: { email: addressOf('someone-else') }
+      })
+
+      const report = await refusing(`NEW.resource_id = '${mine.id}'`, () => sweeper.run())
+
+      expect(report.returned).toBe(0)
+      expect(report.failed).toBe(1)
+      expect((await rowOf(mine.id)).status).toBe(DsrStatus.IN_PROGRESS)
+      expect(published).toHaveLength(0)
+
+      await releaseLease(mine.id)
+      expect((await sweeper.run()).returned).toBe(1)
+      expect(await entriesOf(AuditAction.DSR_ERASURE_RETURNED, [mine.id])).toBe(1)
+    })
+
+    it('does not let a spent request that cannot be recorded hold the others of its store back', async () => {
+      const spent = { attempts: ComplianceConfig.DSR_ERASE_MAX_ATTEMPTS }
+      const stuck = await requestOfStoreA([addressOf('stuck')], spent)
+      const other = await requestOfStoreA([addressOf('free')], spent)
+      const due = await requestOfStoreA([addressOf('due')])
+
+      const report = await refusing(`NEW.resource_id = '${stuck.id}'`, () => sweeper.run())
+
+      expect(report).toMatchObject({ returned: 1, completed: 1, failed: 1 })
+      expect((await rowOf(other.id)).status).toBe(DsrStatus.MANUAL_REVIEW)
+      expect((await rowOf(due.id)).status).toBe(DsrStatus.COMPLETED)
+    })
+
+    it('gives back no further spent request once the time budget of the run is over', async () => {
+      const spent = { attempts: ComplianceConfig.DSR_ERASE_MAX_ATTEMPTS }
+      const first = await requestOfStoreA([addressOf('budget1')], {
+        ...spent,
+        erasureDueAt: new Date(Date.now() - 2 * HOUR_MS)
+      })
+      const second = await requestOfStoreA([addressOf('budget2')], spent)
+      const until = Date.now() + HOUR_MS
+      const write = realAudit.logInTransaction.bind(realAudit)
+      // The budget runs out while the first one is being given back
+      audit.logInTransaction.mockImplementationOnce(async entry => {
+        await write(entry)
+        jest.spyOn(Date, 'now').mockReturnValue(until + 1)
+      })
+
+      await sweeper.run(until)
+
+      expect((await rowOf(first.id)).status).toBe(DsrStatus.MANUAL_REVIEW)
+      expect((await rowOf(second.id)).status).toBe(DsrStatus.IN_PROGRESS)
+    })
+
+    const queued = async (count: number): Promise<string[]> => {
+      const ids: string[] = []
+      for (let index = 0; index < count; index += 1) {
+        const { id } = await requestOfStoreA([addressOf(`queue${index}`)], {
+          erasureDueAt: new Date(Date.now() - (count - index) * HOUR_MS)
+        })
+        ids.push(id)
+      }
+      return ids
+    }
+    const triesOf = async (ids: string[]) => {
+      const tries: number[] = []
+      for (const id of ids) tries.push((await rowOf(id)).erasureAttempts)
+      return tries
+    }
+
+    it('stops taking requests after three records in a row are refused', async () => {
+      const ids = await queued(5)
+
+      const report = await refusing(
+        `NEW.action = '${AuditAction.DSR_ERASURE_COMPLETED}' AND NEW.store_id = '${ctx.storeA.id}'`,
+        () => sweeper.run()
+      )
+
+      expect(report.failed).toBe(ComplianceConfig.DSR_ERASE_MAX_RECORD_FAILURES_IN_A_ROW)
+      expect(await triesOf(ids)).toEqual([1, 1, 1, 0, 0])
+    })
+
+    it('starts the count again after a request whose record was written', async () => {
+      const ids = await queued(6)
+      const refused = [0, 1, 3, 4].map(index => `'${ids[index]}'`).join(', ')
+
+      const report = await refusing(`NEW.resource_id IN (${refused})`, () => sweeper.run())
+
+      expect(report).toMatchObject({ completed: 2, failed: 4 })
+      expect(await triesOf(ids)).toEqual([1, 1, 1, 1, 1, 1])
+    })
+
+    it('counts only refused records: other failures in a row do not stop the run', async () => {
+      const ids = await queued(5)
+      jest.spyOn(erasure, 'erase').mockRejectedValue(new TypeError('not the audit log'))
+
+      const report = await sweeper.run()
+
+      expect(report.failed).toBe(5)
+      expect(await triesOf(ids)).toEqual([1, 1, 1, 1, 1])
+    })
+
+    it('does not start the count again for a request it did not take, which proves nothing about the audit log', async () => {
+      const ids = await queued(5)
+      type Execute = (storeId: string, requestId: string, now: Date) => Promise<unknown>
+      const internals = sweeper as unknown as { execute: Execute }
+      const real = internals.execute.bind(sweeper)
+      jest.spyOn(internals, 'execute').mockImplementation((storeId, requestId, now) =>
+        // The third one is held by a reviewer
+        requestId === ids[2] ? Promise.resolve({ kind: 'skipped' }) : real(storeId, requestId, now)
+      )
+
+      const report = await refusing(
+        `NEW.action = '${AuditAction.DSR_ERASURE_COMPLETED}' AND NEW.store_id = '${ctx.storeA.id}'`,
+        () => sweeper.run()
+      )
+
+      expect(report).toMatchObject({ failed: 3, skipped: 1 })
+      expect(await triesOf(ids)).toEqual([1, 1, 0, 1, 0])
+    })
+
+    it('keeps the error of the last try when the request cannot be recorded as given back', async () => {
+      const mine = await requestOfStoreA([addressOf('lasttry')], {
+        attempts: ComplianceConfig.DSR_ERASE_MAX_ATTEMPTS - 1
+      })
+      jest.spyOn(erasure, 'erase').mockRejectedValue(new TypeError('boom'))
+
+      await refusing(`NEW.resource_id = '${mine.id}'`, () => sweeper.run())
+
+      expect(await rowOf(mine.id)).toMatchObject({
+        status: DsrStatus.IN_PROGRESS,
+        erasureFailureCode: 'TypeError'
+      })
+    })
+
+    it('keeps the record of an erasure that committed when the process dies right after, and records it once', async () => {
+      const mine = await requestOfStoreA([addressOf('killed')])
+      let died: () => void = () => undefined
+      const death = new Promise<void>(resolve => (died = resolve))
+      const notices = (sweeper as unknown as { notices: DsrNoticeSender }).notices
+      jest.spyOn(notices, 'send').mockImplementation(() => {
+        died()
+        return new Promise<never>(() => undefined)
+      })
+
+      void sweeper.run()
+      await death
+
+      expect(await entriesOf(AuditAction.CUSTOMER_ERASED, mine.customerIds)).toBe(1)
+      expect(await entriesOf(AuditAction.DSR_ERASURE_COMPLETED, [mine.id])).toBe(1)
+
+      jest.restoreAllMocks()
+      await sweeper.run()
+      expect(await entriesOf(AuditAction.CUSTOMER_ERASED, mine.customerIds)).toBe(1)
+      expect(await entriesOf(AuditAction.DSR_ERASURE_COMPLETED, [mine.id])).toBe(1)
     })
   })
 })
