@@ -15,18 +15,26 @@ import {
 } from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationShutdown, Optional } from '@nestjs/common'
 
-import { HttpStatusCodes } from '@platform/core/errors'
+import { HttpStatusCodes, StorageUnavailableError } from '@platform/core/errors'
 import {
   attachmentDisposition,
   type BucketProtectionReport,
   BucketProtections,
   BucketProtectionStates,
+  StorageRequestTimeouts,
+  type StorageTimeouts,
   UploadLimits
 } from '@platform/core/storage'
 
-import { ENCRYPTION_NOT_CONFIGURED, S3_CLIENT, STORAGE_BUCKET } from './storage.constants'
+import { cutWhenIdle } from './idle-body'
+import {
+  ENCRYPTION_NOT_CONFIGURED,
+  S3_CLIENT,
+  STORAGE_BUCKET,
+  STORAGE_TIMEOUTS
+} from './storage.constants'
 
 export interface UploadUrlParams {
   key: string
@@ -65,6 +73,29 @@ function statusOf(error: unknown): number | undefined {
   return (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
 }
 
+// What the handler of the SDK, or its abort, raises when a limit is reached
+function unavailable(error: unknown, signal?: AbortSignal): unknown {
+  const name = (error as { name?: string }).name
+  const timedOut = name === 'TimeoutError' || (signal?.aborted === true && name === 'AbortError')
+  return timedOut ? new StorageUnavailableError() : error
+}
+
+// A request with a cap on the whole of it, retries included. The timer ends with the answer, so the body of a download is not under it
+async function within<T>(
+  capMs: number,
+  send: (options: { abortSignal: AbortSignal }) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), capMs)
+  try {
+    return await send({ abortSignal: controller.signal })
+  } catch (error) {
+    throw unavailable(error, controller.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // The bucket, and nothing else: it knows no store, no purpose and no permission. The callers build
 // the key with StorageKeys (the one place keys are built) and decide who may ask for it; this class
 // only talks to S3. File bytes never go through the api: a client PUTs to a signed URL.
@@ -74,7 +105,10 @@ export class StorageService implements OnApplicationShutdown {
 
   constructor(
     @Inject(S3_CLIENT) private readonly s3: S3Client,
-    @Inject(STORAGE_BUCKET) private readonly bucket: string
+    @Inject(STORAGE_BUCKET) private readonly bucket: string,
+    @Optional()
+    @Inject(STORAGE_TIMEOUTS)
+    private readonly timeouts: StorageTimeouts = StorageRequestTimeouts.DEFAULTS
   ) {}
 
   // The type and the length are part of the signature: S3 refuses a PUT whose headers differ from
@@ -113,8 +147,11 @@ export class StorageService implements OnApplicationShutdown {
   // The object as a stream, for what is too big to hold (a virus scan). null when it is not there.
   async stream(key: string): Promise<Readable | null> {
     try {
-      const object = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }))
-      return (object.Body as Readable | undefined) ?? null
+      const object = await within(this.timeouts.operationMs, options =>
+        this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), options)
+      )
+      const body = object.Body as Readable | undefined
+      return body === undefined ? null : cutWhenIdle(body, this.timeouts.idleMs)
     } catch (error) {
       if (statusOf(error) === HttpStatusCodes.NOT_FOUND) return null
       throw error
@@ -148,16 +185,19 @@ export class StorageService implements OnApplicationShutdown {
   // an object that is not there, instead of bytes of another file.
   async readStart(key: string, bytes: number, ifMatch?: string): Promise<Buffer | null> {
     try {
-      const object = await this.s3.send(
-        new GetObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-          Range: `bytes=0-${bytes - 1}`,
-          ...(ifMatch === undefined ? {} : { IfMatch: ifMatch })
-        })
+      const object = await within(this.timeouts.operationMs, options =>
+        this.s3.send(
+          new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            Range: `bytes=0-${bytes - 1}`,
+            ...(ifMatch === undefined ? {} : { IfMatch: ifMatch })
+          }),
+          options
+        )
       )
-      const body = object.Body as Readable | undefined
-      if (body === undefined) return null
+      if (object.Body === undefined) return null
+      const body = cutWhenIdle(object.Body as Readable, this.timeouts.idleMs)
       // A store that ignores `Range` answers the whole object: read no more than was asked for
       const chunks: Buffer[] = []
       let total = 0
@@ -182,9 +222,18 @@ export class StorageService implements OnApplicationShutdown {
   }
 
   async put(key: string, body: Buffer, contentType: string): Promise<void> {
-    await this.s3.send(
-      new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType })
-    )
+    try {
+      await this.s3.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType
+        })
+      )
+    } catch (error) {
+      throw unavailable(error)
+    }
   }
 
   // A body of unknown length, sent in parts as it is read: what is too big to hold (an export). When
@@ -194,18 +243,25 @@ export class StorageService implements OnApplicationShutdown {
       client: this.s3,
       params: { Bucket: this.bucket, Key: key, Body: body, ContentType: contentType }
     })
+    // What the body itself fails with reaches the caller as it is, whatever its name
+    let bodyError: unknown
+    body.once('error', error => {
+      bodyError = error
+    })
     try {
       await upload.done()
     } catch (error) {
       await upload.abort().catch(() => undefined)
-      throw error
+      throw error === bodyError ? error : unavailable(error)
     }
   }
 
   // null when there is no such object; any other failure (network, a broken request) is thrown
   async head(key: string): Promise<StoredObject | null> {
     try {
-      const head = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }))
+      const head = await within(this.timeouts.operationMs, options =>
+        this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }), options)
+      )
       return {
         contentLength: head.ContentLength ?? 0,
         contentType: head.ContentType,
@@ -222,14 +278,17 @@ export class StorageService implements OnApplicationShutdown {
   // file replaced in between is refused (false) instead of promoted.
   async copy(fromKey: string, toKey: string, ifMatch?: string): Promise<boolean> {
     try {
-      await this.s3.send(
-        new CopyObjectCommand({
-          Bucket: this.bucket,
-          Key: toKey,
-          CopySource: `${this.bucket}/${fromKey.split('/').map(encodeURIComponent).join('/')}`,
-          MetadataDirective: 'COPY',
-          ...(ifMatch === undefined ? {} : { CopySourceIfMatch: ifMatch })
-        })
+      await within(this.timeouts.copyMs, options =>
+        this.s3.send(
+          new CopyObjectCommand({
+            Bucket: this.bucket,
+            Key: toKey,
+            CopySource: `${this.bucket}/${fromKey.split('/').map(encodeURIComponent).join('/')}`,
+            MetadataDirective: 'COPY',
+            ...(ifMatch === undefined ? {} : { CopySourceIfMatch: ifMatch })
+          }),
+          options
+        )
       )
       return true
     } catch (error) {
@@ -240,12 +299,15 @@ export class StorageService implements OnApplicationShutdown {
 
   // One page of the objects under a prefix, in key order; `next` is the token for the following page
   async list(prefix: string, token?: string): Promise<StoredObjectPage> {
-    const page = await this.s3.send(
-      new ListObjectsV2Command({
-        Bucket: this.bucket,
-        Prefix: prefix,
-        ContinuationToken: token
-      })
+    const page = await within(this.timeouts.operationMs, options =>
+      this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          ContinuationToken: token
+        }),
+        options
+      )
     )
     return {
       objects: (page.Contents ?? []).flatMap(item =>
@@ -259,7 +321,9 @@ export class StorageService implements OnApplicationShutdown {
 
   // Deleting a key that is not there is not an error (S3 answers 204)
   async delete(key: string): Promise<void> {
-    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }))
+    await within(this.timeouts.operationMs, options =>
+      this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), options)
+    )
   }
 
   // Readiness: the bucket exists and the credentials can reach it. The request is cut when the time

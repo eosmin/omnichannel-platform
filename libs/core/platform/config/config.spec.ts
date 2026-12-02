@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { ApiPoolConnectTimeout, JobLockTimeout } from '@platform/core/errors'
+import { StorageRequestTimeouts } from '@platform/core/storage'
 
 import { parseEnv } from './env-schema'
 
@@ -69,6 +70,30 @@ describe('parseEnv', () => {
         expect(() => parseEnv({ ...validEnv, DATABASE_POOL_CONNECT_TIMEOUT_MS: value })).toThrow()
       }
     )
+  })
+
+  describe('the limits of the storage', () => {
+    const names = [
+      ['S3_CONNECTION_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.connectionMs],
+      ['S3_IDLE_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.idleMs],
+      ['S3_OPERATION_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.operationMs],
+      ['S3_COPY_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.copyMs]
+    ] as const
+
+    it.each(names)(
+      '%s has a default, also when blank, and takes a number in bounds',
+      (name, ms) => {
+        expect(parseEnv(validEnv)[name]).toBe(ms)
+        expect(parseEnv({ ...validEnv, [name]: '' })[name]).toBe(ms)
+        expect(parseEnv({ ...validEnv, [name]: '2500' })[name]).toBe(2500)
+      }
+    )
+
+    it.each(names)('%s refuses no limit, a limit out of bounds and a fraction', name => {
+      for (const value of ['0', '99', '600001', '5.5', 'soon']) {
+        expect(() => parseEnv({ ...validEnv, [name]: value })).toThrow()
+      }
+    })
   })
 
   describe('E2E_USER_RATE_LIMIT, the budget per person raised for the e2e suite', () => {

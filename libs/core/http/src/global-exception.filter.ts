@@ -19,9 +19,11 @@ import {
   isLockTimeoutError,
   isPoolConnectTimeoutError,
   isRedisUnavailableError,
+  isStorageUnavailableError,
   isTransactionWaitError,
   PlatformException,
-  REDIS_RETRY_AFTER_SECONDS
+  REDIS_RETRY_AFTER_SECONDS,
+  STORAGE_RETRY_AFTER_SECONDS
 } from '@platform/core/errors'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 import { MetricNames } from '@platform/core/metrics'
@@ -277,6 +279,20 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           code: ErrorCodes.DEPENDENCY_UNAVAILABLE,
           message: DEPENDENCY_UNAVAILABLE_MESSAGE,
           metadata: { [RETRY_AFTER_METADATA_KEY]: REDIS_RETRY_AFTER_SECONDS }
+        },
+        correlationId
+      })
+      return
+    }
+
+    // The object storage did not answer in time: as for Redis. The error says nothing of the endpoint, the bucket or the key
+    if (isStorageUnavailableError(exception)) {
+      this.logger.warn({ route: this.routeOf(request) }, 'a request could not reach the storage')
+      this.send(response, HttpStatusCodes.SERVICE_UNAVAILABLE, {
+        error: {
+          code: ErrorCodes.DEPENDENCY_UNAVAILABLE,
+          message: DEPENDENCY_UNAVAILABLE_MESSAGE,
+          metadata: { [RETRY_AFTER_METADATA_KEY]: STORAGE_RETRY_AFTER_SECONDS }
         },
         correlationId
       })
