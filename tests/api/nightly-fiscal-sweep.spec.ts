@@ -269,6 +269,38 @@ describe('The nightly jobs of the sealed values and the fiscal columns', () => {
     await expect(resealer.bindWithoutBooks(ctx.orgA.id)).rejects.toThrow('db')
   })
 
+  // A value the database refused to write is not a damaged value: the job is asked again, so a systemic refusal is not a finished job
+  it('rejects a binding that could write nothing, and only logs one that wrote the rest', async () => {
+    const prisma = createGuardedWorkerPrisma()
+    const refusedAll = {
+      enabled: true,
+      resealed: 0,
+      failed: { write_failed: 2 },
+      maskFailed: {},
+      masked: 0,
+      truncated: false
+    }
+    const run = jest
+      .fn()
+      .mockResolvedValueOnce({ ...refusedAll, resealed: 3, failed: { write_failed: 1 } })
+      .mockResolvedValueOnce(refusedAll)
+    const resealer = new FiscalResealer(
+      { run } as unknown as FiscalResealService,
+      prisma,
+      new JobContext(prisma),
+      logger
+    )
+
+    const errors = jest.spyOn(logger, 'error')
+
+    await expect(resealer.bindWithoutBooks(ctx.orgA.id)).resolves.toBeUndefined()
+    expect(errors).toHaveBeenCalledTimes(1)
+    errors.mockRestore()
+    await expect(resealer.bindWithoutBooks(ctx.orgA.id)).rejects.toThrow(
+      '2 fiscal values could not be written'
+    )
+  })
+
   it('queues and writes nothing with the switch off and no previous key', async () => {
     await unchecked(async () => {
       try {

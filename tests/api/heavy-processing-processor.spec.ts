@@ -1,5 +1,6 @@
 import { UnrecoverableError } from 'bullmq'
 
+import { JobContextGoneError } from '@platform/core/database'
 import { ChannelIds } from '@platform/core/domain'
 import { JobNames } from '@platform/core/queues'
 
@@ -43,7 +44,9 @@ describe('HeavyProcessingProcessor', () => {
   const reportContingencyExhausted = jest.fn().mockResolvedValue(undefined)
   const probeContingency = jest.fn().mockResolvedValue('waiting')
   const processBatch = jest.fn().mockResolvedValue('nothing')
+  const subjectGone = jest.fn()
   const support = {
+    subjectGone,
     run: (_queue: string, current: ProcessorJob, work: (job: ProcessorJob) => Promise<void>) =>
       work(current)
   } as unknown as ProcessorSupport // test double: runs the work with no metrics
@@ -368,6 +371,25 @@ describe('HeavyProcessingProcessor', () => {
       bindSealed.mockRejectedValueOnce(new Error('credentials'))
       bindFiscalWithoutBooks.mockRejectedValueOnce(new Error('fiscal'))
       await expect(bind({ organizationId: ORG_ID })).rejects.toBeInstanceOf(AggregateError)
+    })
+
+    it('completes, without a retry, when the organization was deleted after the job was queued', async () => {
+      subjectGone.mockClear()
+      bindSealed.mockRejectedValueOnce(new JobContextGoneError('gone'))
+      bindFiscalWithoutBooks.mockRejectedValueOnce(new JobContextGoneError('gone'))
+      await expect(bind({ organizationId: ORG_ID })).resolves.toBeUndefined()
+
+      resealCredentials.mockRejectedValueOnce(new JobContextGoneError('gone'))
+      resealFiscalWithoutBooks.mockRejectedValueOnce(new JobContextGoneError('gone'))
+      await expect(
+        processor.process({
+          name: JobNames.RESEAL_CREDENTIALS,
+          data: { organizationId: ORG_ID },
+          attemptsMade: 0,
+          opts: { attempts: 3 }
+        } as unknown as ProcessorJob)
+      ).resolves.toBeUndefined()
+      expect(subjectGone).toHaveBeenCalledTimes(4)
     })
 
     it('hands the organization to the binding of the sealed values', async () => {

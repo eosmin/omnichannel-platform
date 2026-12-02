@@ -291,7 +291,9 @@ is: the build with the switch off writes exactly what the old build wrote.
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
    the data, by column; `truncated` means the run stopped at its cap and the next night goes on). Repeat the next nights until `pendingBinding`
    is empty and `failed` is `{}` in every organization. The fiscal values of an organization with no books have their own error line, `fiscal values
-   are still not bound to their rows` (`failed`, `truncated`): look for it too.
+   are still not bound to their rows` (`failed`, `truncated`): look for it too. With a previous key held that line does not appear: look at the
+   `RESEAL_CREDENTIALS` job instead (its failure, and `truncated` in its fiscal line). A job asked again writes its lines again, so there can be
+   several per organization and night: read the last one.
    A request of the public form of the data requests that reaches a worker replica of the old build after the switch is on is dropped (the job
    does not open); the worker says `a data request job does not open and was dropped` in its log, with nothing of the request. That is one more reason
    to check that no old worker replica is left before turning the switch on: the order is the new worker in every replica first, and only then the

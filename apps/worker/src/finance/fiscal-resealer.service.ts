@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
 import { JobContext, PrismaService } from '@platform/core/database'
-import { FiscalLimits } from '@platform/core/domain'
+import { FISCAL_RESEAL_WRITE_FAILED, FiscalLimits } from '@platform/core/domain'
 import { type FiscalResealReport, FiscalResealService } from '@platform/fiscal/runtime'
 
 // The nightly step of a rotation of CREDENTIALS_ENCRYPTION_KEY (Step 7.3-S11b): while the deployment holds a previous key, the fiscal
@@ -29,8 +29,10 @@ export class FiscalResealer {
     await this.reconcile(organizationId)
   }
 
-  // The same from the sweep of the binding, whose job does not ask again for a value it could not bind: one error line, and tomorrow's run
-  // tries the rest. A failure that is not of a value (the database) still rejects the job.
+  // The same from the sweep of the binding, whose job does not ask again for a value that does not open: an error line (the service writes one
+  // per value too), and tomorrow's run tries the rest. A failure of a read or of the context rejects the job. A write the database
+  // refused is caught per value by the service: with others written it is only in that line, and with none written the job rejects, to be asked
+  // again (a value alone that cannot be written rejects it every night, with nothing left behind it).
   async bindWithoutBooks(organizationId: string): Promise<void> {
     if (await this.hasBooks(organizationId)) return
     const report = await this.run(organizationId)
@@ -39,6 +41,10 @@ export class FiscalResealer {
         { organizationId, failed: report.failed, truncated: report.truncated },
         'fiscal values are still not bound to their rows (see the counts by code)'
       )
+    }
+    const refused = report.failed[FISCAL_RESEAL_WRITE_FAILED] ?? 0
+    if (refused > 0 && report.resealed === 0) {
+      throw new Error(`${refused} fiscal values could not be written (see the log by code)`)
     }
   }
 
