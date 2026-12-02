@@ -155,6 +155,18 @@ describe('scrubEvent', () => {
     })
   })
 
+  it('takes the value of a data exception out of the message of the exception', () => {
+    const event = {
+      exception: {
+        values: [
+          { type: 'Error', value: 'invalid input syntax for type uuid: "ana.perez@example.com"' }
+        ]
+      }
+    }
+
+    expect(JSON.stringify(scrubEvent(event))).not.toContain('ana.perez@example.com')
+  })
+
   it('does not fail on an event with no request', () => {
     expect(scrubEvent({} as unknown as Sentry.ErrorEvent)).toEqual({})
   })

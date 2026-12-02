@@ -15,7 +15,7 @@ const DATABASE_DATA_STATE = /^(?:22|23|P0)[0-9A-Z]{3}$/
 
 // pg names its SQLSTATE `code`; the driver adapter of Prisma names it `originalCode` (its own `code` is Pxxxx)
 const STATE_FIELDS: readonly string[] = ['code', 'originalCode']
-const VALUE_FIELDS: ReadonlySet<string> = new Set(['detail', 'where'])
+const VALUE_FIELDS: ReadonlySet<string> = new Set(['detail', 'where', 'internalQuery'])
 // The fields that carry text a row can be written in
 const TEXT_FIELDS: ReadonlySet<string> = new Set(['message', 'stack', 'originalMessage'])
 
@@ -26,17 +26,24 @@ const FAILING_ROW = /Failing row contains \([\s\S]*?(?=\n\s+at\s|$)/g
 // constraint. A column can be an expression: lower(email).
 const KEY_VALUE =
   /[Kk]ey \(((?:[^()]|\([^()]*\))*)\)=\([\s\S]*?\)(?= (?:already exists|is not present|is still referenced|conflicts with)|\.?\s*(?:\n|$))/g
-// The value of a data exception sits in the message between quotes, to the end of its line
-const QUOTED_VALUE = /(invalid input (?:syntax|value) for [^\n:"]*: |value )"[^\n]*"/g
+// The value of a data exception sits in the message between quotes, to the end of its line: after a colon
+// ("invalid input syntax for type uuid: "x"", "date/time field value out of range: "x""), in "time zone "x" not
+// recognized" and in "value "x" is out of range for type integer"
+const QUOTED_AFTER_COLON =
+  /((?:invalid|malformed|unrecognized)[^\n:"]*|[\w/ ]*out of range): "[^\n]*"/g
+const QUOTED_TIME_ZONE = /time zone "[^\n]*"(?= not recognized)/g
+const QUOTED_OUT_OF_RANGE = /value "[^\n]*"(?= is out of range)/g
+const TEXT_WITH_VALUE = /[Kk]ey \(|invalid|malformed|unrecognized|out of range|time zone/
 
 // The text of a row, a key or a value, with the values taken out
 export function scrubRowText(text: string): string {
-  if (!text.includes('Failing row contains (') && !/[Kk]ey \(|invalid input|value "/.test(text))
-    return text
+  if (!text.includes('Failing row contains (') && !TEXT_WITH_VALUE.test(text)) return text
   return text
     .replace(FAILING_ROW, `Failing row contains (${REDACTED})`)
     .replace(KEY_VALUE, (_match, columns: string) => `Key (${columns})=(${REDACTED})`)
-    .replace(QUOTED_VALUE, (_match, lead: string) => `${lead}"${REDACTED}"`)
+    .replace(QUOTED_AFTER_COLON, (_match, lead: string) => `${lead}: "${REDACTED}"`)
+    .replace(QUOTED_TIME_ZONE, `time zone "${REDACTED}"`)
+    .replace(QUOTED_OUT_OF_RANGE, `value "${REDACTED}"`)
 }
 
 // A data exception (class 22) quotes the value that failed in its message in many shapes ("date/time field value
@@ -93,6 +100,8 @@ function isOpaque(value: object): boolean {
 
 // Only what changes is copied: a value with nothing to scrub comes back as it came (same reference)
 function visit(value: unknown, depth: number, scrub: Scrub): unknown {
+  // A string anywhere (`String(error)`, `error.message` under any key) is a text a row can be written in
+  if (typeof value === 'string') return scrubRowText(value)
   if (typeof value !== 'object' || value === null || isOpaque(value)) return value
   // Fail closed: past a limit, or in a cycle, the value is not logged (it may hold the error that has the row)
   if (scrub.path.has(value)) return REDACTION_CIRCULAR

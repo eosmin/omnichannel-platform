@@ -280,6 +280,53 @@ describe('log line of a data exception with a value in its message', () => {
   })
 })
 
+describe('log line with the text of a database error under any key', () => {
+  it('takes the values out of String(error), error.message and a key that is not a message', () => {
+    const { lines, logger } = capture()
+    const uuid = Object.assign(new Error(`invalid input syntax for type uuid: "${EMAIL}"`), {
+      code: '22P02'
+    })
+    const unique = Object.assign(new Error(`Key (email)=(${EMAIL}) already exists.`), {
+      code: '23505'
+    })
+
+    logger.error({ err: String(uuid) }, 'as text')
+    logger.error({ reason: unique.message, job: { failure: [uuid.message] } }, 'as a field')
+    logger.warn({ err: `Error: date/time field value out of range: "${EMAIL}"` }, 'date')
+    logger.warn({ note: `time zone "${EMAIL}" not recognized` }, 'zone')
+
+    expect(lines().join('')).not.toContain(EMAIL)
+    expect(lines().join('')).toContain('Key (email)=([redacted]) already exists.')
+  })
+
+  it('leaves the text of a log that holds no value alone', () => {
+    const { lines, logger } = capture()
+
+    logger.info({ note: 'the value "x" was kept, and the key (a) too', other: 'invalid' }, 'plain')
+
+    expect(JSON.parse(lines().join(''))).toMatchObject({
+      note: 'the value "x" was kept, and the key (a) too',
+      other: 'invalid'
+    })
+  })
+
+  it('redacts the internal query of a data exception inside plpgsql', () => {
+    const { lines, logger } = capture()
+
+    logger.error(
+      {
+        err: Object.assign(new Error('boom'), {
+          code: '22P02',
+          internalQuery: `SELECT '${EMAIL}'::int`
+        })
+      },
+      'plpgsql'
+    )
+
+    expect(lines().join('')).not.toContain(EMAIL)
+  })
+})
+
 describe('scrubRowText, values of a data exception', () => {
   it('takes the value out of an invalid input and of an out of range', () => {
     expect(scrubRowText(`invalid input syntax for type uuid: "${EMAIL}"`)).toBe(

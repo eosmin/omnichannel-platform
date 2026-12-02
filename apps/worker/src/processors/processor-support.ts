@@ -5,6 +5,7 @@ import { PinoLogger } from 'nestjs-pino'
 
 import { EmailDeliveryError } from '@platform/core/email'
 import { errorName } from '@platform/core/errors'
+import { scrubRowText } from '@platform/core/logger'
 import { MetricNames } from '@platform/core/metrics'
 import { InjectMetric } from '@platform/core/metrics-module'
 import {
@@ -123,7 +124,8 @@ export class ProcessorSupport {
         error instanceof JobRejectedError
           ? null
           : job.data,
-      error: carriesAddress ? safeFailureText(error) : error.message,
+      // The message of a database error can carry the row that failed: the queue keeps it in Redis
+      error: carriesAddress ? safeFailureText(error) : scrubRowText(error.message),
       failedAt: new Date().toISOString()
     }
     try {
