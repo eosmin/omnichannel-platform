@@ -1,5 +1,6 @@
 // A 409 that says nothing more than its code reads "someone changed it at the same time", which is false
 // for a duplicate, a limit or a state. These checks keep every kind the api can name tied to a phrase of the web.
+import * as ts from 'typescript'
 
 export interface SourceFile {
   file: string
@@ -18,53 +19,131 @@ export interface ConflictCheckInput {
   sources: readonly SourceFile[]
   // File -> how many of its conflicts name no kind
   bareDebt: Record<string, number>
+  // File -> how many kinds it sends that are not written there (a typed helper), each reviewed
+  dynamicSenders: Record<string, number>
 }
 
 // The same shape the web accepts as a message key (apps/web/lib/error-message.ts)
 const KIND = /^[a-z][a-z0-9_]*$/
 
-// Comments and the content of strings: neither a parenthesis nor the word `conflict` inside them counts
-const NOISE =
-  /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/g
-const blank = (text: string): string =>
-  text.replace(NOISE, found => (found.startsWith('/') ? '' : "''"))
+// The sources are read with the compiler's parser: what is a comment, a string or a property is not guessed
+const parse = (source: string): ts.SourceFile =>
+  ts.createSourceFile('source.ts', source, ts.ScriptTarget.Latest, true)
 
-const CONFLICT_CALL =
-  /\bresourceConflict\(|\bnew PlatformException\(\s*(?=ErrorCodes\.RESOURCE_CONFLICT\b)/g
-
-// Comments only: here the strings are what is looked for
-const uncomment = (text: string): string =>
-  text.replace(NOISE, found => (found.startsWith('/') ? '' : found))
-
-// The arguments of a call, from the character after its opening parenthesis to the one that closes it
-function argumentsAt(text: string, start: number): string {
-  let depth = 1
-  let end = start
-  for (; end < text.length && depth > 0; end++) {
-    if (text[end] === '(') depth++
-    else if (text[end] === ')') depth--
-  }
-  return text.slice(start, end - 1)
+function walk(node: ts.Node, visit: (found: ts.Node) => void): void {
+  visit(node)
+  ts.forEachChild(node, child => walk(child, visit))
 }
+
+// What the expression is without the parentheses and type assertions around it
+function bare(node: ts.Expression): ts.Expression {
+  return ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node)
+    ? bare(node.expression)
+    : node
+}
+
+const isConflictName = (name: ts.PropertyName): boolean =>
+  (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === 'conflict'
+
+// The web reads `metadata.conflict` and nothing deeper; metadata that cannot be read here, or that holds a kind only
+// on one branch, has none
+function hasKind(metadata: ts.Expression | undefined): boolean {
+  if (metadata === undefined) return false
+  const node = bare(metadata)
+  if (ts.isConditionalExpression(node)) return hasKind(node.whenTrue) && hasKind(node.whenFalse)
+  return (
+    ts.isObjectLiteralExpression(node) &&
+    node.properties.some(property => property.name !== undefined && isConflictName(property.name))
+  )
+}
+
+const FACTORY = 'resourceConflict'
 
 export function countBareConflicts(source: string): number {
-  const text = blank(source)
-  let bare = 0
-  for (const call of text.matchAll(CONFLICT_CALL)) {
-    const args = argumentsAt(text, call.index + call[0].length)
-    // the property, written out or shorthand: the word alone is not a kind
-    if (!/[{,]\s*conflict\s*[:,}]/.test(args)) bare++
-  }
-  return bare
+  const file = parse(source)
+  const factories = new Set([FACTORY])
+  walk(file, node => {
+    if (ts.isImportSpecifier(node) && node.propertyName?.getText() === FACTORY)
+      factories.add(node.name.text)
+  })
+  let count = 0
+  walk(file, node => {
+    if (ts.isCallExpression(node)) {
+      const callee = ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name
+        : node.expression
+      if (ts.isIdentifier(callee) && factories.has(callee.text) && !hasKind(node.arguments[1]))
+        count++
+    }
+    if (
+      ts.isNewExpression(node) &&
+      node.expression.getText() === 'PlatformException' &&
+      node.arguments?.[0]?.getText() === 'ErrorCodes.RESOURCE_CONFLICT' &&
+      !hasKind(node.arguments[3])
+    )
+      count++
+  })
+  return count
 }
 
-export function findUnlistedKindSenders(sources: readonly SourceFile[]): string[] {
-  return sources
-    .filter(({ text }) => /[{,]\s*conflict:\s*(?:ErrorCodes\.|['"`])/.test(uncomment(text)))
-    .map(
-      ({ file }) =>
-        `${file}: a conflict kind must come from a *Conflicts constant (an error code goes as the code)`
+// `XConflicts.Y` written there, or a choice between two of them
+function isWrittenKind(value: ts.Expression): boolean {
+  const node = bare(value)
+  if (ts.isConditionalExpression(node))
+    return isWrittenKind(node.whenTrue) && isWrittenKind(node.whenFalse)
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text.endsWith('Conflicts')
+  )
+}
+
+function countUnreadKinds(source: string): number {
+  let count = 0
+  walk(parse(source), node => {
+    if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'conflict') count++
+    if (
+      ts.isPropertyAssignment(node) &&
+      isConflictName(node.name) &&
+      !isWrittenKind(node.initializer)
     )
+      count++
+  })
+  return count
+}
+
+// Files whose count differs from the listed one, in either direction
+function countProblems(
+  sources: readonly SourceFile[],
+  listed: Record<string, number>,
+  count: (text: string) => number,
+  what: string,
+  more: string
+): string[] {
+  const found = new Map(sources.map(({ file, text }) => [file, count(text)]))
+  return [...new Set([...found.keys(), ...Object.keys(listed)])].flatMap(file => {
+    const here = found.get(file) ?? 0
+    const allowed = listed[file] ?? 0
+    if (here === allowed) return []
+    const advice = here > allowed ? more : 'lower the list'
+    return [`${file}: ${here} ${what}, ${allowed} listed (${advice})`]
+  })
+}
+
+// Fails closed: a kind that is not written where it is sent cannot be matched with a phrase
+export function findUnlistedKindSenders(
+  sources: readonly SourceFile[],
+  dynamic: Record<string, number>
+): string[] {
+  return countProblems(
+    sources,
+    dynamic,
+    countUnreadKinds,
+    'conflict kinds that are not a *Conflicts constant written there',
+    'write the constant; an error code goes as the code'
+  )
 }
 
 function kindProblems(input: ConflictCheckInput): string[] {
@@ -99,19 +178,18 @@ function kindProblems(input: ConflictCheckInput): string[] {
   return problems
 }
 
-function bareProblems({ sources, bareDebt }: ConflictCheckInput): string[] {
-  const found = new Map(sources.map(({ file, text }) => [file, countBareConflicts(text)]))
-  return [...new Set([...found.keys(), ...Object.keys(bareDebt)])].flatMap(file => {
-    const count = found.get(file) ?? 0
-    const listed = bareDebt[file] ?? 0
-    if (count === listed) return []
-    const advice = count > listed ? 'give the new one a kind and its phrase' : 'lower the list'
-    return [`${file}: ${count} conflicts with no kind, ${listed} listed (${advice})`]
-  })
-}
-
 export function findConflictPhraseProblems(input: ConflictCheckInput): string[] {
-  return [...kindProblems(input), ...findUnlistedKindSenders(input.sources), ...bareProblems(input)]
+  return [
+    ...kindProblems(input),
+    ...findUnlistedKindSenders(input.sources, input.dynamicSenders),
+    ...countProblems(
+      input.sources,
+      input.bareDebt,
+      countBareConflicts,
+      'conflicts with no kind',
+      'give the new one a kind and its phrase'
+    )
+  ]
 }
 
 export interface ConflictDebt {

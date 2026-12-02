@@ -8,7 +8,11 @@ import { argv, exit } from 'node:process'
 import * as domain from '@platform/core/domain'
 import { generatedI18nKeys, SOURCE_LOCALE, SUPPORTED_LOCALES } from '@platform/core/i18n'
 
-import { CONFLICT_PHRASE_GROUPS, NOT_FOR_THE_WEB } from './conflict-phrase-debt'
+import {
+  CONFLICT_PHRASE_GROUPS,
+  DYNAMIC_KIND_SENDERS,
+  NOT_FOR_THE_WEB
+} from './conflict-phrase-debt'
 import {
   type ConflictDebt,
   findConflictPhraseProblems,
@@ -132,7 +136,8 @@ const conflictProblems = findConflictPhraseProblems({
   messages: Object.fromEntries(locales.map(({ locale, keys }) => [locale, keys])),
   kindDebt: debt.kinds,
   sources: apiSources(),
-  bareDebt: debt.bare
+  bareDebt: debt.bare,
+  dynamicSenders: DYNAMIC_KIND_SENDERS
 })
 
 for (const { locale, missing } of problems) {

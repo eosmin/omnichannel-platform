@@ -26,3 +26,11 @@ export const CONFLICT_PHRASE_GROUPS: Record<string, readonly string[]> = {
 
 // Kinds no screen of ours reads: sent as `reason` to a plugin, never as a conflict to the web
 export const NOT_FOR_THE_WEB: readonly string[] = ['PluginIdempotencyConflicts']
+
+// Files that send a kind the check cannot read where it is sent, with how many. Each was read: the helper that takes the
+// kind types it with the values of its constant, so the compiler refuses a new one typed by hand
+export const DYNAMIC_KIND_SENDERS: Record<string, number> = {
+  'apps/api/src/modules/finance/finance-reconciliation.service.ts': 1,
+  'apps/api/src/modules/finance/finance-tax-rates.service.ts': 1,
+  'apps/api/src/modules/purchases/purchases.support.ts': 1
+}
