@@ -24,6 +24,10 @@ export interface PrismaServiceOptions {
   // Prisma writes UTC, and SQL that compares them with now() reads them in the zone of the session. Off for the suites that run a session of their own
   verifySessionTimeZone?: boolean
   poolSize?: number
+  // How long a query waits for a free connection of the pool (and for a new one to open) before the driver throws (`connectionTimeoutMillis` of
+  // pg.Pool). Left out, the pool waits for ever: a query made outside a tenant transaction hangs while the pool is saturated. The api sets
+  // it (ApiPoolConnectTimeout); the worker runs long jobs and leaves it out. Applies to the replica pool too.
+  connectionTimeoutMillis?: number | undefined
   // Row-Level Security (Step 7.1): a query on a model that is not global (RlsGlobalModels), made outside a tenant transaction, a
   // read of the replica or a withoutTenantContext call, throws TenantContextRequiredError instead of answering no rows. The api
   // turns it on with RLS_CONTEXT; the worker has its own contexts in a later phase and leaves it off.
@@ -60,10 +64,15 @@ function createClient({
   databaseUrl,
   replicaUrl,
   poolSize = 20,
+  connectionTimeoutMillis,
   requireContext = false
 }: PrismaServiceOptions) {
+  const pool = {
+    max: poolSize,
+    ...(connectionTimeoutMillis === undefined ? {} : { connectionTimeoutMillis })
+  }
   const unguarded = new PrismaClient({
-    adapter: new PrismaPg({ connectionString: databaseUrl, max: poolSize })
+    adapter: new PrismaPg({ connectionString: databaseUrl, ...pool })
   })
   // The guard of the context: it runs before every operation of every model (the ones inside a transaction too, which inherit it)
   const refuseRaw = (operation: string, args: unknown): void => {
@@ -103,7 +112,7 @@ function createClient({
   const replica =
     replicaUrl === undefined
       ? primary
-      : new PrismaClient({ adapter: new PrismaPg({ connectionString: replicaUrl, max: poolSize }) })
+      : new PrismaClient({ adapter: new PrismaPg({ connectionString: replicaUrl, ...pool }) })
   return primary.$extends(readReplicas({ replicas: [replica] }))
 }
 

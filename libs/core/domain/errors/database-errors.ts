@@ -33,6 +33,50 @@ export function isTransactionConflictError(error: unknown, depth = 0): boolean {
 // to come back after the same time.
 export const ApiLockTimeout = { MS: 5_000, SQL: '5s', RETRY_AFTER_SECONDS: 5 } as const
 
+// How long a request of the api waits for a free connection of the pool before the driver gives up (`connectionTimeoutMillis` of
+// pg.Pool, whose default 0 waits for ever). A tenant transaction already gives up after its own `maxWait` of 5 s (prisma.service.ts),
+// so this one never goes below it: the routes that read outside a tenant transaction (the public ones) get the same busy answer
+// after the same time and not a request that hangs. Only the api sets it; the worker runs long jobs and decides its own.
+export const ApiPoolConnectTimeout = { DEFAULT_MS: 5_000, MIN_MS: 5_000, MAX_MS: 60_000 } as const
+
+// The texts pg and pg-pool give when no connection came free in time or a new one did not open in time. Whole messages, never a part:
+// they are fixed texts of the driver, and a match on a part could turn an error that carries text a user typed into a retryable answer
+// that is never reported
+const POOL_CONNECT_TIMEOUT_MESSAGES: ReadonlySet<string> = new Set([
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout'
+])
+
+// Whether an error is the pool of the database giving up on a connection (ApiPoolConnectTimeout). pg raises it as a plain Error with
+// no code, so it is known by its whole message, in the error and in the errors it wraps (Prisma keeps it in `meta.driverAdapterError`),
+// to a fixed depth so a cycle cannot loop.
+export function isPoolConnectTimeoutError(error: unknown, depth = 0): boolean {
+  if (depth > MAX_DEPTH || typeof error !== 'object' || error === null) return false
+  if (error instanceof Error && POOL_CONNECT_TIMEOUT_MESSAGES.has(error.message)) return true
+  const record = error as Record<string, unknown>
+  return CAUSE_KEYS.some(key => isPoolConnectTimeoutError(record[key], depth + 1))
+}
+
+// The SQLSTATEs of a database that does not take the connection: too_many_connections (53300, the limit of the role or of the server) and
+// cannot_connect_now (57P03, the server is starting or shutting down); and the kind the driver adapter of Prisma gives to a server that
+// cannot be reached at all (a refused connection). A network code such as ECONNREFUSED is NOT read by itself: a plugin, a carrier or a bucket
+// can raise it too, and it would blame the database and hide a bug of an outbound call from the reports. The caller can try again; nothing ran
+const DATABASE_UNREACHABLE_CODES: readonly string[] = ['53300', '57P03']
+const DATABASE_NOT_REACHABLE_KIND = 'DatabaseNotReachable'
+
+// Whether a database error is the server not taking the connection. Found in the same places and to the same depth as the checks above,
+// and the message is NOT read.
+export function isDatabaseUnreachableError(error: unknown, depth = 0): boolean {
+  if (depth > MAX_DEPTH || typeof error !== 'object' || error === null) return false
+  const record = error as Record<string, unknown>
+  const codes = [record['code'], record['originalCode']]
+  if (codes.some(code => typeof code === 'string' && DATABASE_UNREACHABLE_CODES.includes(code))) {
+    return true
+  }
+  if (record['kind'] === DATABASE_NOT_REACHABLE_KIND) return true
+  return CAUSE_KEYS.some(key => isDatabaseUnreachableError(record[key], depth + 1))
+}
+
 // Whether a database error is the server giving up on a lock after `lock_timeout`. The error reaches
 // the code in more than one shape: from the driver as `{ code }`, and from Prisma as P2010 with the
 // driver error in `meta.driverAdapterError.cause.originalCode`. Looked for by walking the places the

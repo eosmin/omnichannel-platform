@@ -62,7 +62,9 @@ export class HttpPlatformModule {
             nodeEnv: env.NODE_ENV,
             databaseUrl: env.DATABASE_URL,
             replicaUrl: env.DATABASE_REPLICA_URL,
-            requireContext: isRequireContextOn()
+            requireContext: isRequireContextOn(),
+            appRole: env.APP_ROLE,
+            poolConnectTimeoutMs: env.DATABASE_POOL_CONNECT_TIMEOUT_MS
           })
         ),
         // The worker has no sockets: what it announces goes to the api instances through Redis

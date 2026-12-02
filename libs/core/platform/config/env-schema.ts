@@ -9,6 +9,7 @@ import {
   LOCAL_HOSTNAMES,
   nodeEnvSchema
 } from '@platform/core/env-rules'
+import { ApiPoolConnectTimeout } from '@platform/core/errors'
 import { isBase64UrlOfBytes, PushLimits } from '@platform/core/notifications'
 
 import { dsrPublicFlowReady } from '../compliance/compliance-constants'
@@ -90,6 +91,17 @@ export const envSchema = z
     // Database
     DATABASE_URL: z.url(),
     DATABASE_REPLICA_URL: z.url().optional(),
+    // How long the api waits for a free connection of the pool before it answers 503 DATABASE_BUSY (ms). Never under the 5 s a tenant transaction
+    // waits (ApiPoolConnectTimeout.MIN_MS). The worker ignores it. A blank variable is the same as none
+    DATABASE_POOL_CONNECT_TIMEOUT_MS: z.preprocess(
+      value => (value === '' ? undefined : value),
+      z.coerce
+        .number()
+        .int()
+        .min(ApiPoolConnectTimeout.MIN_MS)
+        .max(ApiPoolConnectTimeout.MAX_MS)
+        .default(ApiPoolConnectTimeout.DEFAULT_MS)
+    ),
 
     // The signing service some fiscal providers need (an application of the tax authority's own, which holds the certificate and runs only on a
     // private network): its address. Without it a provider that needs one is not offered. No credentials in the address.

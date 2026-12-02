@@ -1,6 +1,9 @@
 import {
   ApiLockTimeout,
+  ApiPoolConnectTimeout,
+  isDatabaseUnreachableError,
   isLockTimeoutError,
+  isPoolConnectTimeoutError,
   isRowLevelSecurityError,
   isTransactionConflictError,
   isTransactionWaitError
@@ -170,5 +173,101 @@ describe('isTransactionConflictError', () => {
     ['a string', 'P2034']
   ])('does not take %s for one', (_name, error) => {
     expect(isTransactionConflictError(error)).toBe(false)
+  })
+})
+
+describe('isPoolConnectTimeoutError', () => {
+  it.each([
+    [
+      'what pg gives when no connection came free in time',
+      new Error('timeout exceeded when trying to connect')
+    ],
+    [
+      'what pg gives when a new connection did not open in time',
+      new Error('Connection terminated due to connection timeout')
+    ],
+    [
+      'the same as the cause of another error',
+      Object.assign(new Error('wrapper'), {
+        cause: new Error('timeout exceeded when trying to connect')
+      })
+    ],
+    [
+      'the same inside the adapter error of Prisma',
+      {
+        code: 'P2010',
+        meta: {
+          driverAdapterError: { cause: new Error('timeout exceeded when trying to connect') }
+        }
+      }
+    ]
+  ])('knows %s', (_name, error) => {
+    expect(isPoolConnectTimeoutError(error)).toBe(true)
+  })
+
+  it.each([
+    ['an error that has timeout in its message', new Error('timeout while sending the email')],
+    [
+      'a longer message that contains the text (text a user typed can say it)',
+      new Error('Unique constraint failed on the name "timeout exceeded when trying to connect"')
+    ],
+    ['a plain object that only says it', { message: 'timeout exceeded when trying to connect' }],
+    ['a lock timeout, which has its own check', { code: '55P03' }],
+    ['a string', 'timeout exceeded when trying to connect'],
+    ['nothing', undefined]
+  ])('does not take %s for one', (_name, error) => {
+    expect(isPoolConnectTimeoutError(error)).toBe(false)
+  })
+
+  it('stops on an error that points back at itself', () => {
+    const loop: Record<string, unknown> = { code: 'X' }
+    loop['cause'] = loop
+
+    expect(isPoolConnectTimeoutError(loop)).toBe(false)
+  })
+})
+
+describe('isDatabaseUnreachableError', () => {
+  it.each([
+    ['too many connections for the role, from the driver', { code: '53300' }],
+    [
+      'too many connections, as Prisma wraps it',
+      { code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '53300' } } } }
+    ],
+    ['the server starting up', { code: '57P03' }],
+    [
+      'a server that cannot be reached, as Prisma wraps it',
+      {
+        code: 'P2010',
+        meta: {
+          driverAdapterError: {
+            cause: { kind: 'DatabaseNotReachable', host: '127.0.0.1', port: 1 }
+          }
+        }
+      }
+    ]
+  ])('knows %s', (_name, error) => {
+    expect(isDatabaseUnreachableError(error)).toBe(true)
+  })
+
+  it.each([
+    ['a unique violation', { code: '23505' }],
+    ['a lock timeout', { code: '55P03' }],
+    [
+      'a refused outbound call (a plugin, a carrier or a bucket can raise it too)',
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.9:443'), { code: 'ECONNREFUSED' })
+    ],
+    ['a message that only says it', new Error('too many connections 53300 ECONNREFUSED')],
+    ['a string', '53300'],
+    ['null', null]
+  ])('does not take %s for one', (_name, error) => {
+    expect(isDatabaseUnreachableError(error)).toBe(false)
+  })
+})
+
+describe('ApiPoolConnectTimeout', () => {
+  it('never waits less than the tenant transactions do for a connection', () => {
+    expect(ApiPoolConnectTimeout.DEFAULT_MS).toBeGreaterThanOrEqual(ApiLockTimeout.MS)
+    expect(ApiPoolConnectTimeout.MIN_MS).toBeGreaterThanOrEqual(ApiLockTimeout.MS)
   })
 })

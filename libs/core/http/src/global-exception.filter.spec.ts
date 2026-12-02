@@ -406,6 +406,84 @@ describe('GlobalExceptionFilter, a database lock that was waited for too long', 
     expect(Sentry.captureException).not.toHaveBeenCalled()
   })
 
+  it('answers 503 DATABASE_BUSY, as a warning, when the pool had no connection free in time (a public route outside a tenant transaction)', () => {
+    for (const error of [
+      new Error('timeout exceeded when trying to connect'),
+      new Error('Connection terminated due to connection timeout'),
+      {
+        name: 'PrismaClientKnownRequestError',
+        code: 'P2010',
+        meta: {
+          driverAdapterError: { cause: new Error('timeout exceeded when trying to connect') }
+        },
+        message: 'Raw query failed. select * from invitations where token = ...'
+      }
+    ]) {
+      const { response, warn } = run(error)
+
+      expect(response.status).toHaveBeenCalledWith(503)
+      expect(response.json).toHaveBeenCalledWith({
+        error: {
+          code: ErrorCodes.DATABASE_BUSY,
+          message: 'The service is busy, try again in a moment',
+          metadata: { retryAfterSeconds: 5 }
+        },
+        correlationId: 'c-9'
+      })
+      expect(response.setHeader).toHaveBeenCalledWith(HttpHeaders.RETRY_AFTER, '5')
+      expect(warn).toHaveBeenCalledWith(
+        { route: 'unknown' },
+        'a request gave up waiting for a database connection'
+      )
+      expect(JSON.stringify(response.json.mock.calls)).not.toContain('invitations')
+    }
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('answers 503 DEPENDENCY_UNAVAILABLE when the database does not take the connection, as a warning', () => {
+    for (const error of [
+      { code: '53300', message: 'too many connections for role "platform_app"' },
+      { code: 'P2010', meta: { driverAdapterError: { cause: { originalCode: '57P03' } } } },
+      {
+        code: 'P2010',
+        meta: {
+          driverAdapterError: { cause: { kind: 'DatabaseNotReachable', host: 'db', port: 5432 } }
+        }
+      }
+    ]) {
+      const { response, warn } = run(error)
+
+      expect(response.status).toHaveBeenCalledWith(503)
+      expect(response.json).toHaveBeenCalledWith({
+        error: {
+          code: ErrorCodes.DEPENDENCY_UNAVAILABLE,
+          message: 'The service is not available right now, try again in a moment',
+          metadata: { retryAfterSeconds: 5 }
+        },
+        correlationId: 'c-9'
+      })
+      expect(response.setHeader).toHaveBeenCalledWith(HttpHeaders.RETRY_AFTER, '5')
+      expect(warn).toHaveBeenCalledWith(
+        { route: 'unknown' },
+        'a request could not reach the database'
+      )
+    }
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('leaves an unrelated error that says timeout as the 500 it is', () => {
+    for (const error of [
+      new Error('timeout while calling the carrier'),
+      new Error('too many connections for this plugin'),
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.9:443'), { code: 'ECONNREFUSED' })
+    ]) {
+      const { response } = run(error)
+
+      expect(response.status).toHaveBeenCalledWith(500)
+    }
+    expect(Sentry.captureException).toHaveBeenCalledTimes(3)
+  })
+
   it('leaves any other database error as the 500 it is', () => {
     const { response } = run({
       code: 'P2010',
