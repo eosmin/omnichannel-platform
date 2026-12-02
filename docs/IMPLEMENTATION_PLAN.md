@@ -3710,8 +3710,7 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
   values are not bound when only masks are left; (d) when both steps of a job fail, the lock timeout metric and the dead-letter copy see the
   `AggregateError` and not its causes (the log keeps both).
 - The fiscal binding of an organization with no books rejects its job only when it could write nothing (known limit): a database that refuses
-  some writes and takes others is only in the error line, and the binding of the credentials never rejects for a write. `FiscalResealService.run`
-  also opens its units with the default `maxWait` and `timeout` of a transaction (lines older than this change). Owner 7.3.
+  some writes and takes others is only in the error line, and the binding of the credentials never rejects for a write. Owner 7.3.
 - Limits of `pnpm sealed:sweep` (open, owner 7.3): (a) with a previous key it trusts the fingerprint that the start check keeps in Redis, so a Redis
   that was emptied and filled again by a process with a wrong key would pass; (b) through a pooler that refuses the `options` startup parameter it does
   not start; (c) it does not run the blind index of the sellers (reasons in the runbook); (d) its exit 0 checks the format and the failures of its run,

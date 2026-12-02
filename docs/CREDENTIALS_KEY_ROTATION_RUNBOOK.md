@@ -293,7 +293,9 @@ is: the build with the switch off writes exactly what the old build wrote.
    is empty and `failed` is `{}` in every organization. The fiscal values of an organization with no books have their own error line, `fiscal values
    are still not bound to their rows` (`failed`, `truncated`): look for it too. With a previous key held that line does not appear: look at the
    `RESEAL_CREDENTIALS` job instead (its failure, and `truncated` in its fiscal line). A job asked again writes its lines again, so there can be
-   several per organization and night: read the last one.
+   several per organization and night. For the fiscal values judge the LAST attempt by its `the fiscal values were checked for the previous key and
+   the masks` line (every attempt that sweeps writes it; `failed`, `truncated`): an attempt that bound everything writes no `still not bound` line,
+   so an older one may be the last of its kind and no longer true.
    A request of the public form of the data requests that reaches a worker replica of the old build after the switch is on is dropped (the job
    does not open); the worker says `a data request job does not open and was dropped` in its log, with nothing of the request. That is one more reason
    to check that no old worker replica is left before turning the switch on: the order is the new worker in every replica first, and only then the
