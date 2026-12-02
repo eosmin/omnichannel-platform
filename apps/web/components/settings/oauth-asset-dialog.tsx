@@ -238,7 +238,7 @@ function PickForm({
                 <label
                   key={asset.id}
                   htmlFor={id}
-                  className="has-[:checked]:border-primary flex items-start gap-3 rounded-lg border p-3 has-[:disabled]:opacity-60"
+                  className="has-[:checked]:border-primary flex items-start gap-3 rounded-lg border p-3 has-[:disabled]:opacity-60 pointer-coarse:min-h-11"
                 >
                   <input
                     id={id}

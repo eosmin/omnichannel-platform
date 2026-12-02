@@ -211,17 +211,19 @@ function CategoryRow({
         className="mt-1 size-4 pointer-coarse:size-5"
         checked={checked}
         disabled={disabled}
+        aria-labelledby={`${id}-title`}
         aria-describedby={`${id}-description`}
         onChange={event => onChange?.(event.target.checked)}
       />
-      <div className="flex flex-col gap-1">
-        <label htmlFor={id} className="text-sm font-medium">
+      {/* The description is part of the label: a finger can hit either, and the name stays the title alone */}
+      <label htmlFor={id} className="flex flex-col justify-center gap-1 pointer-coarse:min-h-11">
+        <span id={`${id}-title`} className="text-sm font-medium">
           {label}
-        </label>
-        <p id={`${id}-description`} className="text-muted-foreground text-sm">
+        </span>
+        <span id={`${id}-description`} className="text-muted-foreground text-sm">
           {description}
-        </p>
-      </div>
+        </span>
+      </label>
     </li>
   )
 }

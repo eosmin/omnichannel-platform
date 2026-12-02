@@ -136,7 +136,7 @@ export function CarrierRulesDialog({
           </div>
           {disconnected ? null : (
             <>
-              <label className="flex items-start gap-2 text-sm">
+              <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
                 <input
                   type="checkbox"
                   checked={draft.isDefault}
@@ -151,7 +151,7 @@ export function CarrierRulesDialog({
               </label>
               <fieldset className="flex flex-col gap-3 rounded-lg border p-4">
                 <legend className="px-1 text-sm font-medium">{t('pickup.legend')}</legend>
-                <label className="flex items-start gap-2 text-sm">
+                <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
                   <input
                     type="checkbox"
                     checked={draft.pickupEnabled}
@@ -176,7 +176,7 @@ export function CarrierRulesDialog({
                       {PICKUP_WEEKDAYS.map(day => (
                         <label
                           key={day}
-                          className="flex items-center gap-1 rounded-md border px-2 py-1 text-sm"
+                          className="flex items-center gap-1 rounded-md border px-2 py-1 text-sm pointer-coarse:min-h-11"
                         >
                           <input
                             type="checkbox"
@@ -214,7 +214,7 @@ export function CarrierRulesDialog({
                       />
                       <p className="text-muted-foreground text-xs">{t('pickup.reminderHint')}</p>
                     </div>
-                    <label className="flex items-start gap-2 text-sm">
+                    <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
                       <input
                         type="checkbox"
                         checked={draft.autoPickup}
@@ -331,7 +331,7 @@ export function CarrierRulesDialog({
                   </div>
                 ) : null}
                 {acceptsCashOnDelivery(connection.capabilities) ? (
-                  <label className="flex items-start gap-2 text-sm">
+                  <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
                     <input
                       type="checkbox"
                       checked={draft.remittanceDeductsFee}
@@ -405,7 +405,7 @@ export function CarrierRulesDialog({
                           disabled={pending}
                           aria-invalid={has('serviceLabel')}
                         />
-                        <label className="flex items-center gap-1 text-sm whitespace-nowrap">
+                        <label className="flex items-center gap-1 text-sm whitespace-nowrap pointer-coarse:min-h-11">
                           <input
                             type="checkbox"
                             aria-label={t('services.activeOf', { code: service.code })}

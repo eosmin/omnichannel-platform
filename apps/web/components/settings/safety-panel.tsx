@@ -61,7 +61,7 @@ export function SafetyPanel({ saved }: { saved: SafetyView }): ReactElement {
         <legend className="text-base font-semibold">{t('high.title')}</legend>
         <p className="text-muted-foreground text-sm">{t('high.hint')}</p>
         {SAFETY_SWITCHES.map(key => (
-          <label key={key} className="flex items-start gap-2 text-sm">
+          <label key={key} className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="checkbox"
               className="mt-0.5"
@@ -78,7 +78,7 @@ export function SafetyPanel({ saved }: { saved: SafetyView }): ReactElement {
           </p>
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             {SafetyRoleNames.map(role => (
-              <label key={role} className="flex items-center gap-2 text-sm">
+              <label key={role} className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
                 <input
                   type="checkbox"
                   checked={draft.applyToRoles.includes(role)}
@@ -97,7 +97,7 @@ export function SafetyPanel({ saved }: { saved: SafetyView }): ReactElement {
         <legend className="text-base font-semibold">{t('moderate.title')}</legend>
         <p className="text-muted-foreground text-sm">{t('moderate.hint')}</p>
         {MODES.map(mode => (
-          <label key={mode} className="flex items-start gap-2 text-sm">
+          <label key={mode} className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="radio"
               name={`${idPrefix}-mode`}

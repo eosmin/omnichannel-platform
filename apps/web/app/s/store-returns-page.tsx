@@ -85,7 +85,7 @@ function ReturnsForm({ saved: loaded }: { saved: ReturnSettingsView }): ReactEle
         <legend className="px-1 text-sm font-medium">{t('payer.legend')}</legend>
         <p className="text-muted-foreground text-xs">{t('payer.hint')}</p>
         {PAYERS.map(option => (
-          <label key={option} className="flex items-start gap-2 text-sm">
+          <label key={option} className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="radio"
               name="returnShippingPayer"

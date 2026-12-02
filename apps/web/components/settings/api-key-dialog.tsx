@@ -155,7 +155,7 @@ export function ApiKeyDialog({
                   <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                     {group.scopes.map(scope => (
                       <li key={scope}>
-                        <label className="flex items-center gap-2 text-sm">
+                        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
                           <input
                             type="checkbox"
                             checked={draft.scopes.includes(scope)}

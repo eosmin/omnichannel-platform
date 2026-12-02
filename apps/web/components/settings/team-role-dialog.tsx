@@ -144,7 +144,7 @@ export function RoleDialog({
                           disabled={!grantable}
                           onChange={() => setSelected(toggled(selected, permission))}
                         />
-                        <Label htmlFor={id} className="font-normal">
+                        <Label htmlFor={id} className="font-normal pointer-coarse:min-h-11">
                           {tAll(
                             `settings.team.permissions.${group}.${action}` as Parameters<
                               typeof tAll

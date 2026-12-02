@@ -215,7 +215,7 @@ function Preferences({
         <p className="text-muted-foreground text-sm">{t('digest.hint')}</p>
         <div className="flex flex-wrap gap-4">
           {DIGEST_OPTIONS.map(option => (
-            <label key={option} className="flex items-center gap-2 text-sm">
+            <label key={option} className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
               <input
                 type="radio"
                 name="digest"
@@ -230,7 +230,7 @@ function Preferences({
 
       <fieldset className="flex flex-col gap-2">
         <legend className="text-base font-semibold">{t('crossStore.title')}</legend>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={settings.crossStoreEnabled}
@@ -238,7 +238,7 @@ function Preferences({
           />
           {t('crossStore.enabled')}
         </label>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={settings.crossStoreSupervisorOnly}
@@ -270,7 +270,7 @@ function QuietHours({
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="text-base font-semibold">{t('title')}</legend>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={settings.quietHoursEnabled}
@@ -328,7 +328,7 @@ function QuietHours({
           </select>
         </div>
       </div>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={settings.quietHoursFollowStore}
@@ -375,7 +375,7 @@ function PushDeviceSwitch({ storeId }: { storeId: string }): ReactElement {
         </p>
       )}
       {(state === PushSwitchState.OFF || state === PushSwitchState.ON) && (
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={state === PushSwitchState.ON}

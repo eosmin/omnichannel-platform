@@ -133,7 +133,7 @@ export function ConfirmPanel({ remittance }: { remittance: RemittanceDetailView 
             <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
             <div className="flex flex-col gap-2">
               <p id="remittance-fee-warning">{t('feeWarning', { count: warned })}</p>
-              <label className="flex items-start gap-2">
+              <label className="flex items-start gap-2 pointer-coarse:min-h-11">
                 <input
                   type="checkbox"
                   className="mt-1"

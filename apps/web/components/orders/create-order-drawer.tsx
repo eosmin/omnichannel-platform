@@ -567,31 +567,50 @@ function Body({
           <div className="flex items-start gap-2">
             <input
               id="order-confirm"
+              aria-labelledby="order-confirm-title"
+              aria-describedby="order-confirm-help"
               type="checkbox"
               className="mt-1"
               checked={confirmChecked}
               disabled={!isSettled}
               onChange={event => setConfirmChoice(event.target.checked)}
             />
-            <div className="flex flex-col">
-              <Label htmlFor="order-confirm">{t('confirm.label')}</Label>
-              <span className="text-muted-foreground text-xs">{t('confirm.help')}</span>
-            </div>
+            {/* The help is part of the label: a finger can hit either, and the name stays the title alone */}
+            <Label
+              htmlFor="order-confirm"
+              className="flex-col items-start justify-center gap-0 pointer-coarse:min-h-11"
+            >
+              <span id="order-confirm-title">{t('confirm.label')}</span>
+              <span id="order-confirm-help" className="text-muted-foreground text-xs font-normal">
+                {t('confirm.help')}
+              </span>
+            </Label>
           </div>
         ) : null}
         {preferences === null ? null : (
           <div className="flex items-start gap-2">
             <input
               id="order-send-summary"
+              aria-labelledby="order-send-summary-title"
+              aria-describedby="order-send-summary-help"
               type="checkbox"
               className="mt-1"
               checked={summaryChecked}
               onChange={event => setSummaryChoice(event.target.checked)}
             />
-            <div className="flex flex-col">
-              <Label htmlFor="order-send-summary">{t('sendSummary.label')}</Label>
-              <span className="text-muted-foreground text-xs">{t('sendSummary.help')}</span>
-            </div>
+            {/* The help is part of the label: a finger can hit either, and the name stays the title alone */}
+            <Label
+              htmlFor="order-send-summary"
+              className="flex-col items-start justify-center gap-0 pointer-coarse:min-h-11"
+            >
+              <span id="order-send-summary-title">{t('sendSummary.label')}</span>
+              <span
+                id="order-send-summary-help"
+                className="text-muted-foreground text-xs font-normal"
+              >
+                {t('sendSummary.help')}
+              </span>
+            </Label>
           </div>
         )}
       </div>

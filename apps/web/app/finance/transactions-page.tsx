@@ -130,7 +130,7 @@ function Transactions({ rounding }: { rounding: string }): ReactElement {
           value={filters.to}
           onChange={to => set({ to })}
         />
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={filters.includeVoided}

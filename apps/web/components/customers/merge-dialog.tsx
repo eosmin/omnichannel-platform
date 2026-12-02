@@ -370,7 +370,10 @@ function Conflicts({
           {[MergeFieldSources.SURVIVOR, MergeFieldSources.ABSORBED].map(source => {
             const side = source === MergeFieldSources.SURVIVOR ? preview.survivor : preview.absorbed
             return (
-              <label key={source} className="flex items-center gap-2 text-sm">
+              <label
+                key={source}
+                className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"
+              >
                 <input
                   type="radio"
                   name={`merge-${field}`}

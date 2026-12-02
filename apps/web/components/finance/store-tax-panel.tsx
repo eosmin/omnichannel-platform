@@ -39,7 +39,7 @@ export function StoreTaxPanel(): ReactElement {
       <h2 id="finance-store-tax-title" className="text-lg font-semibold">
         {t('title')}
       </h2>
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           className="mt-1"

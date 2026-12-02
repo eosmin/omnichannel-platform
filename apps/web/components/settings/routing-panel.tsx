@@ -241,7 +241,7 @@ function RuleRow({
               {t('edit')}
               <span className="sr-only"> {rule.name}</span>
             </Button>
-            <label className="flex items-center gap-1.5 text-sm">
+            <label className="flex items-center gap-1.5 text-sm pointer-coarse:min-h-11">
               <input
                 type="checkbox"
                 checked={rule.enabled}
