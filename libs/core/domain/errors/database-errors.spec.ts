@@ -2,6 +2,7 @@ import {
   ApiLockTimeout,
   ApiPoolConnectTimeout,
   isDatabaseUnreachableError,
+  isPoolerSaturatedError,
   isLockTimeoutError,
   isPoolConnectTimeoutError,
   isRowLevelSecurityError,
@@ -262,6 +263,77 @@ describe('isDatabaseUnreachableError', () => {
     ['null', null]
   ])('does not take %s for one', (_name, error) => {
     expect(isDatabaseUnreachableError(error)).toBe(false)
+  })
+})
+
+// The texts are the ones PgBouncer sends (1.25.2 and 1.26.1: src/client.c, src/janitor.c, src/objects.c), in the shapes Prisma gave for them
+const fromPooler = (message: string, code = '08P01') => ({
+  code: 'P2010',
+  meta: { driverAdapterError: { cause: { originalCode: code, originalMessage: message } } }
+})
+const SATURATED = [
+  'query_wait_timeout',
+  'no more connections allowed (max_client_conn)',
+  'client connections exceeded (max_db_client_connections)',
+  'client connections exceeded (max_user_client_connections)'
+]
+const NO_SERVER = [
+  'server login has been failing, cached error: connect failed (server_login_retry)',
+  'server login has been failing, cached error: database "x" does not exist (server_login_retry)',
+  'client_login_timeout (server down)'
+]
+
+describe('the errors of a pooler (PgBouncer)', () => {
+  it.each(SATURATED)('knows "%s" as a busy pooler, from Prisma and from the driver', message => {
+    const driver = Object.assign(new Error(message), { code: '08P01' })
+    for (const error of [fromPooler(message), driver]) {
+      expect(isPoolerSaturatedError(error)).toBe(true)
+      expect(isDatabaseUnreachableError(error)).toBe(false)
+    }
+  })
+
+  it.each(NO_SERVER)('knows "%s" as a database that cannot be reached', message => {
+    const driver = Object.assign(new Error(message), { code: '08P01' })
+    for (const error of [fromPooler(message), driver]) {
+      expect(isDatabaseUnreachableError(error)).toBe(true)
+      expect(isPoolerSaturatedError(error)).toBe(false)
+    }
+  })
+
+  it.each([
+    ['another protocol violation', fromPooler('bad packet header')],
+    [
+      'a server that died with the query in flight, which may have run',
+      fromPooler('server conn crashed?')
+    ],
+    ['a query cut by query_timeout, which may have run', fromPooler('query_timeout')],
+    ['a client that took too long to log in', fromPooler('client_login_timeout')],
+    ['a text that only holds the words', fromPooler('the query_wait_timeout was reached')],
+    ['a text that starts like the cached error and goes on', fromPooler(`${NO_SERVER[0]} x`)],
+    ['a text that ends like the cached error', fromPooler('x (server_login_retry)')],
+    ['the words with another SQLSTATE', fromPooler('query_wait_timeout', '23505')],
+    ['the words with no SQLSTATE', new Error('query_wait_timeout')],
+    [
+      'the SQLSTATE in one record and the words in another',
+      { code: '08P01', cause: new Error('query_wait_timeout') }
+    ],
+    ['null', null]
+  ])('does not take %s for one', (_name, error) => {
+    expect(isPoolerSaturatedError(error)).toBe(false)
+    expect(isDatabaseUnreachableError(error)).toBe(false)
+  })
+
+  it('does not offer a connection closed with a query in flight as safe to repeat', () => {
+    const error = new Error('Connection terminated unexpectedly')
+    expect(isPoolConnectTimeoutError(error)).toBe(false)
+    expect(isPoolerSaturatedError(error)).toBe(false)
+    expect(isDatabaseUnreachableError(error)).toBe(false)
+  })
+
+  it('stops on an error that wraps itself', () => {
+    const loop: Record<string, unknown> = {}
+    loop['cause'] = loop
+    expect(isPoolerSaturatedError(loop)).toBe(false)
   })
 })
 
