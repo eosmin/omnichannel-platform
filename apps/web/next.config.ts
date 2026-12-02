@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { NextConfig } from 'next'
 import createNextIntlPlugin from 'next-intl/plugin'
 
+import { nextIntlOptions } from './lib/next-intl-options'
 import {
   DSR_EXPORT_PAGE_SOURCE,
   DSR_REQUEST_PAGE_SOURCE,
@@ -33,6 +34,6 @@ const nextConfig: NextConfig = {
     ])
 }
 
-const withNextIntl = createNextIntlPlugin()
+const withNextIntl = createNextIntlPlugin(nextIntlOptions(process.env.NODE_ENV === 'production'))
 
 export default withNextIntl(nextConfig)

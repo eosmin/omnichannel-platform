@@ -1,5 +1,6 @@
-import { type BrowserContext, test as base } from '@playwright/test'
+import { type BrowserContext, expect, test as base } from '@playwright/test'
 
+import { brokenTextsIn } from './broken-text'
 import { FORWARDED_FOR, newClientIp } from './client-ip'
 import { answeredCookieConsent } from './cookie-consent'
 import { API_URL, WEB_URL } from './env'
@@ -27,11 +28,21 @@ export async function reachServicesFromOwnAddress(context: BrowserContext): Prom
 }
 
 // `test` of the specs: every context reaches the web app and the api from an address of its own
-export const test = base.extend({
+export const test = base.extend<{ brokenTextGuard: void }>({
   context: async ({ context }, use) => {
     await reachServicesFromOwnAddress(context)
     await use(context)
-  }
+  },
+  // Every context of the browser still open when the case ends, the ones a spec opens by hand too.
+  // It asks for `context` so that this runs before that one is closed
+  brokenTextGuard: [
+    async ({ browser, context: _context }, use) => {
+      await use()
+      const found = await Promise.all(browser.contexts().map(open => brokenTextsIn(open, WEB_URL)))
+      expect(found.flat(), 'words of a message left unfilled').toEqual([])
+    },
+    { auto: true }
+  ]
 })
 
 export { expect } from '@playwright/test'

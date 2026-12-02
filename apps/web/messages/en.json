@@ -4231,7 +4231,7 @@
         "courierPrefixHint": "Up to 6 capital letters or digits, for example JM. Guides are numbered JM-000001, JM-000002…",
         "courierNotes": "Notes (optional)",
         "credentials": "Credentials",
-        "credentialsPlaceholder": "{\"apiKey\": \"…\"}",
+        "credentialsPlaceholder": "'{'\"apiKey\": \"…\"'}'",
         "credentialsHint": "A JSON object with what the carrier gave you. It is saved encrypted and is not shown again.",
         "displayName": "Name in the list (optional)",
         "displayNameHint": "Leave it empty to use the name of the account.",
@@ -4299,7 +4299,7 @@
         "isDefault": "Default carrier",
         "isDefaultHint": "New guides and the order drawer start with this one. Choosing another carrier as default takes it off this one.",
         "credentials": "Replace the credentials (optional)",
-        "credentialsPlaceholder": "{\"apiKey\": \"…\"}",
+        "credentialsPlaceholder": "'{'\"apiKey\": \"…\"'}'",
         "credentialsHint": "A JSON object. The carrier checks it first; if it refuses, the old credentials stay.",
         "pickup": {
           "legend": "Pickups",

@@ -39,7 +39,7 @@
     "db:seed": "prisma db seed",
     "db:fixtures": "tsx --tsconfig libs/core/database/tsconfig.json libs/core/database/prisma/dev-fixtures.ts",
     "prepare": "husky",
-    "validate:translations": "tsx scripts/validate-translations.ts",
+    "validate:translations": "tsx scripts/validate-precompiled-messages.ts && tsx scripts/validate-translations.ts",
     "validate:deprecations": "tsx scripts/validate-deprecations.ts",
     "validate:stray-files": "tsx scripts/validate-stray-files.ts",
     "validate:public-text": "tsx scripts/validate-public-text.ts",
