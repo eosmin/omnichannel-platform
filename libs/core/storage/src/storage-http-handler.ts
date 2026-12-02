@@ -42,7 +42,8 @@ export class StorageHttpHandler extends NodeHttpHandler {
   // For a big upload (the SDK makes it ask before it sends its body, from 2 MiB). The SDK waits for the answer only with an agent of its
   // own, one connection per request; with an agent that is given it sends the body at once. So this handler has none of ours. Its limit
   // to connect is the one of the SDK, which is right here: with a connection of its own there is no wait for a free one to count. It
-  // is chosen by request and shares nothing that changes
+  // is chosen by request and shares nothing that changes. That limit ends when TCP is made: over TLS, a handshake of a big upload that
+  // never ends is cut by the idle limit only
   private readonly bigUploads: NodeHttpHandler
   private readonly idleMs: number
   private readonly copyIdleMs: number

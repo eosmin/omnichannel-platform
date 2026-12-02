@@ -75,12 +75,16 @@ function statusOf(error: unknown): number | undefined {
 
 // What the handler of the SDK, or its abort, raises when a limit is reached, what the system says when the store can not be reached (its
 // message names the host and port, so it goes no further), and what the store answers when it can not do its part (a
-// full disk, an error of its own, too many requests). Only a code goes with it: never the message or the body of the answer. A refusal
-// (4xx) is left as it is
+// full disk, an error of its own, 5xx; too many requests, 503 or 429). Only a code goes with it: never the message or the body of the
+// answer. A refusal (any other 4xx) is left as it is
 function unavailable(error: unknown, signal?: AbortSignal): unknown {
   const { name, code } = error as { name?: string; code?: string }
   const status = statusOf(error)
-  if (status !== undefined && status >= HttpStatusCodes.INTERNAL_SERVER_ERROR) {
+  if (
+    status !== undefined &&
+    (status >= HttpStatusCodes.INTERNAL_SERVER_ERROR ||
+      status === HttpStatusCodes.TOO_MANY_REQUESTS)
+  ) {
     return new StorageUnavailableError(`HTTP${status}`)
   }
   if (code !== undefined && UNREACHABLE_CODES.has(code)) return new StorageUnavailableError(code)
@@ -173,15 +177,20 @@ export class StorageService implements OnApplicationShutdown {
     if (body === null) return null
     const chunks: Buffer[] = []
     let total = 0
-    for await (const chunk of body) {
-      const part = chunk as Buffer
-      total += part.length
-      // The size of the head can be stale by the time the body is read
-      if (total > maxBytes) {
-        body.destroy()
-        throw new Error('the object is bigger than the limit')
+    try {
+      for await (const chunk of body) {
+        const part = chunk as Buffer
+        total += part.length
+        // The size of the head can be stale by the time the body is read
+        if (total > maxBytes) {
+          body.destroy()
+          throw new Error('the object is bigger than the limit')
+        }
+        chunks.push(part)
       }
-      chunks.push(part)
+    } catch (error) {
+      // A connection lost half way through is the store not being there, as before the first byte
+      throw unavailable(error)
     }
     return Buffer.concat(chunks)
   }
@@ -223,7 +232,8 @@ export class StorageService implements OnApplicationShutdown {
       }
       // A range over an empty object is a 416: there are no bytes to look at
       if (status === HttpStatusCodes.RANGE_NOT_SATISFIABLE) return Buffer.alloc(0)
-      throw error
+      // The send is mapped by `within`; this maps a connection lost while the bytes are read
+      throw unavailable(error)
     }
   }
 

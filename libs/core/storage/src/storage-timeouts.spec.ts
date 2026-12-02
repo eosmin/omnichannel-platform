@@ -335,7 +335,7 @@ describe('a store that answers it can not (a full disk, an error of its own, too
     ['stream', storage => storage.stream('k')]
   ]
 
-  describe.each([500, 503, 507])('with %i', status => {
+  describe.each([429, 500, 503, 507])('with %i', status => {
     it.each(operations)('%s says the storage is not available, by a code only', async (_n, run) => {
       const { error } = await refusal(run(storageAt(await answering(status), {})))
       expect(error).toBeInstanceOf(StorageUnavailableError)
@@ -492,6 +492,25 @@ describe('what each limit covers', () => {
     })
     const { error } = await refusal(storage.putStream('k', body, 'a/b'))
     expect(error).toBe(own)
+  })
+})
+
+// A real server that sends part of what it said and drops the connection
+describe('a connection lost while the answer is being read', () => {
+  const cutting = (): Promise<number> =>
+    http((request, response) => {
+      response.writeHead(200, { 'content-length': '10' })
+      if (request.method === 'HEAD') return void response.end()
+      response.write('abc', () => setTimeout(() => response.socket?.destroy(), 50))
+    })
+
+  it.each([
+    ['read', (storage: StorageService) => storage.read('k', 10)],
+    ['readStart', (storage: StorageService) => storage.readStart('k', 10)]
+  ])('%s says the storage is not available', async (_name, run) => {
+    const { error } = await refusal(run(storageAt(await cutting(), {})))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect((error as StorageUnavailableError).reason).toBe('ECONNRESET')
   })
 })
 

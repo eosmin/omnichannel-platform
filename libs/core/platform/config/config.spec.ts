@@ -85,7 +85,7 @@ describe('parseEnv', () => {
       (name, ms) => {
         expect(parseEnv(validEnv)[name]).toBe(ms)
         expect(parseEnv({ ...validEnv, [name]: '' })[name]).toBe(ms)
-        expect(parseEnv({ ...validEnv, [name]: '2500' })[name]).toBe(2500)
+        expect(parseEnv({ ...validEnv, [name]: '8000' })[name]).toBe(8000)
       }
     )
 
@@ -94,6 +94,12 @@ describe('parseEnv', () => {
         expect(() => parseEnv({ ...validEnv, [name]: value })).toThrow()
       }
     })
+  })
+
+  // The SDK holds the body of a big upload up to 6 s waiting for the store to say continue, with no byte moving
+  it('S3_IDLE_TIMEOUT_MS refuses a limit that would cut a big upload before its body leaves', () => {
+    expect(() => parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: '6999' })).toThrow()
+    expect(parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: '7000' }).S3_IDLE_TIMEOUT_MS).toBe(7000)
   })
 
   describe('E2E_USER_RATE_LIMIT, the budget per person raised for the e2e suite', () => {

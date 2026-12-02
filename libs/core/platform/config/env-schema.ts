@@ -79,15 +79,10 @@ const duration = (
 export const AppRoles = { API: 'api', WORKER: 'worker' } as const
 
 // A limit of the storage in ms. A blank variable is the same as none
-const storageTimeoutMs = (fallback: number) =>
+const storageTimeoutMs = (fallback: number, min: number = StorageRequestTimeouts.MIN_MS) =>
   z.preprocess(
     value => (value === '' ? undefined : value),
-    z.coerce
-      .number()
-      .int()
-      .min(StorageRequestTimeouts.MIN_MS)
-      .max(StorageRequestTimeouts.MAX_MS)
-      .default(fallback)
+    z.coerce.number().int().min(min).max(StorageRequestTimeouts.MAX_MS).default(fallback)
   )
 
 export const envSchema = z
@@ -231,7 +226,10 @@ export const envSchema = z
     S3_FORCE_PATH_STYLE: z.stringbool().default(false), // true for SeaweedFS
     // How long the storage is waited for, in ms (StorageTimeouts says what each one covers). A blank variable is the same as none
     S3_CONNECTION_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.connectionMs),
-    S3_IDLE_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.idleMs),
+    S3_IDLE_TIMEOUT_MS: storageTimeoutMs(
+      StorageRequestTimeouts.DEFAULTS.idleMs,
+      StorageRequestTimeouts.IDLE_MIN_MS
+    ),
     S3_OPERATION_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.operationMs),
     S3_COPY_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.copyMs),
 
