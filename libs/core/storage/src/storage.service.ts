@@ -15,7 +15,7 @@ import {
 } from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { Inject, Injectable, Logger, type OnApplicationShutdown, Optional } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
 
 import { HttpStatusCodes, StorageUnavailableError } from '@platform/core/errors'
 import {
@@ -28,7 +28,6 @@ import {
   UploadLimits
 } from '@platform/core/storage'
 
-import { cutWhenIdle } from './idle-body'
 import {
   ENCRYPTION_NOT_CONFIGURED,
   S3_CLIENT,
@@ -75,9 +74,9 @@ function statusOf(error: unknown): number | undefined {
 
 // What the handler of the SDK, or its abort, raises when a limit is reached
 function unavailable(error: unknown, signal?: AbortSignal): unknown {
-  const name = (error as { name?: string }).name
+  const { name, code } = error as { name?: string; code?: string }
   const timedOut = name === 'TimeoutError' || (signal?.aborted === true && name === 'AbortError')
-  return timedOut ? new StorageUnavailableError() : error
+  return timedOut ? new StorageUnavailableError(code ?? name) : error
 }
 
 // A request with a cap on the whole of it, retries included. The timer ends with the answer, so the body of a download is not under it
@@ -106,7 +105,6 @@ export class StorageService implements OnApplicationShutdown {
   constructor(
     @Inject(S3_CLIENT) private readonly s3: S3Client,
     @Inject(STORAGE_BUCKET) private readonly bucket: string,
-    @Optional()
     @Inject(STORAGE_TIMEOUTS)
     private readonly timeouts: StorageTimeouts = StorageRequestTimeouts.DEFAULTS
   ) {}
@@ -150,8 +148,7 @@ export class StorageService implements OnApplicationShutdown {
       const object = await within(this.timeouts.operationMs, options =>
         this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), options)
       )
-      const body = object.Body as Readable | undefined
-      return body === undefined ? null : cutWhenIdle(body, this.timeouts.idleMs)
+      return (object.Body as Readable | undefined) ?? null
     } catch (error) {
       if (statusOf(error) === HttpStatusCodes.NOT_FOUND) return null
       throw error
@@ -197,7 +194,7 @@ export class StorageService implements OnApplicationShutdown {
         )
       )
       if (object.Body === undefined) return null
-      const body = cutWhenIdle(object.Body as Readable, this.timeouts.idleMs)
+      const body = object.Body as Readable
       // A store that ignores `Range` answers the whole object: read no more than was asked for
       const chunks: Buffer[] = []
       let total = 0

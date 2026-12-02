@@ -17,7 +17,9 @@ export const StorageRequestTimeouts = {
   MIN_MS: 100,
   MAX_MS: 600_000,
   // Said here so that the longest wait of a write (this many times the idle limit) does not depend on a default of the SDK
-  MAX_ATTEMPTS: 3
+  MAX_ATTEMPTS: 3,
+  // Connections open at once to the store, the default of the SDK. A request over it waits for one, and that wait is not connecting
+  MAX_SOCKETS: 50
 } as const satisfies {
   DEFAULTS: StorageTimeouts
   MIN_MS: number

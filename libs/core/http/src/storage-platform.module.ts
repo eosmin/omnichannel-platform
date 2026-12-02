@@ -6,6 +6,7 @@ import { SWEEP_NEEDS_VERSIONING } from '@platform/core/storage'
 import { StorageModule } from '@platform/core/storage-module'
 
 import { BUCKET_PROTECTION_CHECK_ENABLED, BucketProtectionCheck } from './bucket-protection.check'
+import { storageTimeoutsFrom } from './storage-timeouts-env'
 
 // Object storage, configured from the validated env: SeaweedFS on a laptop and in CI (S3_ENDPOINT,
 // path style), S3 or any compatible store in a deployed environment. Global, as the database and
@@ -20,12 +21,7 @@ import { BUCKET_PROTECTION_CHECK_ENABLED, BucketProtectionCheck } from './bucket
       secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
       endpoint: env.S3_ENDPOINT,
       forcePathStyle: env.S3_FORCE_PATH_STYLE,
-      timeouts: {
-        connectionMs: env.S3_CONNECTION_TIMEOUT_MS,
-        idleMs: env.S3_IDLE_TIMEOUT_MS,
-        operationMs: env.S3_OPERATION_TIMEOUT_MS,
-        copyMs: env.S3_COPY_TIMEOUT_MS
-      }
+      timeouts: storageTimeoutsFrom(env)
     })
   ],
   providers: [

@@ -1,16 +1,14 @@
-import { createServer as createHttpServer, type RequestListener } from 'node:http'
-import {
-  type AddressInfo,
-  createServer as createTcpServer,
-  type Server,
-  type Socket
-} from 'node:net'
+import { Agent, createServer as createHttpServer, type RequestListener } from 'node:http'
+import { type AddressInfo, createServer as createTcpServer, type Server, Socket } from 'node:net'
 import { Readable } from 'node:stream'
+
+import type { S3Client } from '@aws-sdk/client-s3'
 
 import { StorageUnavailableError } from '@platform/core/errors'
 import { StorageRequestTimeouts, type StorageTimeouts } from '@platform/core/storage'
 
-import { createS3Client } from './storage.module'
+import { STORAGE_TIMEOUTS } from './storage.constants'
+import { createS3Client, StorageModule } from './storage.module'
 import { StorageService } from './storage.service'
 
 jest.setTimeout(30_000)
@@ -198,8 +196,117 @@ describe('a download that stops halfway', () => {
   })
 })
 
+// An answer that begins and then stops, for a request that is not a download
+describe.each([IDLE_MS, 7_000])('an answer that stops after its headers (idle %i ms)', idleMs => {
+  it.each<[string, (storage: StorageService) => Promise<unknown>]>([
+    ['put', storage => storage.put('k', Buffer.from('x'), 'text/plain')],
+    [
+      'putStream',
+      storage => storage.putStream('k', Readable.from([Buffer.from('x')]), 'text/plain')
+    ]
+  ])('ends %s in an error', async (_name, run) => {
+    const port = await http((request, response) => {
+      request.resume()
+      response.writeHead(200, { 'content-length': '100' })
+      response.write('abc')
+    })
+    const { error, ms } = await refusal(run(storageAt(port, { idleMs })))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect(ms).toBeLessThan(idleMs * 3 + BOUND_MS)
+  })
+})
+
+describe('what is not the store being slow to connect or silent', () => {
+  it('a copy the store answers later than the idle limit, inside its own cap', async () => {
+    const port = await http((request, response) => {
+      request.resume()
+      setTimeout(() => {
+        response.writeHead(200, { 'content-type': 'application/xml' })
+        response.end('<CopyObjectResult><ETag>"e"</ETag></CopyObjectResult>')
+      }, IDLE_MS * 4)
+    })
+    const storage = storageAt(port, { idleMs: IDLE_MS, copyMs: LONG_MS })
+    await expect(storage.copy('a', 'b')).resolves.toBe(true)
+  })
+
+  it('a request that waits for a free socket longer than the limit to connect', async () => {
+    const downloads: { destroy(): void }[] = []
+    const port = await http((request, response) => {
+      request.resume()
+      if (request.method !== 'GET') return void response.writeHead(200).end()
+      response.writeHead(200, { 'content-length': '10' })
+      response.write('abc')
+      downloads.push(response)
+    })
+    const storage = storageAt(port, { connectionMs: 500, idleMs: LONG_MS })
+    const open = await Promise.all(
+      Array.from({ length: StorageRequestTimeouts.MAX_SOCKETS }, (_, i) => storage.stream(`${i}`))
+    )
+    const waiting = refusal(storage.put('k', Buffer.from('x'), 'text/plain'))
+    await sleep(2_000)
+    for (const response of downloads) response.destroy()
+    for (const body of open) body?.destroy()
+    expect((await waiting).error).toBe('answered')
+  })
+})
+
+describe('a connection that is never made', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it('is cut at the limit to connect', async () => {
+    // A socket that stays connecting for good
+    jest
+      .spyOn(Agent.prototype, 'createConnection')
+      .mockImplementation(() => Object.assign(new Socket(), { connecting: true }))
+    const storage = storageAt(1, { connectionMs: IDLE_MS, idleMs: LONG_MS })
+    const { error, ms } = await refusal(storage.put('k', Buffer.from('x'), 'text/plain'))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect(ms).toBeLessThan(BOUND_MS)
+  })
+})
+
+// What the handler of the SDK raises for a connection cut under it: its own name, and the code of the system. Given by a double: under
+// jest an error of Node itself is of another realm, and the SDK wraps it
+describe('the reason kept for the log', () => {
+  const failing = (error: Error): StorageService =>
+    new StorageService(
+      { send: jest.fn().mockRejectedValue(error), destroy: jest.fn() } as unknown as S3Client,
+      'bucket'
+    )
+
+  it.each([
+    ['ECONNRESET', { name: 'TimeoutError', code: 'ECONNRESET' }],
+    ['TimeoutError', { name: 'TimeoutError' }]
+  ])('is %s, a code or a name and never the message', async (reason, shape) => {
+    const error = Object.assign(new Error('read from 10.0.0.1:9000 of bucket'), shape)
+    const refused = await refusal(failing(error).put('k', Buffer.from('x'), 'text/plain'))
+    expect((refused.error as StorageUnavailableError).reason).toBe(reason)
+  })
+
+  it('leaves any other failure as it is', async () => {
+    const error = new Error('access denied')
+    const refused = await refusal(failing(error).put('k', Buffer.from('x'), 'text/plain'))
+    expect(refused.error).toBe(error)
+  })
+})
+
+describe('the module', () => {
+  it('gives the service the limits it was given', () => {
+    const timeouts = { connectionMs: 1, idleMs: 2, operationMs: 3, copyMs: 4 }
+    const { providers } = StorageModule.forRoot({
+      bucket: 'bucket',
+      region: 'us-east-1',
+      accessKeyId: 'id',
+      secretAccessKey: 'secret',
+      forcePathStyle: true,
+      timeouts
+    })
+    expect(providers).toContainEqual({ provide: STORAGE_TIMEOUTS, useValue: timeouts })
+  })
+})
+
 describe('the client of the module', () => {
-  it('gives the connection and the idle socket their limits and says how many attempts', async () => {
+  it('gives the idle socket its limit and says how many attempts', async () => {
     const client = createS3Client({
       bucket: 'bucket',
       region: 'us-east-1',
@@ -207,18 +314,15 @@ describe('the client of the module', () => {
       secretAccessKey: 'secret',
       endpoint: `http://127.0.0.1:${await mute()}`,
       forcePathStyle: true,
-      timeouts: { ...StorageRequestTimeouts.DEFAULTS, connectionMs: 1234, idleMs: IDLE_MS }
+      timeouts: { ...StorageRequestTimeouts.DEFAULTS, idleMs: IDLE_MS }
     })
     const storage = new StorageService(client, 'bucket')
     services.push(storage)
     await refusal(storage.put('k', Buffer.from('x'), 'text/plain'))
     const handler = client.config.requestHandler as unknown as {
-      httpHandlerConfigs(): { connectionTimeout?: number; socketTimeout?: number }
+      httpHandlerConfigs(): { socketTimeout?: number }
     }
-    expect(handler.httpHandlerConfigs()).toMatchObject({
-      connectionTimeout: 1234,
-      socketTimeout: IDLE_MS
-    })
+    expect(handler.httpHandlerConfigs()).toMatchObject({ socketTimeout: IDLE_MS })
     expect(await client.config.maxAttempts()).toBe(StorageRequestTimeouts.MAX_ATTEMPTS)
   })
 })

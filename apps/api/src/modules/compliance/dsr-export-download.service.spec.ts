@@ -4,7 +4,7 @@ import type { AuditService } from '@platform/core/audit-module'
 import { ComplianceConfig, type DsrConfig, sealDsrExportPassword } from '@platform/core/compliance'
 import { CredentialCipher, hashToken } from '@platform/core/crypto'
 import type { PrismaService } from '@platform/core/database'
-import { ErrorCodes } from '@platform/core/errors'
+import { ErrorCodes, StorageUnavailableError } from '@platform/core/errors'
 import { ExportContentTypes } from '@platform/core/exports'
 import type { StorageService } from '@platform/core/storage-module'
 
@@ -98,6 +98,13 @@ function build(options: {
 const invalid = { code: ErrorCodes.DSR_EXPORT_LINK_INVALID }
 
 describe('DsrExportDownloadService', () => {
+  it('says the storage did not answer, not that the link is not valid, and spends nothing', async () => {
+    const { service, head, tenantTransaction } = build({})
+    head.mockRejectedValue(new StorageUnavailableError('AbortError'))
+    await expect(service.download({ token: TOKEN })).rejects.toBeInstanceOf(StorageUnavailableError)
+    expect(tenantTransaction).toHaveBeenCalledTimes(1)
+  })
+
   it('claims the token in the context of the request, signs a short link to its file and audits ids only', async () => {
     const { service, client, findRequest, downloadUrl, log, tenantTransaction } = build({})
     await expect(service.download({ token: TOKEN })).resolves.toEqual({

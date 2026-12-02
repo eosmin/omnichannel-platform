@@ -5,7 +5,9 @@ export const STORAGE_RETRY_AFTER_SECONDS = 5
 export class StorageUnavailableError extends Error {
   override readonly name = 'StorageUnavailableError'
 
-  constructor() {
+  // `reason` is a code or the name of an error (`ECONNRESET`, `TimeoutError`), never a message: it tells a cut connection from a
+  // silent store in the log
+  constructor(readonly reason: string) {
     super('the object storage did not answer in time')
   }
 }

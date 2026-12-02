@@ -473,7 +473,7 @@ describe('GlobalExceptionFilter, a database lock that was waited for too long', 
   })
 
   it('answers 503 DEPENDENCY_UNAVAILABLE when the storage does not answer, as a warning', () => {
-    const { response, warn } = run(new StorageUnavailableError())
+    const { response, warn } = run(new StorageUnavailableError('ECONNRESET'))
 
     expect(response.status).toHaveBeenCalledWith(503)
     expect(response.json).toHaveBeenCalledWith({
@@ -484,7 +484,10 @@ describe('GlobalExceptionFilter, a database lock that was waited for too long', 
       },
       correlationId: 'c-9'
     })
-    expect(warn).toHaveBeenCalledWith({ route: 'unknown' }, 'a request could not reach the storage')
+    expect(warn).toHaveBeenCalledWith(
+      { route: 'unknown', reason: 'ECONNRESET' },
+      'a request could not reach the storage'
+    )
     expect(Sentry.captureException).not.toHaveBeenCalled()
   })
 

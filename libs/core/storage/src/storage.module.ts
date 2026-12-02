@@ -1,9 +1,9 @@
 import { S3Client } from '@aws-sdk/client-s3'
 import { type DynamicModule, Module } from '@nestjs/common'
-import { NodeHttpHandler } from '@smithy/node-http-handler'
 
 import { StorageRequestTimeouts, type StorageTimeouts } from '@platform/core/storage'
 
+import { StorageHttpHandler } from './storage-http-handler'
 import { S3_CLIENT, STORAGE_BUCKET, STORAGE_TIMEOUTS } from './storage.constants'
 import { StorageService } from './storage.service'
 
@@ -26,10 +26,7 @@ export function createS3Client(options: StorageModuleOptions): S3Client {
     forcePathStyle: options.forcePathStyle,
     maxAttempts: StorageRequestTimeouts.MAX_ATTEMPTS,
     // No `requestTimeout`: it is a total limit, which would cut a big file that is moving
-    requestHandler: new NodeHttpHandler({
-      connectionTimeout: timeouts.connectionMs,
-      socketTimeout: timeouts.idleMs
-    }),
+    requestHandler: new StorageHttpHandler(timeouts),
     // The SDK adds a CRC32 checksum to every request by default; S3-compatible stores (SeaweedFS)
     // and a browser PUT to a signed URL do not send one
     requestChecksumCalculation: 'WHEN_REQUIRED',

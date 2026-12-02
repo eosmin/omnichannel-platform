@@ -5,7 +5,7 @@ import { StorageUnavailableError } from '@platform/core/errors'
 
 const CHECKS_PER_IDLE = 4
 
-// The SDK drops its timers when the headers arrive, so a download that stops halfway would wait for good. This ends it with an error when
+// The SDK drops its timers when the headers arrive, so an answer that stops halfway would wait for good. This ends it with an error when
 // no byte has come for `idleMs`. A reader that is slow is not a store that is: while there are bytes it has not taken, nothing is cut.
 export function cutWhenIdle(body: Readable, idleMs: number): Readable {
   const response = body as IncomingMessage
@@ -24,7 +24,7 @@ export function cutWhenIdle(body: Readable, idleMs: number): Readable {
         since = Date.now()
       } else if (Date.now() - since >= idleMs) {
         clearInterval(timer)
-        response.destroy(new StorageUnavailableError())
+        response.destroy(new StorageUnavailableError('IdleBody'))
       }
     },
     Math.ceil(idleMs / CHECKS_PER_IDLE)

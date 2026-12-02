@@ -287,7 +287,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     // The object storage did not answer in time: as for Redis. The error says nothing of the endpoint, the bucket or the key
     if (isStorageUnavailableError(exception)) {
-      this.logger.warn({ route: this.routeOf(request) }, 'a request could not reach the storage')
+      this.logger.warn(
+        { route: this.routeOf(request), reason: exception.reason },
+        'a request could not reach the storage'
+      )
       this.send(response, HttpStatusCodes.SERVICE_UNAVAILABLE, {
         error: {
           code: ErrorCodes.DEPENDENCY_UNAVAILABLE,
