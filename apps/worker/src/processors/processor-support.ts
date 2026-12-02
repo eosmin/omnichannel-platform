@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import type { Counter, Histogram } from '@prometheus-io/client'
+import * as Sentry from '@sentry/nestjs'
 import { type Job, UnrecoverableError } from 'bullmq'
 import { PinoLogger } from 'nestjs-pino'
 
@@ -73,7 +74,8 @@ export class ProcessorSupport {
       { queue, jobId: job.id, job: job.name, correlationId: job.data.correlationId },
       'processing job'
     )
-    await handle(job)
+    // The trail of one job is not the trail of the next: they are other organizations
+    await Sentry.withIsolationScope(() => handle(job))
     this.duration.observe({ queue, job: job.name }, (Date.now() - startedAt) / MS_PER_SECOND)
   }
 
