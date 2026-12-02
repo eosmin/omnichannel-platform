@@ -7,7 +7,10 @@ export const CalendarLimits = { FIRST_YEAR: 1, LAST_YEAR: 9999 } as const
 // Judged on the instant, since that is what is stored: an offset can carry it into the year before or after
 const isStorableInstant = (value: string): boolean => {
   const year = new Date(value).getUTCFullYear()
-  return year >= CalendarLimits.FIRST_YEAR && year <= CalendarLimits.LAST_YEAR
+  // No year at all is not a date: the format check has already said so
+  return (
+    Number.isNaN(year) || (year >= CalendarLimits.FIRST_YEAR && year <= CalendarLimits.LAST_YEAR)
+  )
 }
 
 const OUT_OF_RANGE = { message: 'the date is out of range' }

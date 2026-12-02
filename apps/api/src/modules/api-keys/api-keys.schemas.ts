@@ -4,7 +4,8 @@ import {
   ApiKeyLimits,
   isApiKeyScope,
   lowercasedUuidSchema,
-  singleLineText
+  singleLineText,
+  isoDateTimeSchema
 } from '@platform/core/domain'
 
 export const idSchema = lowercasedUuidSchema
@@ -18,8 +19,7 @@ export const createApiKeySchema = z.strictObject({
   name: singleLineText(ApiKeyLimits.NAME_MAX_LENGTH, 1),
   scopes,
   // Optional: a key without a date lasts until it is revoked. A date in the past makes a key that never worked.
-  expiresAt: z.iso
-    .datetime({ offset: true })
+  expiresAt: isoDateTimeSchema({ offset: true })
     .transform(value => new Date(value))
     .refine(date => date.getTime() > Date.now(), { message: 'must be in the future' })
     .optional()

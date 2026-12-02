@@ -48,3 +48,9 @@ describe('isoDateTimeSchema', () => {
     expect(isoDateTimeSchema().safeParse('2027-01-01T00:00:00+01:00').success).toBe(false)
   })
 })
+
+// One thing wrong, one issue: a text that is no date is not also "out of range"
+it.each(['tomorrow', '2027-02-29'])('says only once what is wrong with %s', value => {
+  expect(isoDateSchema.safeParse(value).error?.issues).toHaveLength(1)
+  expect(isoDateTimeSchema().safeParse(value).error?.issues).toHaveLength(1)
+})

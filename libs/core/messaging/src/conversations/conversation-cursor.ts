@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import type { ConversationWhereInput } from '@platform/core/database'
+import { isoDateTimeSchema } from '@platform/core/domain'
 
 // The position of a page in the list: the (attentionAt, lastMessageAt, id) of the last row it returned,
 // the order the list has (a mark of attention first, then the last message, nulls last). A date is
@@ -21,11 +22,15 @@ export function encodeConversationCursor(row: ConversationCursor): string {
   ).toString('base64url')
 }
 
-const cursorParts = z.tuple([z.iso.datetime().nullable(), z.iso.datetime().nullable(), z.uuid()])
+const cursorParts = z.tuple([
+  isoDateTimeSchema().nullable(),
+  isoDateTimeSchema().nullable(),
+  z.uuid()
+])
 // The cursor of before the mark of attention: (lastMessageAt, id), a row without a mark. A client that
 // holds one across the deploy goes on through the unmarked rows from where it was; a row that got a mark
 // meanwhile shows on the next load of the list.
-const legacyCursorParts = z.tuple([z.iso.datetime().nullable(), z.uuid()])
+const legacyCursorParts = z.tuple([isoDateTimeSchema().nullable(), z.uuid()])
 
 // A cursor is about 130 characters; the cap keeps the decoding from running on whatever arrives
 const MAX_CURSOR_LENGTH = 256

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { isoDateSchema } from './calendar-schemas'
+import { isoDateSchema, isoDateTimeSchema } from './calendar-schemas'
 import { CLOCK_TIME_PATTERN } from './settings-constants'
 import { BulkLabelLimits, ManualShipmentStatuses, ShipmentLimits } from './shipping-constants'
 import { type ShipmentStatus, ShippingPayer } from './status-enums'
@@ -58,8 +58,7 @@ export const setShipmentStatusSchema = z.strictObject({
   status: z.enum(ManualShipmentStatuses as readonly [ShipmentStatus, ...ShipmentStatus[]]),
   guideNumber: singleLineText(ShipmentLimits.GUIDE_NUMBER_MAX_LENGTH, 1).optional(),
   description: singleLineText(ShipmentLimits.DESCRIPTION_MAX_LENGTH, 1).optional(),
-  occurredAt: z.iso
-    .datetime()
+  occurredAt: isoDateTimeSchema()
     .refine(value => new Date(value).getTime() <= Date.now() + CLOCK_ALLOWANCE_MS, {
       message: 'in the future'
     })
