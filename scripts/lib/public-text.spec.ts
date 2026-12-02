@@ -56,6 +56,18 @@ describe('findPrivateReferences', () => {
     ],
     ['a Windows home seen from Linux in lower case', join('/mnt/c/us', 'ers/someone/x')],
     ['a batch written with a space', join('see LO', 'TE 12')],
+    ['a macOS home after a URL closed by a double quote', join('http://x"/Us', 'ers/someone')],
+    ['a macOS home after a URL closed by a single quote', join("http://x'/Us", 'ers/someone')],
+    ['a macOS home after a URL closed by a backtick', join('http://x`/Us', 'ers/someone')],
+    [
+      'a macOS home after a URL closed by an opening parenthesis',
+      join('http://x(/Us', 'ers/someone')
+    ],
+    [
+      'a macOS home after a URL closed by a closing parenthesis',
+      join('http://x)/Us', 'ers/someone')
+    ],
+    ['a Windows home seen from Linux in capitals', join('/mnt/c/US', 'ERS/someone/x')],
     ['a macOS home path', `${HOME}/code/x.ts`],
     ['a Linux home path', join('/ho', 'me/someone/x')],
     ['a Windows home path', join('C:\\Us', 'ers\\someone\\x')],
@@ -72,7 +84,7 @@ describe('findPrivateReferences', () => {
     'GET https://example.com/home/page',
     "router.push('/home')",
     'pilote-1 and lote-1000',
-    'el lote 12 del inventario, LOTE 001',
+    'el lote 12 del inventario, LOTE 001, SUBLOTE 12',
     join('https://a./ho', 'me/page and https://my-/ho', 'me/page'),
     join('GET https://example.com/Us', 'ers/someone'),
     join('http://localhost:3000/api/Us', 'ers/someone'),
