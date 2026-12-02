@@ -183,30 +183,52 @@ what is WRITTEN (every bound column is written with its data), it only turns the
 migration `20270328100000_sealed_refuse_format_1` adds a `CHECK` (format byte 2) to 15 columns and narrows `fiscal_reseal_shape_ok`, which the `CHECK` of the seller of a purchase (`excluded_subject_purchases.seller_encrypted`) uses: 16 columns in all, the 16 that the count below prints. The migration
 REFUSES TO RUN while one value of those columns is not format 2, so:
 
-0. **Mandatory step before `prisma migrate deploy`: count.** With `DIRECT_DATABASE_URL` pointing at the database to migrate (the owner's), run
-   `pnpm sealed:count-format1`. It reads only (a `READ ONLY` transaction) and prints `table.column=count` for the 16 columns, never a value. Its first line is `database: <host>/<name>` (no credentials): read it, because the script loads the `.env` files like the other scripts do, and a `.env` can name another `DIRECT_DATABASE_URL` than the one you mean. For the seller of a purchase it also counts a value that is format 2 but shorter than a seal (29 bytes), which `fiscal_reseal_shape_ok` refuses when the `CHECK` is validated and the `DO` block of the migration does not see. Exit 0:
+0. **Mandatory step before `prisma migrate deploy`: count.** With `DIRECT_DATABASE_URL` pointing at the database to migrate, **with the role that runs
+   the migrations** (the owner of the database), run
+   `pnpm sealed:count-format1`. Run it from a checkout of the commit that is going to be deployed, with `pnpm install` done and the database reachable from
+   there (an image that only holds the production build may not have the script). A `[dotenv-flow] ".env*" files loading failed` line only says that
+   there is no `.env` file, and `ELIFECYCLE` after it is `pnpm` reporting the exit code. It reads only (a `READ ONLY` transaction) and prints `table.column=count` for the 16 columns, never a value. Its first line is `database: <host>/<name>` (no credentials): compare it with the host and name of the database you are going to migrate, because the script loads the `.env` files like the other scripts do, and a `.env` can name another `DIRECT_DATABASE_URL` than the one you mean (a variable set in the shell wins), and an empty but migrated database answers all zeros. For the seller of a purchase it also counts a value that is format 2 but shorter than a seal (29 bytes), which `fiscal_reseal_shape_ok` refuses when the `CHECK` is validated and the `DO` block of the migration does not see. Exit 0:
    every count is zero, the migration can run. Exit 1: a count is above zero, DO NOT deploy; let the sweep bind what is left and count again. Exit 2:
-   it could not read (no URL, no connection): that is not a zero. Run it on every environment, `platform_dev` of the owner included, and again right
+   it could not read (no URL, no connection), or the role does not see every row: that is not a zero.
+   **Why the role matters:** row level security hides rows from a role without an error, so a role of the application, of the worker, of the replica or any
+   other that may `SELECT` but is bound by the policies would count zero over a table that holds format 1. The script checks, for each table it counted,
+   that row security does not apply to the role (superuser, `BYPASSRLS`, an owner without `FORCE`, security off) or that a policy shows it every row (the
+   `<table>_owner` policy of the role that ran the migrations); otherwise it prints no count and exits 2, naming the tables. Its transaction is `READ COMMITTED` on purpose, whatever the default of
+   the session, the role or the database, so that a policy added while it counts is seen by that check. If the ownership of the
+   tables was moved to another role after migrating, the policies still name the old one, and that one may have lost its `SELECT`: use a superuser or a role
+   with `BYPASSRLS`. Run it on every environment, `platform_dev` of the owner included, and again right
    before the deploy (a pod of the old build can still write format 1 between the count and the deploy).
    **Why the count and not the deploy tells you:** the migration does abort when a value is left (its `DO` block names the table, the column and the
    count), but `prisma migrate deploy` does NOT print that. The script carries its own `BEGIN`, the `RAISE` leaves the transaction aborted and Prisma
    fails to save its log, so on the terminal you see a failed migration without the column. The evidence stays only in the log of Postgres
    (`sealed values not in format 2 (...): webhooks.secret=1 `), if you cannot count first, read it there.
-1. With the build BEFORE PR 4 running everywhere: turn `SEALED_BINDING_ENABLED` on (api AND worker; only when no replica from before the binding is left),
+1. With the build BEFORE PR 4 (the one that has the binding and the switch) running everywhere: turn `SEALED_BINDING_ENABLED` on (api AND worker; only when no replica from before the binding is left),
    let the sweep run until the count is zero. Read it with the `pendingBinding` of the sweep log line, or with
    `pnpm sealed:count-format1` (step 0; do not write the `SELECT` by hand: `get_byte(<column>, 0)` fails on an empty value, and the script counts an
    empty value as not format 2, as the `CHECK` does) (the owner's task, on real data: `platform_dev` of the owner too, before the migration runs on it).
-2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build). Do not deploy it with a pod of the
-   build before still running and writing format 1: its write fails against the CHECK. A rolling deploy of the build of PR 4 over the previous one
-   is fine only because the previous build, with the switch on, already writes format 2.
+   **There is no command that runs a sweep now, and there are two sweeps, each queued only by the scheduler of the worker; count after BOTH ran:**
+   - 05:15 UTC, the 9 columns that are not fiscal (`carrier_connections`, `channel_connections`, `data_subject_requests`, `plugin_installations`,
+     `webhooks`): one line per organization, with `pendingBinding` (see "Read the report" below).
+   - 04:30 UTC, inside the nightly check of the books, the 7 fiscal columns (`customer_fiscal_data`, `excluded_subject_purchases`,
+     `fiscal_contingencies`, `fiscal_documents`, `fiscal_issuers`): the line is `the fiscal values were checked for the previous key and the masks`
+     (`failed`, `truncated`; it has no `pendingBinding`). It is queued only for an organization that has set up its books. If a fiscal column stays above
+     zero after that run with `failed` empty, waiting does not help: do not deploy and ask for a fix.
+
+2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build), **in a maintenance window** (see
+   "Maintenance window" below), in this order: stop the traffic of the api and the worker, count once more (step 0, exit 0), run
+   `prisma migrate deploy`, check the constraints (below), recycle the pooler and every open session if `20270328130000_session_utc_dsr_lookups` was among
+   the pending migrations (below), start the build of PR 4. No pod of an older build may run again and write format 1: its write
+   fails against the CHECK. One `prisma migrate deploy` applies every pending migration in the order of their folder names; do not split it.
 3. Never turn the switch on in an environment that still has the build before the binding (it cannot open format 2).
 A value left in format 1 in a column of the list is what stops the migration: fix it with the sweep and count again with step 0.
 **If `prisma migrate deploy` already ran and failed** (the migration aborted, or a `lock_timeout` of 5 seconds), Prisma has the migration marked as
 failed and every next `prisma migrate deploy` stops with `P3009` until you say it is over. Nothing was changed by the aborted run (it is one
 transaction, rolled back), so, after the count is zero (or the locks are free):
-`pnpm exec prisma migrate resolve --rolled-back 20270328100000_sealed_refuse_format_1`, then `prisma migrate deploy` again. "It can be run again"
+`pnpm exec prisma migrate resolve --rolled-back 20270328100000_sealed_refuse_format_1`, then `prisma migrate deploy` again. The terminal shows the same
+`current transaction is aborted` for both causes; the log of the Postgres server (in a managed database, the logs of the provider) tells them apart:
+`sealed values not in format 2` (count again) or `canceling statement due to lock timeout` (free the lock). "It can be run again"
 therefore holds for the SQL (it is idempotent over a database it did not change) and not for Prisma, which needs the `resolve` first. `invitations.email_outbox` and `data_subject_requests.notify_to_encrypted` are outside the
-list on purpose (owners in the plan). **Before turning `SEALED_BINDING_ENABLED` on (and before the build of PR 4 goes out): no worker of the old build may be left.** The sweep job of an
+list on purpose (owners in the plan). **Before turning `SEALED_BINDING_ENABLED` on (and before the build of PR 4 goes out): no worker of an older build (one from before the build that must be running) may be left.** The sweep job of an
 old worker fails `bind-sealed-values` with no retry and the job is removed on failure (`removeOnFail: true`), so the sweep of that night is lost
 without a trace, and a later count that is still above zero is the only sign. Check, in the deploy tool, that every process and pod of the worker
 (and of the api) runs the new build, and make the step FAIL when one does not: list the workers by image or build tag and stop on any line that is not the
@@ -214,7 +236,11 @@ new one (`test "$(<list of the workers that run another build>)" = ""`; the depl
 list is not empty. A worker that was killed and replaced takes 60 to 120 seconds to pick up its jobs again: wait that long before counting again.
 **After the migration `20270328130000_session_utc_dsr_lookups`** (it sets the session time zone of the roles of the application to UTC): recycle the
 pooler (PgBouncer) and every session that was open, so that no connection opened before it keeps another zone, BEFORE mixing builds again. The api and the
-worker refuse to start with a zone that is not UTC.
+worker refuse to start with a zone that is not UTC. The guarantee is the recycle itself: restart the pooler, or `RECONNECT` its server connections
+where its admin console has a user in `admin_users` (the `docker-compose.yml` of the repository defines none, only a stats user: there, restart it). `RELOAD`
+is not enough (TDD_03). `SHOW timezone` through the pooler with the `DATABASE_URL` of the application (and of the worker) must answer `UTC`, but
+it samples ONE server connection of the pool, so a `UTC` does not prove that no old one is left. Whether that migration is pending is read before the deploy
+with `pnpm exec prisma migrate status`.
 **What the rehearsal measured (50,000 base rows; 200,000 with `fiscal_documents` at 1.23 GB):** the tables are blocked for about 1.6 s with 50,000 rows
 and 2.2 s with 200,000; reads are blocked for about 0.85 s, writes for the whole time. A window of 5 to 10 minutes is more than enough. The real risk is
 not the size but the `lock_timeout` of 5 seconds: a transaction that has been open for a long time on one of the 10 tables makes the migration give
@@ -222,9 +248,31 @@ up. Before the deploy, look at `pg_stat_activity` (`SELECT pid, state, xact_star
 and wait for or end the long ones.
 **Maintenance window.** The migration takes SHARE ROW EXCLUSIVE on the 10 tables first and then, for each `ADD CONSTRAINT`, ACCESS EXCLUSIVE, and keeps
 them until its COMMIT: it blocks reads too, and it gives up after 5 seconds (`lock_timeout`) if a reader holds a table, with nothing changed (run `migrate resolve` and then it again, see above).
-Run it with the traffic of the api and the worker stopped, as a maintenance window.
+Run it with the traffic of the api and the worker stopped, as a maintenance window (the order is in step 2). Leave room in the window for a
+`migrate resolve` and a second attempt.
+**Check the constraints after `prisma migrate deploy`.** With the role of the migrations:
+```sql
+SELECT conrelid::regclass AS table_name, conname, convalidated FROM pg_constraint
+ WHERE connamespace = 'public'::regnamespace AND contype = 'c'
+   AND (conname LIKE 'chk\_%\_bound' OR conname = 'chk_excluded_subject_purchases_seller')
+ ORDER BY 1, 2;
+```
+Expected: 16 rows (15 `..._bound` and `chk_excluded_subject_purchases_seller`), every one with `convalidated = t`. Fewer rows, or an `f`, means the
+protection is not in place.
 Rollback: `libs/core/database/rollbacks/20270328100000_sealed_refuse_format_1.rollback.sql` (touches no data,
 safe to run twice); roll the code back BEFORE it, because the readers of PR 4 refuse format 1.
+**The rollback script does not tell Prisma:** the migration stays recorded as applied, so the next `prisma migrate deploy` says there is nothing to apply and
+the `CHECK`s do not come back by themselves (`migrate resolve --rolled-back` does not help: it answers `P3012` for a migration that did not fail). To put
+them back when the build of PR 4 returns, count again (step 0) and run the migration by hand with the role of the migrations,
+`psql "${DIRECT_DATABASE_URL:?}" -v ON_ERROR_STOP=1 -f libs/core/database/prisma/migrations/20270328100000_sealed_refuse_format_1/migration.sql`, then check
+the constraints with the query above.
+`psql` does not read the `.env` files: export `DIRECT_DATABASE_URL` in the shell first, and check that it names the host and database that step 0 printed.
+Give `psql` the URL without the parameters of Prisma (`?schema=...` makes it fail with `invalid URI query parameter`), and run the command from the root of
+the repository (the path of the file is relative).
+This is a deploy of the `CHECK`s like the first one: do it in the maintenance window, with the api and the worker stopped, in the order of step 2, with
+this `psql` command in the place of `prisma migrate deploy`. It takes the same locks (`ACCESS EXCLUSIVE`, `lock_timeout` of 5 seconds). One successful run is
+enough: after the rollback it leaves the 16 constraints validated, and a second run fails at `ADD CONSTRAINT` (they exist) without changing anything. A run
+that FAILED (a `lock_timeout`, a value in format 1) changed nothing and can be repeated once its cause is gone.
 
 **What to know first (builds before PR 4).** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
 worker would read the secret of a webhook as unreadable and lose the delivery without a retry (a webhook that fails often turns itself off), and

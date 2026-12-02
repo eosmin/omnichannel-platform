@@ -8,7 +8,7 @@ import { describeTarget, runFormat1Count } from './lib/sealed-format1-count'
 
 // Counts, per column, the sealed values that are not format 2, before `prisma migrate deploy` of `20270328100000_sealed_refuse_format_1`. Prints
 // `table.column=count` for the 16 columns, never a value. Exit 0: every count is zero, the migration can run. Exit 1: a count is above zero, do not
-// run it. Exit 2: it could not read (no URL, no connection). Reads only (a READ ONLY transaction), over DIRECT_DATABASE_URL, the owner's.
+// run it. Exit 2: it could not read (no URL, no connection, or a role from which row level security may hide rows). Reads only (a READ ONLY transaction), over DIRECT_DATABASE_URL, the owner's.
 //
 //   pnpm sealed:count-format1
 const url = loadOwnerDatabaseUrl()

@@ -5,13 +5,15 @@ import { env } from 'node:process'
 
 import pg from 'pg'
 
-import { connectionUrls } from '@platform/core/database-testing'
+import { connectionUrls, DatabaseRoles } from '@platform/core/database-testing'
 
+import { runFormat1Count } from '../../scripts/lib/sealed-format1-count'
 import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-sealed-row'
 
 const MIGRATION_NAME = '20270328100000_sealed_refuse_format_1'
 // The id that `plantSealedRow` gives the row it writes when it is not told another
 const PLANTED_WEBHOOK_ID = 'x'
+const ISOLATION_WEBHOOK_ID = 'iso'
 const ROOT = join(__dirname, '../..')
 const ROLLBACK = join(ROOT, `libs/core/database/rollbacks/${MIGRATION_NAME}.rollback.sql`)
 const MIGRATION = join(ROOT, `libs/core/database/prisma/migrations/${MIGRATION_NAME}/migration.sql`)
@@ -133,6 +135,79 @@ describe('The deploy of the migration that makes the bound columns refuse format
     // The database is whole again: every constraint it had before the rollback and the plant is back (the plant took the CHECKs of its table off)
     expect(await constraintNames()).toEqual(constraintsBefore)
   })
+
+  it('exits 2, and never says zero, over the URL of a role that row level security binds', async () => {
+    const tables = (
+      await client.query<{ table_name: string }>('SELECT table_name FROM rls_status')
+    ).rows.map(row => row.table_name)
+    await client.query('SELECT rls_set_enforcement(true, $1::text[])', [tables])
+    try {
+      const url = new URL(owner)
+      url.username = DatabaseRoles.APP
+      url.password = env['DB_APP_PASSWORD'] ?? ''
+      const bound = count(url.toString())
+      expect(bound.output).toContain('could not count')
+      expect(bound.output).toContain('does not see every row')
+      expect(bound.output).not.toContain('=0')
+      expect(bound.output).not.toContain('the migration can run')
+      if (url.password !== '') expect(bound.output).not.toContain(url.password)
+      expect(bound.status).toBe(2)
+      // The owner still counts with row security forced
+      expect(count().status).toBe(0)
+    } finally {
+      await client.query('SELECT rls_set_enforcement(false, $1::text[])', [tables])
+    }
+  })
+
+  // A policy committed while the count runs applies to its SELECTs at once. The check after them must see it too, which a transaction that keeps
+  // the snapshot of its first statement does not: the count sets READ COMMITTED itself, whatever the default of the session, the role or the database
+  it.each(['read committed', 'repeatable read', 'serializable'])(
+    'refuses when a policy that hides rows is committed during the count (session default: %s)',
+    async isolation => {
+      const url = new URL(owner)
+      url.username = DatabaseRoles.APP
+      url.password = env['DB_APP_PASSWORD'] ?? ''
+      const reader = new pg.Client({ connectionString: url.toString() })
+      await reader.connect()
+      try {
+        await client.query('BEGIN')
+        await plantSealedRow(client, 'webhooks', 'secret', undefined, {
+          id: `'${ISOLATION_WEBHOOK_ID}'`
+        })
+        await client.query('ALTER TABLE webhooks ENABLE ROW LEVEL SECURITY')
+        await client.query(
+          `CREATE POLICY probe_all ON webhooks FOR SELECT TO ${DatabaseRoles.APP} USING (true)`
+        )
+        await client.query('COMMIT')
+        await reader.query(`SET default_transaction_isolation = '${isolation}'`)
+
+        let hidden = false
+        const db = {
+          query: async (sql: string) => {
+            if (!hidden && sql.startsWith('SELECT count(*)')) {
+              hidden = true
+              await client.query(
+                'CREATE POLICY probe_none ON webhooks AS RESTRICTIVE FOR SELECT TO PUBLIC USING (false)'
+              )
+            }
+            return reader.query(sql)
+          }
+        }
+        const lines: string[] = []
+        await expect(runFormat1Count(db, line => lines.push(line))).rejects.toThrow(
+          /does not see every row of webhooks \(/
+        )
+        expect(hidden).toBe(true)
+        expect(lines).toEqual([])
+      } finally {
+        await reader.end()
+        await client.query('DROP POLICY IF EXISTS probe_none ON webhooks')
+        await client.query('DROP POLICY IF EXISTS probe_all ON webhooks')
+        await client.query('ALTER TABLE webhooks DISABLE ROW LEVEL SECURITY')
+        await client.query(`DELETE FROM webhooks WHERE id = $1`, [ISOLATION_WEBHOOK_ID])
+      }
+    }
+  )
 
   it('says it could not read, and exits 2, when it cannot reach the database', () => {
     const lost = count('postgresql://127.0.0.1:1/none')
