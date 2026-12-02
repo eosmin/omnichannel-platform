@@ -12,7 +12,7 @@ import { RedisModule } from '@platform/core/redis'
 
 import { AuthPlatformModule } from './auth-platform.module'
 import { AuthenticatedUserRateLimitPlatformModule } from './authenticated-user-rate-limit-platform.module'
-import { databaseOptionsOf } from './database-options'
+import { databaseOptionsOf, jobLockTimeoutOf } from './database-options'
 import { HealthModule } from './health/health.module'
 import { HttpErrorsModule } from './http-errors.module'
 import { applyLocalCommandsUrlPolicy } from './local-commands-url-policy'
@@ -63,7 +63,9 @@ export class HttpPlatformModule {
             databaseUrl: env.DATABASE_URL,
             replicaUrl: env.DATABASE_REPLICA_URL,
             requireContext: isRequireContextOn()
-          })
+          }),
+          // A job waits for a lock as long as its own setting says; the api keeps the limit of its role for what it opens
+          jobLockTimeoutOf({ appRole: env.APP_ROLE, configuredMs: env.JOB_LOCK_TIMEOUT_MS })
         ),
         // The worker has no sockets: what it announces goes to the api instances through Redis
         EventBusModule.forRoot({

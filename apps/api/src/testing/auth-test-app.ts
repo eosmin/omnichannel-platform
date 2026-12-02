@@ -17,6 +17,7 @@ import { AccessTokenModule, type AuthSettings } from '@platform/core/auth-module
 import { CacheKeys } from '@platform/core/cache'
 import { DatabaseModule, PrismaService } from '@platform/core/database'
 import { connectionUrls } from '@platform/core/database-testing'
+import { ApiLockTimeout } from '@platform/core/errors'
 import {
   BullBoardModule,
   configureHttpApp,
@@ -100,7 +101,7 @@ export async function startAuthTestApp(
     imports: [
       LoggerModule.forRoot({ level: 'fatal', pretty: false }),
       MetricsModule.forRoot(OPEN_METRICS_ACCESS),
-      DatabaseModule.forRoot({ databaseUrl: urls.app, poolSize: 6 }),
+      DatabaseModule.forRoot({ databaseUrl: urls.app, poolSize: 6 }, ApiLockTimeout.MS),
       RedisModule.forRoot({ url: REDIS_URL }),
       // The picture of an account is a file in the bucket
       StoragePlatformModule,

@@ -12,6 +12,7 @@ import {
   EntryOrigin,
   FinanceCountryCodes,
   FinanceEventKind,
+  FinanceLockScopes,
   FinancePostingFailureReason,
   FinancePostingKey,
   FinancePostingOutcome,
@@ -24,7 +25,7 @@ import {
   TransferShortageAction,
   TransferStatus
 } from '@platform/core/domain'
-import { ErrorCodes } from '@platform/core/errors'
+import { ErrorCodes, isLockTimeoutError } from '@platform/core/errors'
 import { FinancePostingService } from '@platform/core/finance-ledger'
 import { JobNames, QueueNames } from '@platform/core/queues'
 
@@ -352,6 +353,69 @@ describe('The automatic entries (Step 4B.6a)', () => {
       })
       expect(failure.resolvedAt).not.toBeNull()
     })
+  })
+
+  // A job that posts waits for the lock of its source, which a request of the api (or another job) may hold. The wait ends with 55P03 (the
+  // api's limit here, the worker's in production), the transaction rolls back whole, and the retry of the queue posts once the lock is free.
+  describe('when another transaction holds the lock of the source (the job lock timeout)', () => {
+    it('gives up with 55P03, leaves no entry and no failure behind, and posts exactly once when the retry finds the lock free', async () => {
+      const id = await order({ method: 'TRANSFER', paymentStatus: 'COMPLETED' })
+      await issue(id)
+      const input = {
+        organizationId: ctx.orgA.id,
+        sourceType: FinanceSourceType.ORDER,
+        sourceId: id,
+        kind: FinanceEventKind.PAYMENT
+      }
+      const scope = FinanceLockScopes.POSTING(
+        input.organizationId,
+        input.sourceType,
+        input.sourceId
+      )
+      let release!: () => void
+      const released = new Promise<void>(resolve => (release = resolve))
+      let held!: () => void
+      const isHeld = new Promise<void>(resolve => (held = resolve))
+      // eslint-disable-next-line no-restricted-syntax -- the owner client of the suite, not the tenant client of the app
+      const holder = owner.$transaction(
+        async tx => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`
+          held()
+          await released
+        },
+        { timeout: 60_000, maxWait: 10_000 }
+      )
+      await isHeld
+
+      // The first attempt: the lock is held. The lock timeout stops it, not an aborted transaction (25P02), and no failure row is written
+      const attempt = await posting.post(input).then(
+        () => undefined,
+        (error: unknown) => error
+      )
+      expect(isLockTimeoutError(attempt)).toBe(true)
+      expect(await entryOf(FinancePostingKey.ORDER_PAYMENT(id))).toBeNull()
+      expect(
+        await owner.financePostingFailure.count({
+          where: { organizationId: ctx.orgA.id, sourceId: id }
+        })
+      ).toBe(0)
+
+      // The request that held the lock ends; the queue tries again and the second attempt posts
+      release()
+      await holder
+      expect((await posting.post(input)).outcome).toBe(FinancePostingOutcome.POSTED)
+      // A redelivery finds it posted and writes nothing more
+      expect((await posting.post(input)).outcome).toBe(FinancePostingOutcome.REPLAYED)
+      expect(
+        await owner.journalEntry.count({
+          where: {
+            organizationId: ctx.orgA.id,
+            sourceId: id,
+            idempotencyKey: FinancePostingKey.ORDER_PAYMENT(id)
+          }
+        })
+      ).toBe(1)
+    }, 60_000)
   })
 
   describe('an order whose payment was refunded (HC-105, AUT-R2-010)', () => {

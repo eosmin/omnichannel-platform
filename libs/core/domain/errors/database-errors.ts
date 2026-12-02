@@ -33,6 +33,25 @@ export function isTransactionConflictError(error: unknown, depth = 0): boolean {
 // to come back after the same time.
 export const ApiLockTimeout = { MS: 5_000, SQL: '5s', RETRY_AFTER_SECONDS: 5 } as const
 
+// How long the transaction of a job (JobContext) waits for a lock before the database gives up with 55P03. Longer than the api's
+// (a job is retried by its queue and nobody waits for an answer), and under the 15 s of a tenant transaction, so the wait ends
+// before the transaction expires, for each wait: a job that waits for two locks one after the other can still run out of time between
+// them (P2028), which is not counted as a lock timeout (the effective value is clamped to the limit of each transaction, see JobContext). Set with
+// set_config(..., true) in the first statement of the transaction: transaction-local, so it is safe through PgBouncer. The env
+// JOB_LOCK_TIMEOUT_MS (MIN_MS..MAX_MS) replaces MS in the worker. It does not limit how long a job runs, only how long it waits.
+export const JobLockTimeout = {
+  // The name of the setting that carries it
+  SETTING: 'lock_timeout',
+  // The unit it is written in, for set_config
+  UNIT: 'ms',
+  MS: 10_000,
+  SQL: '10s',
+  MIN_MS: 1_000,
+  MAX_MS: 60_000,
+  // What a transaction keeps for its own work after a wait that used the whole lock timeout
+  MARGIN_MS: 1_000
+} as const
+
 // Whether a database error is the server giving up on a lock after `lock_timeout`. The error reaches
 // the code in more than one shape: from the driver as `{ code }`, and from Prisma as P2010 with the
 // driver error in `meta.driverAdapterError.cause.originalCode`. Looked for by walking the places the
