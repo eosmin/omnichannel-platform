@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { isoDateSchema, isoDateTimeSchema } from './calendar-schemas'
 import { CustomerLimits, DEFAULT_PHONE_REGION } from './customer-constants'
 import {
   ORDER_MAX_AMOUNT_CENTS,
@@ -68,7 +69,7 @@ export const recipientPhonesSchema = z
   })
 
 // 'YYYY-MM-DD', a calendar day in the timezone of the store; a past day is accepted (decision D18)
-export const scheduledDeliveryDateSchema = z.iso.date()
+export const scheduledDeliveryDateSchema = isoDateSchema
 
 // Where the agent takes the units of a line from (TDD_16 §4.1 rule 4). Omitted, the server plans it by the priority of
 // the warehouses. The server checks the choice (linked warehouses, sums, stock); the schema only refuses a shape that
@@ -236,7 +237,7 @@ export const changeOrderStatusSchema = z
     confirmedVia: z.enum(OrderConfirmationChannel).optional(),
     cancellationReason: freeText(OrderLimits.CANCELLATION_REASON_MAX_LENGTH).optional(),
     proofOfDeliveryMediaId: id.optional(),
-    deliveredAt: z.iso.datetime({ offset: true }).optional(),
+    deliveredAt: isoDateTimeSchema({ offset: true }).optional(),
     restock: z.boolean().optional(),
     // The "Notify customer" box of a delivered, shipped or cancelled status: left out, the `autoSend` of the template decides
     notifyCustomer: z.boolean().optional()

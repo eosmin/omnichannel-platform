@@ -24,6 +24,7 @@ import { JobNames, QueueNames } from '@platform/core/queues'
 import { ShipmentCancellation, ShippingService, VoidSettlements } from '@platform/core/shipping'
 import { StorageService } from '@platform/core/storage-module'
 import { CarrierRegistry } from '@platform/plugins/runtime'
+import { PickupBatchOutcomes } from '@platform/plugins/sdk'
 
 import {
   buildFakeCarrier,
@@ -770,32 +771,38 @@ describe('Shipments: the engine that makes guides (TDD_17 §4.5, §4.8)', () => 
       }
     })
 
-    it('does not trust a pickup batch whose entry is garbled: that shipment goes to review, the others are recorded', async () => {
-      const orders = await Promise.all([confirmed(), confirmed()])
-      const original = pickupBound.plugin.createShipmentsWithPickup?.bind(pickupBound.plugin)
-      Object.assign(pickupBound.plugin, {
-        createShipmentsWithPickup: async (...args: Parameters<NonNullable<typeof original>>) => {
-          const answer = await (original as NonNullable<typeof original>)(...args)
-          return { ...answer, shipments: [answer.shipments[0], null] }
+    it.each([
+      ['is garbled', null],
+      ['says its guide is unknown', { outcome: PickupBatchOutcomes.UNKNOWN }]
+    ])(
+      'sends to review the shipment of a pickup batch whose entry %s, and records the others',
+      async (_name, second) => {
+        const orders = await Promise.all([confirmed(), confirmed()])
+        const original = pickupBound.plugin.createShipmentsWithPickup?.bind(pickupBound.plugin)
+        Object.assign(pickupBound.plugin, {
+          createShipmentsWithPickup: async (...args: Parameters<NonNullable<typeof original>>) => {
+            const answer = await (original as NonNullable<typeof original>)(...args)
+            return { ...answer, shipments: [answer.shipments[0], second] }
+          }
+        })
+        try {
+          const outcomes = await service.createShipments(
+            ctx.storeA.id,
+            orders.map(order => ({ orderId: order.id, connectionId: c807Id })),
+            { actor: { type: 'user', id: ctx.adminA.id }, canOverridePrice: false },
+            id => app.get(CarrierRegistry, { strict: false }).find(id)
+          )
+          expect(outcomes[0]?.ok).toBe(true)
+          expect(outcomes[1]?.ok).toBe(false)
+          const [good] = await shipmentsOf(orders[0]?.id ?? '')
+          const [garbled] = await shipmentsOf(orders[1]?.id ?? '')
+          expect(good?.status).toBe(ShipmentStatus.LABEL_CREATED)
+          expect(garbled?.status).toBe(ShipmentStatus.REQUIRES_REVIEW)
+        } finally {
+          Object.assign(pickupBound.plugin, { createShipmentsWithPickup: original })
         }
-      })
-      try {
-        const outcomes = await service.createShipments(
-          ctx.storeA.id,
-          orders.map(order => ({ orderId: order.id, connectionId: c807Id })),
-          { actor: { type: 'user', id: ctx.adminA.id }, canOverridePrice: false },
-          id => app.get(CarrierRegistry, { strict: false }).find(id)
-        )
-        expect(outcomes[0]?.ok).toBe(true)
-        expect(outcomes[1]?.ok).toBe(false)
-        const [good] = await shipmentsOf(orders[0]?.id ?? '')
-        const [garbled] = await shipmentsOf(orders[1]?.id ?? '')
-        expect(good?.status).toBe(ShipmentStatus.LABEL_CREATED)
-        expect(garbled?.status).toBe(ShipmentStatus.REQUIRES_REVIEW)
-      } finally {
-        Object.assign(pickupBound.plugin, { createShipmentsWithPickup: original })
       }
-    })
+    )
 
     it('adds the shipping fee of a split cash-on-delivery order once, also inside one batch', async () => {
       const split = await confirmed({

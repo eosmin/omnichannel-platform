@@ -306,6 +306,89 @@ describe('C807: creating guides', () => {
     ).rejects.toBeInstanceOf(CarrierRejectedError)
   })
 
+  // A 200 with guides that cannot be told apart says guides exist: a refusal would let a retry make them again
+  const answerWith = (guias: readonly Record<string, unknown>[]): void => {
+    const answer = carrier.fetch
+    jest.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      return url.endsWith('set_registro')
+        ? Promise.resolve(new Response(JSON.stringify({ recolecta: '77', guias }), { status: 200 }))
+        : answer(input, init)
+    })
+  }
+  const two = () => batch([shipment({ reference: 'A-1' }), shipment({ reference: 'A-2' })])
+
+  it.each([
+    ['no order number', [{ guia: 'G-1', orden: null }, { guia: 'G-2' }]],
+    ['an empty one', [{ guia: 'G-1', orden: '' }]],
+    [
+      'another one',
+      [
+        { guia: 'G-1', orden: 'a-1' },
+        { guia: 'G-2', orden: 'a-2' }
+      ]
+    ]
+  ])('does not call refused an order when the guides carry %s', async (_name, guias) => {
+    answerWith(guias)
+    const result = await plugin.createShipmentsWithPickup(context, two())
+    expect(result.pickupRef).toBe('77')
+    expect(result.shipments.map(entry => entry.outcome)).toEqual([
+      PickupBatchOutcomes.UNKNOWN,
+      PickupBatchOutcomes.UNKNOWN
+    ])
+  })
+
+  it('keeps the guide it can tell apart and leaves unknown the order a stray guide may belong to', async () => {
+    answerWith([{ guia: 'G-1', orden: 'A-1' }, { guia: 'G-2' }])
+    const result = await plugin.createShipmentsWithPickup(context, two())
+    expect(result.shipments.map(entry => entry.outcome)).toEqual([
+      PickupBatchOutcomes.CREATED,
+      PickupBatchOutcomes.UNKNOWN
+    ])
+  })
+
+  it('records every order it can tell apart, whatever else the answer holds', async () => {
+    answerWith([{ guia: 'G-1', orden: 'A-1' }, { guia: 'G-2', orden: 'A-2' }, { guia: 'G-3' }])
+    const result = await plugin.createShipmentsWithPickup(context, two())
+    expect(result.shipments.map(entry => entry.outcome)).toEqual([
+      PickupBatchOutcomes.CREATED,
+      PickupBatchOutcomes.CREATED
+    ])
+  })
+
+  it('refuses the batch when the answer holds no guide', async () => {
+    answerWith([])
+    await expect(plugin.createShipmentsWithPickup(context, two())).rejects.toBeInstanceOf(
+      CarrierRejectedError
+    )
+  })
+
+  // The number is compared as it was sent (trimmed): a guide that matches is not a stray one
+  it('keeps refused an order left out when every guide matches an order that was sent', async () => {
+    answerWith([{ guia: 'G-1', orden: 'A-1' }])
+    const result = await plugin.createShipmentsWithPickup(
+      context,
+      batch([shipment({ reference: ' A-1 ' }), shipment({ reference: 'A-2' })])
+    )
+    expect(result.shipments.map(entry => entry.outcome)).toEqual([
+      PickupBatchOutcomes.CREATED,
+      PickupBatchOutcomes.REJECTED
+    ])
+  })
+
+  // An order that was never sent (the second of a repeated number) cannot own a stray guide
+  it('keeps refused the order it did not send', async () => {
+    answerWith([{ guia: 'G-1' }])
+    const result = await plugin.createShipmentsWithPickup(
+      context,
+      batch([shipment({ reference: 'A-1' }), shipment({ reference: 'A-1' })])
+    )
+    expect(result.shipments.map(entry => entry.outcome)).toEqual([
+      PickupBatchOutcomes.UNKNOWN,
+      PickupBatchOutcomes.REJECTED
+    ])
+  })
+
   it('takes the first guide of an order with several packages', async () => {
     const result = await plugin.createShipmentsWithPickup(
       context,

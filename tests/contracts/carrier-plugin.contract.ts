@@ -237,7 +237,7 @@ export function testCarrierPluginContract(
             expect(Object.values(PickupBatchOutcomes)).toContain(entry.outcome)
             if (entry.outcome === PickupBatchOutcomes.CREATED) {
               expect(entry.shipment.guideNumber.trim()).toBeTruthy()
-            } else {
+            } else if (entry.outcome === PickupBatchOutcomes.REJECTED) {
               expect(entry.message.trim()).not.toBe('')
             }
           }

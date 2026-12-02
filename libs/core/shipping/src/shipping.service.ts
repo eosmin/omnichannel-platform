@@ -1065,7 +1065,7 @@ export class ShippingService {
     let made = 0
     let inReview = 0
     for (const [position, entry] of written.entries()) {
-      // Each entry is read as what the plugin promised, and anything else is not trusted: a garbled entry may hide a guide
+      // Each entry is read as what the plugin promised. An `unknown` one, and anything else, goes to review: it may hide a guide
       const raw: unknown = answer.shipments[position]
       let outcome: ShipmentOutcome
       if (isCreatedEntry(raw)) {

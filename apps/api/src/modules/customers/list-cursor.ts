@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { isoDateTimeSchema } from '@platform/core/domain'
+
 // The position of a page in the list: the (createdAt, id) of the last row it returned. It holds
 // where to go on and not a row to look for, so a customer deleted or merged meanwhile does not
 // break the next page. Opaque to clients.
@@ -12,7 +14,7 @@ export function encodeCursor(row: ListCursor): string {
   return Buffer.from(JSON.stringify([row.createdAt.toISOString(), row.id])).toString('base64url')
 }
 
-const cursorParts = z.tuple([z.iso.datetime(), z.uuid()])
+const cursorParts = z.tuple([isoDateTimeSchema(), z.uuid()])
 
 export const cursorSchema = z.string().transform((text, ctx): ListCursor => {
   try {

@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { isoDateTimeSchema } from '@platform/core/domain'
+
 // The position of a page of the thread: the (createdAt, id) of the last message it returned. Opaque
 // to clients.
 export interface MessageCursor {
@@ -11,7 +13,7 @@ export function encodeMessageCursor(row: MessageCursor): string {
   return Buffer.from(JSON.stringify([row.createdAt.toISOString(), row.id])).toString('base64url')
 }
 
-const cursorParts = z.tuple([z.iso.datetime(), z.uuid()])
+const cursorParts = z.tuple([isoDateTimeSchema(), z.uuid()])
 
 // A cursor is about 90 characters; the cap keeps the decoding from running on whatever arrives
 const MAX_CURSOR_LENGTH = 256

@@ -15,7 +15,9 @@ import {
   PaginationLimits,
   recordOrderPaymentSchema,
   updateOrderSchema,
-  queryIntSchema
+  queryIntSchema,
+  isoDateSchema,
+  isoDateTimeSchema
 } from '@platform/core/domain'
 
 export const idSchema = lowercasedUuidSchema
@@ -51,8 +53,8 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 
 // The key is optional so a cursor issued before the sorts by total and by customer still reads
 const cursorParts = z.tuple([
-  z.iso.date().nullable(),
-  z.iso.datetime(),
+  isoDateSchema.nullable(),
+  isoDateTimeSchema(),
   lowercasedUuidSchema,
   z
     .union([
