@@ -264,6 +264,11 @@ export const MetricDefinitions: Record<MetricName, MetricDefinition> = {
     help: 'Jobs whose subject row was not found for the store of the job',
     labels: ['job']
   },
+  [MetricNames.WORKER_JOB_LOCK_TIMEOUT]: {
+    kind: 'counter',
+    help: 'Attempts of a job that the database ended because a lock was not granted in time (55P03); the queue retries them',
+    labels: ['queue', 'job']
+  },
   [MetricNames.EXPORT_FILE_DISCARD_FAILED]: {
     kind: 'counter',
     help: 'Files of an export that the bucket refused to delete; the row keeps the key until a sweep deletes the file',

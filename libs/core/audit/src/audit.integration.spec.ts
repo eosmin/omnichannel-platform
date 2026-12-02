@@ -7,6 +7,7 @@ import pg from 'pg'
 import { AuditAction } from '@platform/core/audit'
 import { DatabaseModule, PrismaService } from '@platform/core/database'
 import { connectionUrls } from '@platform/core/database-testing'
+import { ApiLockTimeout } from '@platform/core/errors'
 import { LoggerModule } from '@platform/core/logger'
 import { MetricsModule, OPEN_METRICS_ACCESS } from '@platform/core/metrics-module'
 
@@ -85,7 +86,7 @@ describe('the audit trail, against the database', () => {
       imports: [
         LoggerModule.forRoot({ level: 'fatal', pretty: false }),
         MetricsModule.forRoot(OPEN_METRICS_ACCESS),
-        DatabaseModule.forRoot({ databaseUrl: urls.app, poolSize: 4 }),
+        DatabaseModule.forRoot({ databaseUrl: urls.app, poolSize: 4 }, ApiLockTimeout.MS),
         AuditModule
       ],
       controllers: [ThingsController]

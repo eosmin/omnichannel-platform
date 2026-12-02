@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { databaseOptionsOf } from './database-options'
+import { ApiLockTimeout, JobLockTimeout } from '@platform/core/errors'
+
+import { databaseOptionsOf, jobLockTimeoutOf } from './database-options'
 
 const base = {
   databaseUrl: 'postgresql://app@db/platform',
@@ -45,5 +47,25 @@ describe('what the api and the worker give their database service', () => {
       /DatabaseModule\.forRoot\(\s*databaseOptionsOf\(\{[^}]*nodeEnv: env\.NODE_ENV/s
     )
     expect(source).not.toMatch(/verifySessionTimeZone/)
+  })
+})
+
+describe('how long a transaction of a job waits for a lock', () => {
+  it('is the default of the worker when nothing is configured, and the configured value when there is one', () => {
+    expect(jobLockTimeoutOf({ appRole: 'worker', configuredMs: undefined })).toBe(JobLockTimeout.MS)
+    expect(jobLockTimeoutOf({ appRole: 'worker', configuredMs: 20_000 })).toBe(20_000)
+  })
+
+  it('is the limit of the api role in the api, whatever the env says, so a listener is no looser than a request', () => {
+    expect(jobLockTimeoutOf({ appRole: 'api', configuredMs: 20_000 })).toBe(ApiLockTimeout.MS)
+    expect(jobLockTimeoutOf({ appRole: 'api', configuredMs: undefined })).toBe(ApiLockTimeout.MS)
+  })
+
+  it('keeps the SQL form of the default equal to its milliseconds, and between the limit of the api and the 15 s of a transaction', () => {
+    expect(JobLockTimeout.SQL).toBe(`${JobLockTimeout.MS / 1000}s`)
+    expect(JobLockTimeout.MS).toBeGreaterThan(ApiLockTimeout.MS)
+    expect(JobLockTimeout.MS).toBeLessThan(15_000)
+    expect(JobLockTimeout.MIN_MS).toBeLessThanOrEqual(JobLockTimeout.MS)
+    expect(JobLockTimeout.MS).toBeLessThanOrEqual(JobLockTimeout.MAX_MS)
   })
 })

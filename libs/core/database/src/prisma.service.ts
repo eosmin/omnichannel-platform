@@ -124,6 +124,12 @@ async function applyTenantContext(
   tx: Pick<PrismaTransaction, '$executeRaw'>,
   context: TenantContext
 ): Promise<void> {
+  if (context.lockTimeoutMs !== undefined) {
+    // The same statement: a round trip fewer through PgBouncer, and it is transaction-local like the rest. 0 would switch the limit off
+    const lockTimeout = `${Math.max(1, Math.floor(context.lockTimeoutMs))}ms`
+    await tx.$executeRaw`SELECT set_config('app.store_ids', ${context.storeIds.join(',')}, true), set_config('app.organization_ids', ${context.organizationIds.join(',')}, true), set_config('app.user_id', ${context.userId ?? ''}, true), set_config('lock_timeout', ${lockTimeout}, true)`
+    return
+  }
   await tx.$executeRaw`SELECT set_config('app.store_ids', ${context.storeIds.join(',')}, true), set_config('app.organization_ids', ${context.organizationIds.join(',')}, true), set_config('app.user_id', ${context.userId ?? ''}, true)`
 }
 
@@ -223,7 +229,7 @@ export async function inSavepoint<T>(
 // How many times the start asks for the zone of the session before it stops (see sessionZoneProblemOf)
 const SESSION_ZONE_ATTEMPTS = 3
 
-const TENANT_TRANSACTION: Required<TransactionOptions> = { maxWait: 5_000, timeout: 15_000 }
+export const TENANT_TRANSACTION: Required<TransactionOptions> = { maxWait: 5_000, timeout: 15_000 }
 
 // Its constructor takes plain options, which Nest cannot resolve as a token: register it with a
 // factory provider (useFactory), as the api and the worker modules do.

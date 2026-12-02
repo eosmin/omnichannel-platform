@@ -9,6 +9,7 @@ import {
   LOCAL_HOSTNAMES,
   nodeEnvSchema
 } from '@platform/core/env-rules'
+import { JobLockTimeout } from '@platform/core/errors'
 import { isBase64UrlOfBytes, PushLimits } from '@platform/core/notifications'
 
 import { dsrPublicFlowReady } from '../compliance/compliance-constants'
@@ -179,6 +180,15 @@ export const envSchema = z
     // The rate limits are per client IP, so a wrong value makes every client look like the proxy:
     // a deployed environment must say it (checked below), and the laptop default is applied after.
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
+
+    // How long the transaction of a job of the worker waits for a lock before it fails and its queue retries it (the api has its
+    // own, set on its role). Unset = JobLockTimeout.MS; the api ignores it.
+    JOB_LOCK_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(JobLockTimeout.MIN_MS)
+      .max(JobLockTimeout.MAX_MS)
+      .optional(),
 
     // Encryption at rest for ChannelConnection.credentials and ApiKey secrets (AES-256-GCM)
     CREDENTIALS_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/), // 32 bytes, hex
