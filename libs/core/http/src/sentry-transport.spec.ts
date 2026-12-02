@@ -277,7 +277,7 @@ describe('the text of an error', () => {
     expect(text(value)).not.toContain('eyJuIjoiQ0xJ')
   })
 
-  // Only the exact message of V8 about a single mark of punctuation is kept: whatever else follows a name is taken for its value
+  // A name is always followed by its value as far as this can tell, whatever stands before the name
   it.each([
     'unexpected token: CLIENTNAME',
     'Unexpected token: abc123CLIENTNAME',
@@ -286,16 +286,12 @@ describe('the text of an error', () => {
     'unexpected cookie: a=CLIENTNAME',
     'unexpected secret: CLIENTNAME',
     'unexpected api_key: CLIENTNAME',
-    'unexpected password: } in JSON at position 3 CLIENTNAME',
-    'Unexpected token: } in JSON at position 3 and CLIENTNAME',
-    'Unexpected token: }CLIENTNAME in JSON at position 3',
     'Unexpected token: } in JSON at position 3, password: CLIENTNAME'
   ])('takes the value out of "%s"', written => {
     expect(text(written)).not.toContain('CLIENTNAME')
   })
 
   it.each([
-    ['Unexpected token: } in JSON at position 3', 'Unexpected token: } in JSON at position 3'],
     ['GET "https://h.test/CLIENTNAME" failed', 'GET "[url]" failed'],
     ['GET "https://h.test/CLIENTNAME", then', 'GET "[url]", then'],
     ['GET "https://h.test/CLIENTNAME failed', 'GET "[url] failed'],
@@ -304,8 +300,16 @@ describe('the text of an error', () => {
     expect(text(written)).toBe(`${said} ${said}`)
   })
 
-  it('keeps the exception for the word token alone', () => {
-    expect(text('unexpected password: } in JSON at position 3')).toContain('password: [redacted]')
+  // What the parser of the runtime really says about a broken body: no name followed by a value, so it stays as it was
+  it.each(['', '{x', '{"a": }'])('keeps the message of JSON.parse about "%s"', input => {
+    let message = ''
+    try {
+      JSON.parse(input)
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).not.toBe('')
+    expect(text(message)).toBe(`${message} ${message}`)
   })
 
   it('keeps nothing past its first four thousand characters', () => {

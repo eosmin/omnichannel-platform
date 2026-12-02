@@ -228,7 +228,7 @@ const URL_IN_TEXT = /(["'`]?)\b[a-z][a-z0-9+.-]{0,20}:\/\/(\S+)/gi
 const CLOSING = /["'`][,.;:)\]}]{0,5}$/
 // A credential after its name, however it is quoted or spaced: what follows on that line goes with it
 const NAMED_SECRET =
-  /(?!(?<=unexpected )token: [{}[\]():;,<>] in JSON at position \d+(?![^\n]))(passw(?:or)?d|secret|token|authorization|api[-_]?key|cookie)["']?[ \t]{0,5}[:=].*/gi
+  /(passw(?:or)?d|secret|token|authorization|api[-_]?key|cookie)["']?[ \t]{0,5}[:=].*/gi
 
 // The text of an error stays (it is what says what broke), without urls, storage keys, secrets in paths or the row of a constraint
 function safeText(text: string): string {
