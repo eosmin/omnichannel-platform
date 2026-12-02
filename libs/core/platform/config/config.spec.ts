@@ -1058,6 +1058,10 @@ describe('JOB_LOCK_TIMEOUT_MS (how long the transaction of a job waits for a loc
     expect(parseEnv(validEnv).JOB_LOCK_TIMEOUT_MS).toBeUndefined()
   })
 
+  it('takes an empty value as unset, so a template that always exports it does not stop the start', () => {
+    expect(parseEnv({ ...validEnv, JOB_LOCK_TIMEOUT_MS: '' }).JOB_LOCK_TIMEOUT_MS).toBeUndefined()
+  })
+
   it.each([JobLockTimeout.MIN_MS, 20_000, JobLockTimeout.MAX_MS])('accepts %i ms', ms => {
     expect(parseEnv({ ...validEnv, JOB_LOCK_TIMEOUT_MS: String(ms) }).JOB_LOCK_TIMEOUT_MS).toBe(ms)
   })

@@ -266,7 +266,7 @@ export const MetricDefinitions: Record<MetricName, MetricDefinition> = {
   },
   [MetricNames.WORKER_JOB_LOCK_TIMEOUT]: {
     kind: 'counter',
-    help: 'Attempts of a job that the database ended because a lock was not granted in time (55P03); the queue retries them',
+    help: 'Attempts of a job that the database ended because a lock was not granted in time (55P03); the queue retries them while the job has attempts left',
     labels: ['queue', 'job']
   },
   [MetricNames.EXPORT_FILE_DISCARD_FAILED]: {

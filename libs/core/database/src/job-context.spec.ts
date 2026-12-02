@@ -123,7 +123,11 @@ describe('JobContext', () => {
     it('takes the value from JobLockTimeout and writes no literal of its own, in the class or in the statement that sets it', () => {
       for (const file of ['job-context.ts', 'prisma.service.ts']) {
         const source = readFileSync(join(__dirname, file), 'utf8')
-        expect(source).not.toMatch(/\b10_?000\b|'10s'|"10s"/)
+        const literals = source
+          .split('\n')
+          .filter(line => /lock/i.test(line) && !/^\s*(\/\/|\*|\/\*)/.test(line))
+          .filter(line => /\b\d{1,3}(_\d{3})+\b|\b\d{4,}\b|'\d+m?s'/.test(line))
+        expect(literals).toEqual([])
       }
     })
 
