@@ -57,7 +57,12 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
     const report = await eraser.run(ORGANIZATION)
     expect(report).toMatchObject({ erasedSellers: 1, erasedRows: 2, held: 0, failed: 0 })
     expect(log.mock.calls).toEqual([
-      [expect.objectContaining({ metadata: { sellers: 1, purchases: 2 } })]
+      [
+        expect.objectContaining({
+          organizationId: ORGANIZATION,
+          metadata: { sellers: 1, purchases: 2 }
+        })
+      ]
     ])
   })
 

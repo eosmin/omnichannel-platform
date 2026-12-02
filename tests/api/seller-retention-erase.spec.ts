@@ -930,17 +930,41 @@ describe('The erasure of a seller after the retention of their purchases', () =>
       action: AuditAction.DSR_SELLER_ERASED,
       resourceId: organizationId
     })
-    expect(entry?.metadata).toEqual({ sellers: 1, purchases: 1 })
+    expect(entry).toMatchObject({ organizationId, metadata: { sellers: 1, purchases: 1 } })
     expect(JSON.stringify([logged, report])).not.toMatch(/s[0-9a-f]{8}:[0-9a-f]{64}/u)
     // A second run erases nothing more, and the held one is still held
     expect(await eraser().run(organizationId)).toMatchObject({ erasedRows: 0, held: 1 })
   })
 
+  // As a report of an organization reads the audit: by its organization_id, which the policy of the table does not require
   const erasedEntries = (organizationId: string): Promise<{ metadata: unknown }[]> =>
     owner.auditLog.findMany({
-      where: { action: AuditAction.DSR_SELLER_ERASED, resourceId: organizationId },
+      where: { organizationId, action: AuditAction.DSR_SELLER_ERASED },
       select: { metadata: true }
     })
+
+  it('leaves one record per seller in the audit of the organization', async () => {
+    const organizationId = await freshOrganization()
+    const twice = hashOf()
+    await makeRow(twice, { organizationId })
+    await makeRow(twice, { organizationId })
+    await makeRow(hashOf(), { organizationId })
+
+    await eraser().run(organizationId)
+
+    const entries = await owner.auditLog.findMany({
+      where: { organizationId, action: AuditAction.DSR_SELLER_ERASED },
+      select: { storeId: true, userId: true, resourceId: true, metadata: true }
+    })
+    const system = { storeId: null, userId: null, resourceId: organizationId }
+    expect(entries).toHaveLength(2)
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        { ...system, metadata: { sellers: 1, purchases: 2 } },
+        { ...system, metadata: { sellers: 1, purchases: 1 } }
+      ])
+    )
+  })
 
   // A process that is killed runs no `finally`: the second erasure of the run never answers, so nothing after the first commit happens
   it('keeps the record of each erasure that committed when the process dies between two sellers, and a second run adds only the rest', async () => {
