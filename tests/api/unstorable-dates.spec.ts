@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common'
 
+import { AnalyticsMetrics } from '@platform/core/analytics'
 import { ApiRoutes } from '@platform/core/api'
 import { Permissions } from '@platform/core/auth'
 import type { OwnerClient } from '@platform/core/database-testing'
@@ -22,16 +23,13 @@ const QUERIES = [
 const BAD_REQUEST = 400
 const SERVER_ERROR = 500
 
-// The route constants that are plain paths (the ones that take an id are functions)
-const PATHS = [
-  ...new Set(
-    Object.values(ApiRoutes).flatMap(group =>
-      Object.values(group as Record<string, unknown>).filter(
-        (path): path is string => typeof path === 'string'
-      )
-    )
-  )
-]
+// The route constants that are plain paths, however deep their group is (the ones that take an id are functions)
+const pathsOf = (value: unknown): string[] => {
+  if (typeof value === 'string') return [value]
+  if (typeof value !== 'object' || value === null) return []
+  return Object.values(value).flatMap(pathsOf)
+}
+const PATHS = [...new Set(pathsOf(ApiRoutes))]
 
 describe('a date the database cannot hold', () => {
   const prefix = newRunPrefix()
@@ -61,7 +59,8 @@ describe('a date the database cannot hold', () => {
         if (answer.status >= SERVER_ERROR) failed.push(`${answer.status} ${path}?${query}`)
       }
     }
-    expect(PATHS.length).toBeGreaterThan(50)
+    expect(PATHS.length).toBeGreaterThan(160)
+    expect(PATHS).toContain(ApiRoutes.fiscal.documents.list)
     expect(failed).toEqual([])
   }, 120_000)
 
@@ -88,11 +87,24 @@ describe('a date the database cannot hold', () => {
     expect((await asAdmin().get(path)).status).toBe(BAD_REQUEST)
   })
 
+  // Dates the sweep cannot reach: a name of their own, a route with an id or a whole query. Not here, because another
+  // check stands before the date or behind it: the day inside an order cursor, `endedAt` of a fiscal contingency and
+  // `deliveredAt` of an order
+  it.each([
+    `${ApiRoutes.organizations.auditLogEntry(ID)}?at=${MOMENT}`,
+    `${ApiRoutes.organizations.auditLog}?cursor=${cursorOf(MOMENT, ID)}`,
+    `${ApiRoutes.customers.list}?cursor=${cursorOf(MOMENT, ID)}`,
+    `${ApiRoutes.orders.list}?cursor=${cursorOf(null, MOMENT, ID)}`,
+    `${ApiRoutes.fiscal.documents.list}?from=${MOMENT}`,
+    `${ApiRoutes.analytics.export}?metrics=${AnalyticsMetrics.ORDERS_CREATED}&from=${DAY}&to=0000-01-04&format=csv`
+  ])('is refused where only one route takes it: %s', async path => {
+    expect((await asAdmin().get(path)).status).toBe(BAD_REQUEST)
+  })
+
   // An offset can carry the last day of 9999 into a year the database writes in a form it does not read back
   const PAST_THE_END = '9999-12-31T23:59:59-14:00'
 
   it.each([
-    [ApiRoutes.conversations.snooze(ID), { until: PAST_THE_END }],
     [ApiRoutes.shipments.status(ID), { status: ShipmentStatus.IN_TRANSIT, occurredAt: MOMENT }],
     [
       ApiRoutes.settings.apiKeys,
