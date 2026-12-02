@@ -1,5 +1,6 @@
 // What CI would fail on, for the projects that the branch touches (pre-push hook). No Docker, no
-// database. A push that only changes docs/ is not checked, except for the validators that read the plan.
+// database. A push that only changes docs/ is not checked, except for the validators that read the plan
+// and the checks of paths and text (stray files, public text).
 // Usage: tsx scripts/validate-affected.ts [--since <sha>] [--full]
 //   --full: also run the unit tests (`nx affected --targets=test`), which the hook leaves to CI (required
 //   check `unit-tests`, with the coverage thresholds).

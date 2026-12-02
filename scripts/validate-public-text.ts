@@ -1,7 +1,7 @@
 // Fails when a file of the repository (tracked or about to be) refers to the private notes of the owner
 // or to a home directory. The repository is public. Usage: tsx scripts/validate-public-text.ts
 import { execFileSync } from 'node:child_process'
-import { lstatSync, readFileSync } from 'node:fs'
+import { lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { exit } from 'node:process'
 
 import { checkPublicText } from './lib/public-text'
@@ -16,14 +16,13 @@ const git = (args: string[]): string[] =>
     .split('\0')
     .filter(file => file !== '')
 
-// A link or a submodule has no text of its own, and a file deleted but not staged cannot be read
-const files = [...new Set(git(['--cached', '--others', '--exclude-standard']))]
-  .filter(file => lstatSync(file, { throwIfNoEntry: false })?.isFile() === true)
-  .map(file => {
-    const content = readFileSync(file)
-    // A binary file is checked by its name only
-    return { file, text: content.includes(0) ? '' : content.toString('utf8') }
-  })
+// A link is committed as the path it points to. A submodule has no text of its own, and a file deleted
+// but not staged cannot be read. A binary file is read too: one NUL byte must not hide the rest
+const files = [...new Set(git(['--cached', '--others', '--exclude-standard']))].flatMap(file => {
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (stat?.isSymbolicLink() === true) return [{ file, text: readlinkSync(file) }]
+  return stat?.isFile() === true ? [{ file, text: readFileSync(file, 'utf8') }] : []
+})
 
 const { findings, staleExceptions } = checkPublicText(files, PUBLIC_TEXT_EXCEPTIONS)
 if (findings.length > 0) {

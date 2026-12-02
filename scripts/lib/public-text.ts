@@ -7,13 +7,24 @@ export const PRIVATE_REFERENCE_PATTERNS: readonly { name: string; pattern: RegEx
   { name: 'private notes folder', pattern: /~[/]qa[-][\w.-]*/gi },
   { name: 'private notes folder', pattern: /\bQA[ ]folder\b/gi },
   // A batch of a private triage, in a note or in the name of a branch
-  { name: 'private triage batch', pattern: /\bLOTE[-]\d+|\bfix[/][\w-]*lote\d[\w-]*/g },
+  { name: 'private triage batch', pattern: /\bLOTE[-][1-9]\d?\b|\bfix[/][\w-]*lote\d[\w-]*/g },
   // The id of a session of a private tool, as it is written beside the word
   { name: 'private session id', pattern: /(?<=\bsessions?\b[^[\]\n]{0,20})\[[0-9a-f]{6}\]/gi },
+  // A Windows home, also as Linux mounts it, and a macOS one: whatever comes before it
   {
     name: 'home directory path',
     pattern:
-      /(?<![\w.-])(?:[A-Za-z]:[\\/]{1,2}Users[\\/]{1,2}|[/](?:Users|home)[/])[A-Za-z][\w.-]*/g
+      /(?:\b[a-z]:[\\/]{1,2}users[\\/]{1,2}|\/mnt\/[a-z]\/users\/)[\p{L}\p{N}_][\p{L}\p{N}_.-]*/giu
+  },
+  {
+    name: 'home directory path',
+    pattern: /(?<![:/\\]|\/mnt\/[a-z])\/Users\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
+  },
+  // `/home/` is also a route of a web page, and `node` and `runner` are users of containers
+  {
+    name: 'home directory path',
+    pattern:
+      /(?<![\w.-])\/home\/(?!(?:node|runner)(?![\p{L}\p{N}_.-]))[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
   }
 ]
 

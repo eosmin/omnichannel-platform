@@ -16,6 +16,11 @@ describe('findPrivateReferences', () => {
     ['a batch of a private triage', join('see LO', 'TE-12')],
     ['a branch named after a batch', join('PR of branch `fix/web-lo', 'te4-small`')],
     ['the id of a private session', join('relayed by session [a1b', '2c3]')],
+    ['a home path after a compiler flag', join('-I/Us', 'ers/someone/include')],
+    ['a home path after an escaped line break', join('x\\n/Us', 'ers/someone/x')],
+    ['a Windows home seen from Linux', join('/mnt/c/Us', 'ers/someone/x')],
+    ['a Windows home path in lower case', join('c:\\us', 'ers\\someone\\x')],
+    ['a home path of a name with an accent', join('/Us', 'ers/Álvaro/x')],
     ['a macOS home path', `${HOME}/code/x.ts`],
     ['a Linux home path', join('/ho', 'me/someone/x')],
     ['a Windows home path', join('C:\\Us', 'ers\\someone\\x')],
@@ -31,6 +36,8 @@ describe('findPrivateReferences', () => {
     "the owner's notes",
     'GET https://example.com/home/page',
     "router.push('/home')",
+    'WORKDIR /home/node/app and /home/runner/work',
+    'the lot number LOTE-001 of a batch',
     'the `~/.claude` directory',
     'QA round 2 found it (UTF-8, SHA-256, AES-256, CRC-32)',
     'HC-101, TRX-90210, REG-889900, Step 7.3, S18 PR 4, F6-3, PR C2b',
@@ -44,6 +51,11 @@ describe('findPrivateReferences', () => {
   it('refuses a private reference in a new migration', () => {
     const file = 'libs/core/database/prisma/migrations/99990101000000_fake/migration.sql'
     expect(findPrivateReferences(file, `-- see ${FOLDER}`)).toHaveLength(1)
+  })
+
+  it('takes the whole name, so that an exception cannot cover a longer one', () => {
+    const [found] = findPrivateReferences('a.md', `${HOME}é/x`)
+    expect(found?.match).toBe(`${HOME}é`)
   })
 
   it('looks at the name of the file too', () => {
