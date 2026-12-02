@@ -1,0 +1,84 @@
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+// apt takes a .deb already in its archives folder when the SIZE matches, without reading it: the CI
+// restores that folder from a cache, so this script is what stands between the cache and `sudo apt-get install`
+const SCRIPT = resolve(__dirname, '../ci-verify-apt-archives.sh')
+const NAME = 'ffmpeg_7%3a8.0.1-3ubuntu2_amd64.deb'
+const BYTES = 'the real package'
+
+const digest = (algorithm: string, text: string): string =>
+  createHash(algorithm).update(text).digest('hex')
+
+const line = (name: string, hash: string): string =>
+  `'http://mirror.invalid/pool/${name}' ${name} ${BYTES.length} ${hash}`
+
+describe('ci-verify-apt-archives.sh', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'apt-archives-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const run = (indexLines: string[]): string => {
+    const index = join(dir, 'uris.txt')
+    writeFileSync(index, `${indexLines.join('\n')}\n`)
+    return execFileSync('bash', [SCRIPT, index, dir], { encoding: 'utf8' })
+  }
+  const put = (name: string, content: string): string => {
+    const file = join(dir, name)
+    writeFileSync(file, content)
+    return file
+  }
+
+  it.each(['sha256', 'sha512'])('keeps a package whose %s is the one of the index', algorithm => {
+    const file = put(NAME, BYTES)
+
+    const out = run([line(NAME, `${algorithm.toUpperCase()}:${digest(algorithm, BYTES)}`)])
+
+    expect(readFileSync(file, 'utf8')).toBe(BYTES)
+    expect(out).toContain('1 reused, 0 discarded')
+  })
+
+  it('discards a package with the same size and different bytes', () => {
+    const file = put(NAME, BYTES.replace('real', 'evil'))
+
+    const out = run([line(NAME, `SHA256:${digest('sha256', BYTES)}`)])
+
+    expect(existsSync(file)).toBe(false)
+    expect(out).toContain('0 reused, 1 discarded')
+  })
+
+  it('discards a package the index does not name', () => {
+    const file = put('old_1.0_amd64.deb', BYTES)
+
+    run([line(NAME, `SHA256:${digest('sha256', BYTES)}`)])
+
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it.each(['MD5Sum', 'SHA1', ''])('discards a package the index only vouches with "%s"', kind => {
+    const file = put(NAME, BYTES)
+
+    run([
+      line(NAME, kind === '' ? '' : `${kind}:${digest(kind === 'SHA1' ? 'sha1' : 'md5', BYTES)}`)
+    ])
+
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('fails with an index that lists nothing, so that an apt change is not silent', () => {
+    put(NAME, BYTES)
+
+    expect(() => run([])).toThrow()
+  })
+
+  it('does nothing with an empty folder', () => {
+    expect(run([line(NAME, `SHA256:${digest('sha256', BYTES)}`)])).toContain(
+      '0 reused, 0 discarded'
+    )
+  })
+})
