@@ -12,7 +12,7 @@ import { scrubDatabaseErrors, scrubRowText } from './scrub-database-error'
 const EMAIL = 'ana.perez@example.com'
 const ROW = `Failing row contains (6f9c443a, 672b5bdb, https://pii.example/${EMAIL}, {order.created}, \\x01020304, active, 0)`
 
-function capture(): { lines: () => string[]; logger: ReturnType<typeof pino> } {
+function capture() {
   const chunks: string[] = []
   const stream = new Writable({
     write(chunk: Buffer, _encoding, done) {

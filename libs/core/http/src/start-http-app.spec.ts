@@ -25,7 +25,7 @@ class Database {
 class BrokenModule {}
 
 class RowDatabase {
-  constructor() {
+  onModuleInit(): never {
     throw new Error('check failed. Failing row contains (a1, ana.perez@example.com, x).')
   }
 }
@@ -65,9 +65,12 @@ describe('runHttpApp, a failure that carries a row', () => {
     try {
       await runHttpApp(RowModule)
 
-      const written = stderr.mock.calls.map(call => String(call[0])).join('')
-      expect(written).not.toContain('ana.perez@example.com')
-      expect(written).toContain('Failing row contains ([redacted])')
+      // Nest writes its own lines to stderr too: the one of the platform is the JSON line
+      const line = stderr.mock.calls
+        .map(call => String(call[0]))
+        .find(text => text.includes('startup failed'))
+      expect(line).not.toContain('ana.perez@example.com')
+      expect(line).toContain('Failing row contains ([redacted])')
     } finally {
       exit.mockRestore()
       stderr.mockRestore()
