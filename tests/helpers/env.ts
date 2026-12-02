@@ -50,3 +50,7 @@ export async function withToyChannel<T>(build: () => Promise<T>): Promise<T> {
 export function setEnvOfSuite(variables: Record<string, string>): void {
   Object.assign(process.env, variables)
 }
+
+export function unsetEnvOfSuite(name: string): void {
+  delete process.env[name]
+}

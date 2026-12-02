@@ -101,3 +101,31 @@ describe('The pages of organizations of the sealed sweep', () => {
     }
   )
 })
+
+describe('The audit of a sweep that stops part way', () => {
+  it.each(['credentials', 'fiscal'] as const)(
+    'waits for the writes already queued when the %s throw',
+    async kind => {
+      let drained = 0
+      const service = { run: () => Promise.reject(new Error('stopped')) }
+      const ports = sweepPorts({
+        audit: {
+          failedWrites: 0,
+          drain: () => {
+            drained += 1
+            return Promise.resolve()
+          }
+        },
+        jobContext: {},
+        credentials: service,
+        fiscal: service
+      } as unknown as Parameters<typeof sweepPorts>[0])
+
+      await expect(
+        kind === 'credentials' ? ports.credentials('org', false) : ports.fiscal('org')
+      ).rejects.toThrow('stopped')
+
+      expect(drained).toBe(1)
+    }
+  )
+})

@@ -57,35 +57,41 @@ export function sweepPorts(deps: SweepDependencies): SweepPorts {
         if (page.length < pageSize) return
       }
     },
-    // Counted apart from the pages, so that a run that skipped one cannot answer success
+    // Counted apart from the pages, to notice a run that skipped one (numbers, not ids: see the runbook)
     organizationCount: () => prisma.client.organization.count(),
     organizationExists: async organizationId =>
       (await prisma.client.organization.findUnique({
         where: { id: organizationId },
         select: { id: true }
       })) !== null,
+    // The drain is in a `finally`: an organization that stops part way has sealed values whose entries are still queued
     credentials: async (organizationId, rotate) => {
-      const report = await credentials.run(
-        organizationId,
-        unit(organizationId, {
-          maxWait: CredentialsReseal.CONTEXT_MAX_WAIT_MS,
-          timeout: CredentialsReseal.CONTEXT_TIMEOUT_MS
-        }),
-        { bindingOnly: !rotate }
-      )
-      await audit.drain()
-      return { ...report, masked: 0, maskFailed: {} }
+      try {
+        const report = await credentials.run(
+          organizationId,
+          unit(organizationId, {
+            maxWait: CredentialsReseal.CONTEXT_MAX_WAIT_MS,
+            timeout: CredentialsReseal.CONTEXT_TIMEOUT_MS
+          }),
+          { bindingOnly: !rotate }
+        )
+        return { ...report, masked: 0, maskFailed: {} }
+      } finally {
+        await audit.drain()
+      }
     },
     fiscal: async organizationId => {
-      const report = await fiscal.run(
-        organizationId,
-        unit(organizationId, {
-          maxWait: FiscalLimits.CONTEXT_MAX_WAIT_MS,
-          timeout: FiscalLimits.CONTEXT_TIMEOUT_MS
-        })
-      )
-      await audit.drain()
-      return report
+      try {
+        return await fiscal.run(
+          organizationId,
+          unit(organizationId, {
+            maxWait: FiscalLimits.CONTEXT_MAX_WAIT_MS,
+            timeout: FiscalLimits.CONTEXT_TIMEOUT_MS
+          })
+        )
+      } finally {
+        await audit.drain()
+      }
     }
   }
 }

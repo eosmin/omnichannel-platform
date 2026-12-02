@@ -139,10 +139,16 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
   }
   // The count of what is left sees the format, not the key: after a rotation, an organization nobody visited would still be under the previous one
   if (given === 'all') {
-    const expected = await ports.organizationCount()
-    if (swept < expected) {
-      ports.write(`${swept} of ${expected} organizations were swept: run again`)
-      exit = worst(exit, 1)
+    try {
+      const expected = await ports.organizationCount()
+      if (swept < expected) {
+        ports.write(`${swept} of ${expected} organizations were swept: run again`)
+        exit = worst(exit, 1)
+      }
+    } catch (error) {
+      // Values may be sealed by now: what follows must still be said
+      ports.write(`the organizations could not be counted: ${describeFailure(error)}`)
+      exit = 2
     }
   }
   const lost = ports.auditLost()

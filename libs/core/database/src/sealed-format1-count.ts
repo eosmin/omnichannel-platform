@@ -108,9 +108,6 @@ export function hiddenRowsStatement(tables: readonly string[]): string {
     ORDER BY t.name`
 }
 
-// The count, or an error when a zero could be a row that is hidden. The check goes before AND after the count, in its transaction: the locks that
-// the SELECTs hold keep row security and the policies of those tables as they were counted (the check after), but they do not hold the role, whose
-// attributes and memberships can change under it (the check before)
 // Throws when row level security may hide a row of one of those tables from the role of this connection
 export async function requireEveryRow(
   db: Queryable,
@@ -126,6 +123,9 @@ export async function requireEveryRow(
   }
 }
 
+// The count, or an error when a zero could be a row that is hidden. The check goes before AND after the count, in its transaction: the locks that
+// the SELECTs hold keep row security and the policies of those tables as they were counted (the check after), but they do not hold the role, whose
+// attributes and memberships can change under it (the check before)
 export async function countSeeingEveryRow(
   db: Queryable,
   columns: readonly SealedColumn[] = SEALED_FORMAT1_COLUMNS

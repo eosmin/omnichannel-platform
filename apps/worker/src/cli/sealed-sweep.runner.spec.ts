@@ -140,6 +140,19 @@ describe('The run of the sealed sweep', () => {
     expect(p.lines.join('\n')).toContain('1 of 2 organizations were swept')
   })
 
+  it('still says what was lost and counts what is left when the organizations cannot be counted, and answers 2', async () => {
+    const p = ports({
+      organizationCount: () => Promise.reject(new Error('gone')),
+      auditLost: () => 1
+    })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(2)
+
+    expect(p.lines.join('\n')).toContain('the organizations could not be counted')
+    expect(p.lines.join('\n')).toContain('1 audit entries could not be written')
+    expect(p.calls).toContain('verdict')
+  })
+
   it('sweeps only the organizations it was given', async () => {
     const p = ports()
 
