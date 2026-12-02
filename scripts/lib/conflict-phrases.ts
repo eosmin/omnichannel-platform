@@ -113,3 +113,20 @@ function bareProblems({ sources, bareDebt }: ConflictCheckInput): string[] {
 export function findConflictPhraseProblems(input: ConflictCheckInput): string[] {
   return [...kindProblems(input), ...findUnlistedKindSenders(input.sources), ...bareProblems(input)]
 }
+
+export interface ConflictDebt {
+  kinds: readonly string[]
+  bare: Record<string, number>
+}
+
+// What `next` owes that `previous` did not: the lists only shrink, and a paid entry buys no new one
+export function findDebtGrowth(previous: ConflictDebt, next: ConflictDebt): string[] {
+  const owed = new Set(previous.kinds)
+  return [
+    ...next.kinds.filter(kind => !owed.has(kind)),
+    ...Object.entries(next.bare).flatMap(([file, count]) => {
+      const before = previous.bare[file] ?? 0
+      return count > before ? [`${file}: ${before} -> ${count}`] : []
+    })
+  ]
+}

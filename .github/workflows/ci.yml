@@ -95,7 +95,7 @@ jobs:
       - run: pnpm validate:stray-files
       # The repository is public: no private notes folder, private triage batch, private session id or home directory path
       - run: pnpm validate:public-text
-      - run: pnpm validate:translations
+      - run: pnpm validate:translations --require-main
       - run: pnpm validate:env
       - run: pnpm validate:isolation
       - run: pnpm validate:rls

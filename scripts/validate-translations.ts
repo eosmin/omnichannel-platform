@@ -1,20 +1,20 @@
 // Fails when a supported locale lacks a key of the source locale, or the source lacks a key that
 // the constants imply (enum values, error codes, notification types).
-// Usage: tsx scripts/validate-translations.ts
-import { execFileSync } from 'node:child_process'
+// It also fails on a conflict of the api the web has no phrase for. Usage: tsx scripts/validate-translations.ts [--require-main]
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { exit } from 'node:process'
+import { argv, exit } from 'node:process'
 
 import * as domain from '@platform/core/domain'
 import { generatedI18nKeys, SOURCE_LOCALE, SUPPORTED_LOCALES } from '@platform/core/i18n'
 
+import { CONFLICT_PHRASE_GROUPS, NOT_FOR_THE_WEB } from './conflict-phrase-debt'
 import {
-  BARE_CONFLICT_DEBT,
-  CONFLICT_KIND_DEBT,
-  CONFLICT_PHRASE_GROUPS,
-  NOT_FOR_THE_WEB
-} from './conflict-phrase-debt'
-import { findConflictPhraseProblems, type SourceFile } from './lib/conflict-phrases'
+  type ConflictDebt,
+  findConflictPhraseProblems,
+  findDebtGrowth,
+  type SourceFile
+} from './lib/conflict-phrases'
 import { findMissingTranslations, flattenKeys, type LocaleKeys } from './lib/translations'
 
 const MESSAGES_DIR = 'apps/web/messages'
@@ -87,6 +87,36 @@ function apiSources(): SourceFile[] {
     .map(file => ({ file, text: readFileSync(file, 'utf8') }))
 }
 
+const DEBT_FILE = 'scripts/conflict-phrase-debt.json'
+
+// The lists cannot be raised to make the check pass: they are compared with the ones of main. With --require-main
+// (CI) a missing ref fails, because skipping the comparison would let a pull request raise its own limit
+function debtOfMain(): ConflictDebt | undefined {
+  const ref = ['origin/main', 'main'].find(
+    candidate => spawnSync('git', ['rev-parse', '--verify', '--quiet', candidate]).status === 0
+  )
+  const base =
+    ref === undefined
+      ? undefined
+      : spawnSync('git', ['merge-base', ref, 'HEAD'], { encoding: 'utf8' })
+  if (base === undefined || base.status !== 0) {
+    if (argv.includes('--require-main')) {
+      console.error('cannot find main to compare the conflict debt with (fetch-depth 0?)')
+      exit(1)
+    }
+    return undefined
+  }
+  const shown = spawnSync('git', ['show', `${base.stdout.trim()}:${DEBT_FILE}`], {
+    encoding: 'utf8'
+  })
+  // The commit that creates the lists has nothing to compare with
+  return shown.status === 0 ? (JSON.parse(shown.stdout) as ConflictDebt) : undefined
+}
+
+const debt = JSON.parse(readFileSync(DEBT_FILE, 'utf8')) as ConflictDebt
+const previousDebt = debtOfMain()
+const grown = previousDebt === undefined ? [] : findDebtGrowth(previousDebt, debt)
+
 const locales = SUPPORTED_LOCALES.map(load)
 const source = locales.find(({ locale }) => locale === SOURCE_LOCALE) ?? load(SOURCE_LOCALE)
 
@@ -100,9 +130,9 @@ const conflictProblems = findConflictPhraseProblems({
   kinds: conflictKinds(),
   groups: CONFLICT_PHRASE_GROUPS,
   messages: Object.fromEntries(locales.map(({ locale, keys }) => [locale, keys])),
-  kindDebt: CONFLICT_KIND_DEBT,
+  kindDebt: debt.kinds,
   sources: apiSources(),
-  bareDebt: BARE_CONFLICT_DEBT
+  bareDebt: debt.bare
 })
 
 for (const { locale, missing } of problems) {
@@ -111,5 +141,8 @@ for (const { locale, missing } of problems) {
 if (conflictProblems.length > 0) {
   console.error(`conflicts without a phrase:\n  ${conflictProblems.join('\n  ')}`)
 }
-if (problems.length > 0 || conflictProblems.length > 0) exit(1)
+if (grown.length > 0) {
+  console.error(`${DEBT_FILE} owes more than on main; it can only shrink:\n  ${grown.join('\n  ')}`)
+}
+if (problems.length > 0 || conflictProblems.length > 0 || grown.length > 0) exit(1)
 console.log(`translations complete for ${SUPPORTED_LOCALES.join(', ')}`)

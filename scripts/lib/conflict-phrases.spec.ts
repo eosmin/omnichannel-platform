@@ -2,6 +2,7 @@ import {
   type ConflictCheckInput,
   countBareConflicts,
   findConflictPhraseProblems,
+  findDebtGrowth,
   findUnlistedKindSenders
 } from './conflict-phrases'
 
@@ -144,5 +145,31 @@ describe('findUnlistedKindSenders', () => {
   it('accepts a constant of kinds and a variable', () => {
     const text = 'x({ conflict: AConflicts.TAKEN }); y({ conflict: kind })'
     expect(findUnlistedKindSenders([{ file: 'a.ts', text }])).toEqual([])
+  })
+})
+
+describe('findDebtGrowth', () => {
+  const main = { kinds: ['AConflicts.old'], bare: { 'a.ts': 2 } }
+
+  it('lets the debt stay as it is or go down', () => {
+    expect(findDebtGrowth(main, main)).toEqual([])
+    expect(findDebtGrowth(main, { kinds: [], bare: { 'a.ts': 1 } })).toEqual([])
+    expect(findDebtGrowth(main, { kinds: [], bare: {} })).toEqual([])
+  })
+
+  it('refuses a kind, a file or a count that main does not have', () => {
+    expect(
+      findDebtGrowth(main, {
+        kinds: ['AConflicts.old', 'AConflicts.new'],
+        bare: { 'a.ts': 3, 'b.ts': 1 }
+      })
+    ).toEqual(['AConflicts.new', 'a.ts: 2 -> 3', 'b.ts: 0 -> 1'])
+  })
+
+  it('does not let one entry that went pay for another that came', () => {
+    expect(findDebtGrowth(main, { kinds: ['AConflicts.new'], bare: { 'b.ts': 1 } })).toEqual([
+      'AConflicts.new',
+      'b.ts: 0 -> 1'
+    ])
   })
 })
