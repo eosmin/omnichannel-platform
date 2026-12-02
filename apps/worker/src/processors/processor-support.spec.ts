@@ -129,6 +129,19 @@ describe('ProcessorSupport', () => {
       )
     })
 
+    it('keeps the row of a failed constraint out of the dead-letter job', async () => {
+      const { support, deadLetterAdd } = build()
+      const job = { ...jobOf(3, 3), name: JobNames.TRIGGER_WEBHOOK } as unknown as Job
+      const message = 'check failed. Failing row contains (a1, ana.perez@example.com, x).'
+
+      await support.failedAttempt(QueueNames.WEBHOOKS, job, new Error(message))
+
+      expect(deadLetterAdd).toHaveBeenCalledWith(
+        JobNames.EXHAUSTED,
+        expect.objectContaining({ error: 'check failed. Failing row contains ([redacted])' })
+      )
+    })
+
     it.each([
       ['a payload past the limit of its queue', 'the job payload is larger than its queue allows'],
       ['a payload that is not its job type', 'the webhook job does not fit its schema']
