@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { JobLockTimeout } from '@platform/core/errors'
+import { ApiPoolConnectTimeout, JobLockTimeout } from '@platform/core/errors'
 
 import { parseEnv } from './env-schema'
 
@@ -41,6 +41,34 @@ describe('parseEnv', () => {
     expect(env.PORT).toBe(9090)
     expect(env.S3_FORCE_PATH_STYLE).toBe(true)
     expect(env.BULL_BOARD_ENABLED).toBe(false)
+  })
+
+  describe('DATABASE_POOL_CONNECT_TIMEOUT_MS, how long the api waits for a connection of the pool', () => {
+    it('is the wait of a tenant transaction by default, and a blank variable is the same as none', () => {
+      expect(parseEnv(validEnv).DATABASE_POOL_CONNECT_TIMEOUT_MS).toBe(
+        ApiPoolConnectTimeout.DEFAULT_MS
+      )
+      expect(
+        parseEnv({ ...validEnv, DATABASE_POOL_CONNECT_TIMEOUT_MS: '' })
+          .DATABASE_POOL_CONNECT_TIMEOUT_MS
+      ).toBe(ApiPoolConnectTimeout.DEFAULT_MS)
+    })
+
+    it('takes a number of milliseconds inside the bounds', () => {
+      for (const ms of [ApiPoolConnectTimeout.MIN_MS, 8_000, ApiPoolConnectTimeout.MAX_MS]) {
+        expect(
+          parseEnv({ ...validEnv, DATABASE_POOL_CONNECT_TIMEOUT_MS: String(ms) })
+            .DATABASE_POOL_CONNECT_TIMEOUT_MS
+        ).toBe(ms)
+      }
+    })
+
+    it.each(['0', '1000', String(ApiPoolConnectTimeout.MIN_MS - 1), '60001', '5.5', 'soon'])(
+      'refuses %s: under the wait of a tenant transaction, above the bound, or not a whole number',
+      value => {
+        expect(() => parseEnv({ ...validEnv, DATABASE_POOL_CONNECT_TIMEOUT_MS: value })).toThrow()
+      }
+    )
   })
 
   describe('E2E_USER_RATE_LIMIT, the budget per person raised for the e2e suite', () => {

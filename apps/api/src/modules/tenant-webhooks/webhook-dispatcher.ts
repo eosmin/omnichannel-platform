@@ -29,7 +29,11 @@ import {
   type WebhookEvent,
   WebhookStatus
 } from '@platform/core/domain'
-import { isLockTimeoutError, isTransactionWaitError } from '@platform/core/errors'
+import {
+  isLockTimeoutError,
+  isPoolConnectTimeoutError,
+  isTransactionWaitError
+} from '@platform/core/errors'
 import { MetricNames } from '@platform/core/metrics'
 import { getMetricToken } from '@platform/core/metrics-module'
 import {
@@ -298,7 +302,7 @@ interface Reads {
 
 // The database asking for a pause: a lock that timed out, or a pool with no connection free in time
 const isTransient = (error: unknown): boolean =>
-  isLockTimeoutError(error) || isTransactionWaitError(error)
+  isLockTimeoutError(error) || isTransactionWaitError(error) || isPoolConnectTimeoutError(error)
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
