@@ -5,7 +5,8 @@ import {
   PaginationLimits,
   ShipmentStatus,
   uuidSchema,
-  queryIntSchema
+  queryIntSchema,
+  isoDateTimeSchema
 } from '@platform/core/domain'
 
 import { cursorSchema } from '../customers/list-cursor'
@@ -41,8 +42,8 @@ export const listShipmentsQuerySchema = z
     connectionId: uuidSchema.optional(),
     orderId: uuidSchema.optional(),
     orderIds: idList.optional(),
-    from: z.iso.datetime().optional(),
-    to: z.iso.datetime().optional()
+    from: isoDateTimeSchema().optional(),
+    to: isoDateTimeSchema().optional()
   })
   .refine(query => query.orderId === undefined || query.orderIds === undefined, {
     message: 'name one order or a list of orders, not both'

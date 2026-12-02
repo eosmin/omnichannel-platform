@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { isoDateSchema } from '../calendar-schemas'
+
 import { ReportFrequency } from './analytics-constants'
 import {
   AnalyticsFileFormats,
@@ -11,7 +13,7 @@ import { isTimeZone } from './report-schedule'
 
 const DAY_MS = 86_400_000
 
-const calendarDay = z.iso.date()
+const calendarDay = isoDateSchema
 
 const metricList = z
   .array(z.enum(ReportMetrics as [ReportMetric, ...ReportMetric[]]))

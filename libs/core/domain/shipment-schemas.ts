@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { isoDateSchema } from './calendar-schemas'
 import { CLOCK_TIME_PATTERN } from './settings-constants'
 import { BulkLabelLimits, ManualShipmentStatuses, ShipmentLimits } from './shipping-constants'
 import { type ShipmentStatus, ShippingPayer } from './status-enums'
@@ -9,19 +10,8 @@ import { singleLineText, uuidSchema } from './validation'
 // carries a store, an amount to collect or a cost: the store is the one the guard resolved, the amount comes from the order
 // (TDD_17 §4.4) and the cost is what the carrier says.
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
-// A day that exists: '2026-02-31' rolls over to March in a Date, and '2026-13-01' is not a date at all
-function isCalendarDay(value: string): boolean {
-  const parsed = new Date(`${value}T00:00:00.000Z`)
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(value)
-}
-
 // A day of the calendar as 'YYYY-MM-DD'
-export const isoDaySchema = z
-  .string()
-  .regex(ISO_DATE)
-  .refine(isCalendarDay, { message: 'not a day of the calendar' })
+export const isoDaySchema = isoDateSchema
 
 // A clock that runs a little fast is not a lie about the future
 const CLOCK_ALLOWANCE_MS = 5 * 60 * 1000

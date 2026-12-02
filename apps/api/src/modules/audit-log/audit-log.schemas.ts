@@ -4,7 +4,8 @@ import {
   AuditLogLimits,
   lowercasedUuidSchema,
   PaginationLimits,
-  queryIntSchema
+  queryIntSchema,
+  isoDateTimeSchema
 } from '@platform/core/domain'
 
 import { cursorSchema } from '../customers/list-cursor'
@@ -17,8 +18,8 @@ const filterFields = {
   resourceType: z.string().min(1).max(AuditLogLimits.RESOURCE_TYPE_MAX_LENGTH).optional(),
   resourceId: z.string().min(1).max(AuditLogLimits.RESOURCE_ID_MAX_LENGTH).optional(),
   // Inclusive start and exclusive end of the range of the moment the entry was written
-  from: z.iso.datetime().optional(),
-  before: z.iso.datetime().optional()
+  from: isoDateTimeSchema().optional(),
+  before: isoDateTimeSchema().optional()
 }
 
 const rangeIsOrdered = (value: { from?: string | undefined; before?: string | undefined }) =>
@@ -43,5 +44,5 @@ export type ExportAuditLogQuery = z.output<typeof exportAuditLogQuerySchema>
 
 // The instant of the entry, which the list shows: a read by id of an entry older than the hot window finds its month in the
 // archive with it. Any other field is a malformed query.
-export const auditLogEntryQuerySchema = z.strictObject({ at: z.iso.datetime().optional() })
+export const auditLogEntryQuerySchema = z.strictObject({ at: isoDateTimeSchema().optional() })
 export type AuditLogEntryQuery = z.output<typeof auditLogEntryQuerySchema>

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { isoDateTimeSchema } from './calendar-schemas'
 import { FiscalDocumentStatus } from './finance-constants'
 import {
   FiscalCustomerDataLimits,
@@ -91,8 +92,8 @@ export const listFiscalDocumentsQuerySchema = z
     limit: queryIntSchema(1, FiscalLimits.LIST_MAX_PAGE_SIZE).default(FiscalLimits.LIST_PAGE_SIZE),
     // The period of the creation of the document, both ends included, as ISO instants (the screen sends the start and the end of the day
     // of the person's own time zone)
-    from: z.iso.datetime({ offset: true }).optional(),
-    to: z.iso.datetime({ offset: true }).optional()
+    from: isoDateTimeSchema({ offset: true }).optional(),
+    to: isoDateTimeSchema({ offset: true }).optional()
   })
   .refine(
     value =>
@@ -193,7 +194,7 @@ export const endFiscalContingencySchema = z
   .object({
     responsible: voidPartySchema.optional(),
     // The real instant the situation ended, when the person knows it (checked against the start and the clock by the service)
-    endedAt: z.iso.datetime({ offset: true }).optional()
+    endedAt: isoDateTimeSchema({ offset: true }).optional()
   })
   .strict()
 export type EndFiscalContingencyBody = z.output<typeof endFiscalContingencySchema>

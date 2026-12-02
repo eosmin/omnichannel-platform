@@ -4,7 +4,8 @@ import {
   lowercasedUuidSchema,
   PaginationLimits,
   uuidSchema,
-  queryIntSchema
+  queryIntSchema,
+  isoDateTimeSchema
 } from '@platform/core/domain'
 
 import { kindSchema } from './order-templates.schemas'
@@ -53,7 +54,7 @@ export function encodeOrderMessageCursor(row: OrderMessageCursor): string {
   return Buffer.from(JSON.stringify([row.createdAt.toISOString(), row.id])).toString('base64url')
 }
 
-const cursorParts = z.tuple([z.iso.datetime(), lowercasedUuidSchema])
+const cursorParts = z.tuple([isoDateTimeSchema(), lowercasedUuidSchema])
 
 export const orderMessageCursorSchema = z.string().transform((text, ctx): OrderMessageCursor => {
   try {
