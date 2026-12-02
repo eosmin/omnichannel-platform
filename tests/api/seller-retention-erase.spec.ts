@@ -913,6 +913,7 @@ describe('The erasure of a seller after the retention of their purchases', () =>
       erasedSellers: 1,
       erasedRows: 1,
       held: 1,
+      lockGaveUp: 0,
       failed: 0,
       truncated: false
     })
