@@ -193,7 +193,8 @@ REFUSES TO RUN while one value of those columns is not format 2, so:
    **Why the role matters:** row level security hides rows from a role without an error, so a role of the application, of the worker, of the replica or any
    other that may `SELECT` but is bound by the policies would count zero over a table that holds format 1. The script checks, for each table it counted,
    that row security does not apply to the role (superuser, `BYPASSRLS`, an owner without `FORCE`, security off) or that a policy shows it every row (the
-   `<table>_owner` policy of the role that ran the migrations); otherwise it prints no count and exits 2, naming the tables. If the ownership of the
+   `<table>_owner` policy of the role that ran the migrations); otherwise it prints no count and exits 2, naming the tables. Its transaction is `READ COMMITTED` on purpose, whatever the default of
+   the session, the role or the database, so that a policy added while it counts is seen by that check. If the ownership of the
    tables was moved to another role after migrating, the policies still name the old one, and that one may have lost its `SELECT`: use a superuser or a role
    with `BYPASSRLS`. Run it on every environment, `platform_dev` of the owner included, and again right
    before the deploy (a pod of the old build can still write format 1 between the count and the deploy).

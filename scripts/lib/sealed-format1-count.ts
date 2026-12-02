@@ -148,7 +148,9 @@ export async function withReadOnlyTransaction<T>(
   db: Queryable,
   work: () => Promise<T>
 ): Promise<T> {
-  await db.query('BEGIN READ ONLY')
+  // READ COMMITTED on purpose, whatever `default_transaction_isolation` says: the check after the count reads the policies as they are then. With the
+  // snapshot of the first statement it would miss a policy committed during the count, which already hid rows from the SELECTs
+  await db.query('BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY')
   try {
     return await work()
   } finally {

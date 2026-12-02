@@ -7,6 +7,7 @@ import pg from 'pg'
 
 import { connectionUrls, DatabaseRoles } from '@platform/core/database-testing'
 
+import { runFormat1Count } from '../../scripts/lib/sealed-format1-count'
 import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-sealed-row'
 
 const MIGRATION_NAME = '20270328100000_sealed_refuse_format_1'
@@ -156,6 +157,54 @@ describe('The deploy of the migration that makes the bound columns refuse format
       await client.query('SELECT rls_set_enforcement(false, $1::text[])', [tables])
     }
   })
+
+  // A policy committed while the count runs applies to its SELECTs at once. The check after them must see it too, which a transaction that keeps
+  // the snapshot of its first statement does not: the count sets READ COMMITTED itself, whatever the default of the session, the role or the database
+  it.each(['read committed', 'repeatable read', 'serializable'])(
+    'refuses when a policy that hides rows is committed during the count (session default: %s)',
+    async isolation => {
+      const url = new URL(owner)
+      url.username = DatabaseRoles.APP
+      url.password = env['DB_APP_PASSWORD'] ?? ''
+      const reader = new pg.Client({ connectionString: url.toString() })
+      await reader.connect()
+      try {
+        await client.query('BEGIN')
+        await plantSealedRow(client, 'webhooks', 'secret', undefined, { id: `'iso'` })
+        await client.query('ALTER TABLE webhooks ENABLE ROW LEVEL SECURITY')
+        await client.query(
+          `CREATE POLICY probe_all ON webhooks FOR SELECT TO ${DatabaseRoles.APP} USING (true)`
+        )
+        await client.query('COMMIT')
+        await reader.query(`SET default_transaction_isolation = '${isolation}'`)
+
+        let hidden = false
+        const db = {
+          query: async (sql: string) => {
+            if (!hidden && sql.startsWith('SELECT count(*)')) {
+              hidden = true
+              await client.query(
+                'CREATE POLICY probe_none ON webhooks AS RESTRICTIVE FOR SELECT TO PUBLIC USING (false)'
+              )
+            }
+            return reader.query(sql)
+          }
+        }
+        const lines: string[] = []
+        await expect(runFormat1Count(db, line => lines.push(line))).rejects.toThrow(
+          /does not see every row of webhooks \(/
+        )
+        expect(hidden).toBe(true)
+        expect(lines).toEqual([])
+      } finally {
+        await reader.end()
+        await client.query('DROP POLICY IF EXISTS probe_none ON webhooks')
+        await client.query('DROP POLICY IF EXISTS probe_all ON webhooks')
+        await client.query('ALTER TABLE webhooks DISABLE ROW LEVEL SECURITY')
+        await client.query(`DELETE FROM webhooks WHERE id = 'iso'`)
+      }
+    }
+  )
 
   it('says it could not read, and exits 2, when it cannot reach the database', () => {
     const lost = count('postgresql://127.0.0.1:1/none')
