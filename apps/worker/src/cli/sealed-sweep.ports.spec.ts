@@ -38,6 +38,7 @@ describe('The ports of the sealed sweep', () => {
           inOrganization: (_id: string, work: () => Promise<unknown>) => work()
         } as unknown as JobContext,
         audit: {
+          failedWrites: 0,
           drain: () => {
             pending = 0
             return Promise.resolve()
@@ -49,6 +50,7 @@ describe('The ports of the sealed sweep', () => {
         previousKey: false,
         deployedKey: () => Promise.resolve('none'),
         verdict: () => Promise.resolve(0),
+        sameDatabase: () => Promise.resolve(true),
         write: () => undefined
       })
 

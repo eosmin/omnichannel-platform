@@ -51,6 +51,7 @@ function cut(value: string | undefined, max: number): string | undefined {
 export class AuditService implements OnModuleDestroy {
   private readonly pending = new Set<Promise<void>>()
   private detached = 0
+  private failed = 0
   private readonly waiting: Array<() => void> = []
 
   constructor(
@@ -123,6 +124,11 @@ export class AuditService implements OnModuleDestroy {
     this.pending.add(write)
   }
 
+  // Entries this process could not write. A command has no metrics to be scraped: it reads this to say what it lost
+  get failedWrites(): number {
+    return this.failed
+  }
+
   // Waits for the writes in flight. A caller that logs many entries outside a request (a command) waits between them, so that the
   // queue never reaches MAX_PENDING, past which an entry is refused
   async drain(): Promise<void> {
@@ -179,6 +185,7 @@ export class AuditService implements OnModuleDestroy {
   }
 
   private fail(reason: string, action: AuditActionType, error?: unknown): void {
+    this.failed += 1
     this.failures?.inc({ reason })
     this.logger.error(
       { action, reason, err: error instanceof Error ? error.message : undefined },

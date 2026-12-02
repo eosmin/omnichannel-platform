@@ -5,6 +5,7 @@ const pass = (over: Partial<SweepPass> = {}): SweepPass => ({
   scanned: 1,
   resealed: 0,
   masked: 0,
+  maskFailed: {},
   conflicts: 0,
   failed: {},
   truncated: false,
@@ -27,6 +28,8 @@ function ports(over: Partial<SweepPorts> = {}): Fake {
     switchOn: true,
     previousKey: false,
     deployedKey: () => Promise.resolve('none'),
+    sameDatabase: () => Promise.resolve(true),
+    auditLost: () => 0,
     organizationPages: () => [['org-a'], ['org-b']],
     organizationExists: () => Promise.resolve(true),
     credentials: (organizationId, rotate) => {
@@ -59,6 +62,44 @@ describe('The run of the sealed sweep', () => {
       'fiscal:org-b',
       'verdict'
     ])
+  })
+
+  it('writes nothing when the database to count is not the one it would sweep', async () => {
+    const p = ports({ sameDatabase: () => Promise.resolve(false) })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(2)
+
+    expect(p.calls).toEqual([])
+    expect(p.lines.join('\n')).toContain('Nothing was written')
+  })
+
+  it('refuses an unknown organization in a dry run too, and says the counts are of the whole database', async () => {
+    const p = ports({ organizationExists: () => Promise.resolve(false) })
+
+    expect(await runSealedSweep({ organizations: ['x'], apply: false, rotate: false }, p)).toBe(2)
+    expect(p.calls).toEqual([])
+
+    const known = ports()
+    await runSealedSweep({ organizations: ['x'], apply: false, rotate: false }, known)
+    expect(known.lines.join('\n')).toContain('whole database')
+  })
+
+  it('answers 1 when a receiver could not be opened for its mask, and names the code', async () => {
+    const p = ports({
+      fiscal: () => Promise.resolve(pass({ maskFailed: { key_mismatch: 1 } }))
+    })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(1)
+
+    expect(p.lines.join('\n')).toContain('maskFailed={"key_mismatch":1}')
+  })
+
+  it('answers 1 when an audit entry was lost, and says how many', async () => {
+    const p = ports({ auditLost: () => 2 })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(1)
+
+    expect(p.lines.join('\n')).toContain('2 audit entries could not be written')
   })
 
   it('sweeps only the organizations it was given', async () => {

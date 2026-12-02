@@ -1,5 +1,6 @@
 import {
   DATABASE_IDENTITY_SQL,
+  sealedSweepPreflight,
   sealedSweepVerdict,
   type VerdictClient
 } from './sealed-sweep.verdict'
@@ -67,6 +68,24 @@ describe('The verdict of the sealed sweep', () => {
 
   it('is 1 when a value is left', async () => {
     expect((await verdict(fake({ left: 2 }))).exit).toBe(1)
+  })
+
+  it.each([
+    [true, SAME],
+    [false, { database: '999', started: '1.5' }]
+  ])('answers %s before any write, from the identity alone', async (expected, identity) => {
+    const database = fake({ identity })
+
+    const same = await sealedSweepPreflight({
+      ownerUrl: URL_OF_OWNER,
+      identityOfTheSweep: () => Promise.resolve(SAME),
+      open: () => database.client,
+      write: () => undefined
+    })
+
+    expect(same).toBe(expected)
+    expect(database.statements).toEqual([DATABASE_IDENTITY_SQL])
+    expect(database.ended).toBe(true)
   })
 
   it('is 2 without the URL of the owner', async () => {

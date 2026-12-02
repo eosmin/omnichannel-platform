@@ -314,6 +314,7 @@ describe('AuditService', () => {
       expect.objectContaining({ action: 'user.logout', reason: 'write_failed', err: 'db down' }),
       expect.stringContaining('could not be written')
     )
+    expect(service.failedWrites).toBe(1)
   })
 
   it('works without the counter (a process with no metrics module)', async () => {

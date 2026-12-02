@@ -8,6 +8,8 @@ export interface SweepPass {
   scanned: number
   resealed: number
   masked: number
+  // Receivers whose masked copy could not be calculated, by code
+  maskFailed: Record<string, number>
   conflicts: number
   failed: Record<string, number>
   truncated: boolean
@@ -20,6 +22,10 @@ export interface SweepPorts {
   // `SEALED_BINDING_ENABLED` in the environment of THIS command
   switchOn: boolean
   previousKey: boolean
+  // Whether the database the verdict counts is the one the passes write to; asked before the first write
+  sameDatabase: () => Promise<boolean>
+  // Audit entries this process could not write
+  auditLost: () => number
   // What the platform remembered of the key; asked only while a previous key is held
   deployedKey: () => Promise<RememberedKeyState>
   organizationPages: () => AsyncIterable<string[]> | Iterable<string[]>
@@ -54,17 +60,28 @@ async function drain(
 ): Promise<SweepExit> {
   for (;;) {
     const report = await pass()
-    const { scanned, resealed, masked, conflicts, failed, truncated } = report
+    const { scanned, resealed, masked, maskFailed, conflicts, failed, truncated } = report
     write(
-      `${organizationId} ${label} scanned=${scanned} resealed=${resealed} masked=${masked} conflicts=${conflicts} failed=${JSON.stringify(failed)} truncated=${String(truncated)}`
+      `${organizationId} ${label} scanned=${scanned} resealed=${resealed} masked=${masked} conflicts=${conflicts} failed=${JSON.stringify(failed)} maskFailed=${JSON.stringify(maskFailed)} truncated=${String(truncated)}`
     )
     if (truncated && resealed + masked > 0) continue
     // A conflict is a row somebody changed meanwhile: it was left as it was, and a rotation is not over until another run takes it
-    return truncated || conflicts > 0 || Object.keys(failed).length > 0 ? 1 : 0
+    const failures = Object.keys(failed).length + Object.keys(maskFailed).length
+    return truncated || conflicts > 0 || failures > 0 ? 1 : 0
   }
 }
 
 export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promise<SweepExit> {
+  const given = args.organizations
+  if (given !== 'all') {
+    for (const id of given) {
+      if (!(await ports.organizationExists(id))) {
+        ports.write(`refused: no organization ${id}`)
+        return 2
+      }
+    }
+    ports.write('the counts below are of the whole database, not only of the organizations given')
+  }
   // A dry run only counts: no service is called, so nothing can be written
   if (!args.apply) return ports.verdict()
   if (!ports.switchOn) {
@@ -86,14 +103,9 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
       return 2
     }
   }
-  const given = args.organizations
-  if (given !== 'all') {
-    for (const id of given) {
-      if (!(await ports.organizationExists(id))) {
-        ports.write(`refused: no organization ${id}`)
-        return 2
-      }
-    }
+  if (!(await ports.sameDatabase())) {
+    ports.write('refused: what is left could not be counted afterwards. Nothing was written')
+    return 2
   }
   let exit: SweepExit = 0
   for await (const page of given === 'all' ? ports.organizationPages() : [given]) {
@@ -117,6 +129,13 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
         exit = 2
       }
     }
+  }
+  const lost = ports.auditLost()
+  if (lost > 0) {
+    ports.write(
+      `${lost} audit entries could not be written: the values were sealed with no record of it`
+    )
+    exit = worst(exit, 1)
   }
   return worst(exit, await ports.verdict())
 }

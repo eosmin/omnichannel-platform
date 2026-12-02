@@ -27,6 +27,7 @@ import { runSealedSweep, type SweepExit } from '../../apps/worker/src/cli/sealed
 import {
   DATABASE_IDENTITY_SQL,
   type DatabaseIdentity,
+  sealedSweepPreflight,
   sealedSweepVerdict
 } from '../../apps/worker/src/cli/sealed-sweep.verdict'
 import { CredentialsResealService } from '../../apps/worker/src/credentials/credentials-reseal.service'
@@ -109,6 +110,13 @@ describe('The sweep of the sealed values on demand', () => {
         fiscal: new FiscalResealService(prisma, sealer, audit, logger),
         switchOn,
         previousKey: sealer.hasPreviousKey,
+        sameDatabase: () =>
+          sealedSweepPreflight({
+            ownerUrl: connectionUrls().owner,
+            identityOfTheSweep: async () =>
+              (await prisma.client.$queryRawUnsafe<DatabaseIdentity[]>(DATABASE_IDENTITY_SQL))[0],
+            write: () => undefined
+          }),
         deployedKey: () => readRememberedKeyState(sealer, REDIS_URL, redisKey),
         // Stands for the count of what is left: this suite reads the rows itself
         verdict: () => Promise.resolve(0),

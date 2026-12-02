@@ -31,21 +31,35 @@ export interface VerdictInput {
   open?: (url: string) => VerdictClient
 }
 
-// What is left, by the count of `pnpm sealed:count-format1` (it refuses a role that row level security may hide a row from), and only of the
-// database that was swept: a zero of another one would read as done
-export async function sealedSweepVerdict(input: VerdictInput): Promise<SweepExit> {
+const CONNECT_TIMEOUT_MS = 10_000
+
+function openOwner(url: string): VerdictClient {
+  const client = new pg.Client({
+    connectionString: url,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS
+  })
+  // A connection dropped while idle is an event: unheard, it would end the process with a stack and exit 1. The next query fails instead
+  client.on('error', () => undefined)
+  return client
+}
+
+// Runs `work` over a connection of the owner, only if it is on the database that is swept: a zero of another one would read as done
+async function onTheSweptDatabase<T>(
+  input: VerdictInput,
+  work: (client: VerdictClient) => Promise<T>,
+  refused: T
+): Promise<T> {
   const { ownerUrl, write } = input
   if (ownerUrl === undefined || !URL.canParse(ownerUrl)) {
     write(
       'could not count what is left: DIRECT_DATABASE_URL (the owner of the database) is required'
     )
-    return 2
+    return refused
   }
-  const open = input.open ?? ((url: string) => new pg.Client({ connectionString: url }))
   let client: VerdictClient | undefined
   try {
     write(`counted in: ${describeTarget(ownerUrl)}`)
-    client = open(ownerUrl)
+    client = (input.open ?? openOwner)(ownerUrl)
     await client.connect()
     const swept = await input.identityOfTheSweep()
     const [counted] = (await client.query(DATABASE_IDENTITY_SQL)).rows
@@ -55,18 +69,28 @@ export async function sealedSweepVerdict(input: VerdictInput): Promise<SweepExit
       counted['started'] !== swept.started
     ) {
       write(
-        'could not count what is left: DIRECT_DATABASE_URL is not the database of DATABASE_URL, the one that was swept'
+        'could not count what is left: DIRECT_DATABASE_URL is not the database of DATABASE_URL, the one that is swept'
       )
-      return 2
+      return refused
     }
-    return await runFormat1Count(client, write)
+    return await work(client)
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
     write(
       `could not count what is left: ${message.startsWith(HIDDEN_ROWS_PREFIX) ? message : describeFailure(error)}`
     )
-    return 2
+    return refused
   } finally {
     await client?.end().catch(() => undefined)
   }
+}
+
+// Asked before the first write
+export function sealedSweepPreflight(input: VerdictInput): Promise<boolean> {
+  return onTheSweptDatabase(input, () => Promise.resolve(true), false)
+}
+
+// What is left, by the count of `pnpm sealed:count-format1` (it refuses a role that row level security may hide a row from)
+export function sealedSweepVerdict(input: VerdictInput): Promise<SweepExit> {
+  return onTheSweptDatabase<SweepExit>(input, client => runFormat1Count(client, input.write), 2)
 }

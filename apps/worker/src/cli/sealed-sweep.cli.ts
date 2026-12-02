@@ -17,7 +17,9 @@ import { runSealedSweep, type SweepExit } from './sealed-sweep.runner'
 import {
   DATABASE_IDENTITY_SQL,
   type DatabaseIdentity,
-  sealedSweepVerdict
+  sealedSweepPreflight,
+  sealedSweepVerdict,
+  type VerdictInput
 } from './sealed-sweep.verdict'
 
 const write = (line: string): void => {
@@ -37,6 +39,16 @@ export async function sealedSweep(argv: readonly string[]): Promise<SweepExit> {
   })
   try {
     const cipher = app.get(CredentialCipher, { strict: false })
+    const counted: VerdictInput = {
+      ownerUrl: envSource(['DIRECT_DATABASE_URL'])['DIRECT_DATABASE_URL'],
+      identityOfTheSweep: async () => {
+        const [identity] = await app
+          .get(PrismaService)
+          .client.$queryRawUnsafe<DatabaseIdentity[]>(DATABASE_IDENTITY_SQL)
+        return identity
+      },
+      write
+    }
     return await runSealedSweep(
       parsed.args,
       sweepPorts({
@@ -48,17 +60,8 @@ export async function sealedSweep(argv: readonly string[]): Promise<SweepExit> {
         switchOn: app.get<boolean>(SEALED_BINDING_ENABLED, { strict: false }),
         previousKey: cipher.hasPreviousKey,
         deployedKey: () => readDeployedKeyState(cipher),
-        verdict: () =>
-          sealedSweepVerdict({
-            ownerUrl: envSource(['DIRECT_DATABASE_URL'])['DIRECT_DATABASE_URL'],
-            identityOfTheSweep: async () => {
-              const [identity] = await app
-                .get(PrismaService)
-                .client.$queryRawUnsafe<DatabaseIdentity[]>(DATABASE_IDENTITY_SQL)
-              return identity
-            },
-            write
-          }),
+        sameDatabase: () => sealedSweepPreflight(counted),
+        verdict: () => sealedSweepVerdict(counted),
         write
       })
     )

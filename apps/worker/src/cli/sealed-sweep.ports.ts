@@ -11,13 +11,14 @@ import type { SweepPorts } from './sealed-sweep.runner'
 export interface SweepDependencies {
   prisma: PrismaService
   jobContext: JobContext
-  audit: Pick<AuditService, 'drain'>
+  audit: Pick<AuditService, 'drain' | 'failedWrites'>
   credentials: CredentialsResealService
   fiscal: FiscalResealService
   switchOn: boolean
   previousKey: boolean
   deployedKey: SweepPorts['deployedKey']
   verdict: SweepPorts['verdict']
+  sameDatabase: SweepPorts['sameDatabase']
   write: SweepPorts['write']
   pageSize?: number
 }
@@ -39,6 +40,8 @@ export function sweepPorts(deps: SweepDependencies): SweepPorts {
     previousKey: deps.previousKey,
     deployedKey: deps.deployedKey,
     verdict: deps.verdict,
+    sameDatabase: deps.sameDatabase,
+    auditLost: () => audit.failedWrites,
     write: deps.write,
     organizationPages: async function* () {
       let cursor: string | undefined
@@ -69,7 +72,7 @@ export function sweepPorts(deps: SweepDependencies): SweepPorts {
         { bindingOnly: !rotate }
       )
       await audit.drain()
-      return { ...report, masked: 0 }
+      return { ...report, masked: 0, maskFailed: {} }
     },
     fiscal: async organizationId => {
       const report = await fiscal.run(

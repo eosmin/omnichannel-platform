@@ -322,13 +322,13 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
   In the image of the worker: `node sealed-sweep.js` next to `main.js`, as a one-off task. From a checkout: `pnpm sealed:sweep -- <arguments>`
   (it builds the worker first). The image of the new build may run it before its migrations: it opens its own sessions in UTC. A pooler that refuses
   the `options` startup parameter stops it from starting: give it the URL of Postgres itself in `DATABASE_URL`.
-- **Arguments:** `--all` or `--org <id>` (repeatable). Without `--apply` it only counts and writes nothing. `--apply` binds the values stored without
+- **Arguments:** `--all` or `--org <id>` (repeatable). Without `--apply` it only counts and writes nothing. The counts are always of the whole database, also with `--org`. `--apply` binds the values stored without
   their data. `--apply --rotate` also seals again, with the current key, the credentials that open only with the previous one. While a previous key is
   set the fiscal values are sealed again with `--apply` alone, as the nightly job does.
 - **The switch:** `--apply` needs `SEALED_BINDING_ENABLED=true` in the environment of the command. It turns nothing on in the api or the worker. It is
   your statement that no replica from before the binding is left: the command never assumes it.
-- **Exit 0:** the 16 counts are zero and no value failed. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
-  code, see "Read the failures"), a row changed meanwhile (`conflicts`: run it again) or a run stopped at a cap without progress. Do not deploy and do
+- **Exit 0:** the 16 counts are zero, no value failed and every audit entry was written. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
+  code, see "Read the failures"), a receiver could not be opened for its mask (`maskFailed`), an audit entry could not be written, a row changed meanwhile (`conflicts`: run it again) or a run stopped at a cap without progress. Do not deploy and do
   not retire a key. A rotation is checked by step 5, not by the count, which only sees the format.
 - **Exit 2, it could not do its work:**
   - `refused: ... SEALED_BINDING_ENABLED`: see above. `--rotate` without a previous key, or an organization that does not exist: fix the arguments.
@@ -337,7 +337,8 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
     no api or worker has started with the new key yet (deploy first), or the new key is mistyped. `neither`: this is not the environment of the
     deployed worker. `no memory of the key under this prefix`: check `REDIS_URL` and `QUEUE_PREFIX`. `Redis could not be read`: Redis. Without a
     previous key Redis is not read.
-  - `could not count what is left`: no `DIRECT_DATABASE_URL`, it is not the database that was swept, or its role does not see every row (as in step 0).
+  - `could not count what is left`: no `DIRECT_DATABASE_URL`, it is not the database of `DATABASE_URL` (both are checked before the first write, and
+    the run says `Nothing was written`), or its role does not see every row (as in step 0; this one is found after the writes).
   - `could not run`: the environment is invalid (the variables are named, never their values) or the database cannot be reached.
 - **What it leaves out:** the blind index of the sellers. It seals nothing again, its nightly job also erases sellers whose retention ended, and a
   run over a value of format 1 would mark the seller as unreadable. It stays a nightly job.

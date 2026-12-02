@@ -3704,6 +3704,9 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
   that was emptied and filled again by a process with a wrong key would pass; (b) through a pooler that refuses the `options` startup parameter it does
   not start; (c) it does not run the blind index of the sellers (reasons in the runbook); (d) its exit 0 checks the format and the failures of its run,
   not that nothing is left under the previous key.
+- Fiscal re-seal: one cap flag for every kind (open, owner 7.3; found while adding `pnpm sealed:sweep`). Once one kind reaches its cap,
+  `FiscalResealService` reads only the first page of each later kind (`report.truncated` is shared). With enough rows that never open to fill a cap,
+  the values past that page are never bound or sealed again, and every run answers truncated. To close: a flag per kind, as the credentials job has.
 
 ### Step 7.4 — Visual polish
 
