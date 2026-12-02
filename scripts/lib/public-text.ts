@@ -9,12 +9,19 @@ export const PRIVATE_REFERENCE_PATTERNS: readonly { name: string; pattern: RegEx
   // A batch of a private triage, in a note or in the name of a branch. A number that starts with zero
   // (`LOTE-001`) is a lot of the inventory
   { name: 'private triage batch', pattern: /(?<![a-z])lote[-]?[1-9]\d{0,2}[a-z]?(?!\d)/gi },
+  // With a space only in capitals: "lote 12" is how a lot of the inventory is said in Spanish
+  { name: 'private triage batch', pattern: /(?<![A-Za-z])LOTE [1-9]\d{0,2}[a-z]?(?!\d)/g },
   // The id of a session of a private tool, as it is written beside the word
   { name: 'private session id', pattern: /(?<=\bsessions?\b[^[\]\n]{0,20})\[[0-9a-f]{6}\]/gi },
   // A Windows home, also with the drive of a URL
   {
     name: 'home directory path',
     pattern: /\b[a-z]:[\\/]{1,2}users[\\/]{1,2}[\p{L}\p{N}_][\p{L}\p{N}_.-]*/giu
+  },
+  // The same home as Linux mounts it, when the folder is not written `Users`
+  {
+    name: 'home directory path',
+    pattern: /\/mnt\/[a-z]\/(?:users|USERS)\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
   },
   // A macOS home, whatever comes before it (`file://`, a colon, a flag). Not after a drive letter,
   // which the pattern above reports
