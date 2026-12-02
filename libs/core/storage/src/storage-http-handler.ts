@@ -75,9 +75,9 @@ export class StorageHttpHandler extends NodeHttpHandler {
     return answer
   }
 
+  // `bigUploads` is not destroyed: it holds no connection, the SDK makes an agent for each of its requests and keeps none alive
   override destroy(): void {
     this.copies.destroy()
-    this.bigUploads.destroy()
     super.destroy()
   }
 }

@@ -412,22 +412,29 @@ describe('a store that can not be reached', () => {
       'bucket'
     )
 
-  it.each(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET'])(
-    'is not available on %s, and the address is not said',
-    async code => {
-      const system = Object.assign(new Error(`connect ${code} secret-host:9000`), { code })
-      for (const run of [
-        (storage: StorageService) => storage.head('k'),
-        (storage: StorageService) => storage.put('k', Buffer.from('x'), 'text/plain'),
-        (storage: StorageService) => storage.delete('k')
-      ]) {
-        const { error } = await refusal(run(failing(system)))
-        expect(error).toBeInstanceOf(StorageUnavailableError)
-        expect((error as StorageUnavailableError).reason).toBe(code)
-        expect(`${(error as Error).stack} ${JSON.stringify(error)}`).not.toContain('secret-host')
-      }
+  it.each([
+    'ECONNREFUSED',
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'ECONNRESET',
+    'ECONNABORTED',
+    'EPIPE',
+    'ETIMEDOUT'
+  ])('is not available on %s, and the address is not said', async code => {
+    const system = Object.assign(new Error(`connect ${code} secret-host:9000`), { code })
+    for (const run of [
+      (storage: StorageService) => storage.head('k'),
+      (storage: StorageService) => storage.put('k', Buffer.from('x'), 'text/plain'),
+      (storage: StorageService) => storage.delete('k')
+    ]) {
+      const { error } = await refusal(run(failing(system)))
+      expect(error).toBeInstanceOf(StorageUnavailableError)
+      expect((error as StorageUnavailableError).reason).toBe(code)
+      expect(`${(error as Error).stack} ${JSON.stringify(error)}`).not.toContain('secret-host')
     }
-  )
+  })
 })
 
 describe('what each limit covers', () => {
