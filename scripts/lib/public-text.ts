@@ -3,28 +3,31 @@
 // which keeps this file under the same check.
 
 export const PRIVATE_REFERENCE_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
-  { name: 'private notes folder', pattern: /qa[-]reportes[\w.-]*/gi },
+  { name: 'private notes folder', pattern: /qa[_-]reportes[\w.-]*/gi },
   { name: 'private notes folder', pattern: /~[/]qa[-][\w.-]*/gi },
   { name: 'private notes folder', pattern: /\bQA[ ]folder\b/gi },
-  // A batch of a private triage, in a note or in the name of a branch
-  { name: 'private triage batch', pattern: /\bLOTE[-][1-9]\d?\b|\bfix[/][\w-]*lote\d[\w-]*/g },
+  // A batch of a private triage, in a note or in the name of a branch. A number that starts with zero
+  // (`LOTE-001`) is a lot of the inventory
+  { name: 'private triage batch', pattern: /(?<![a-z])lote[-]?[1-9]\d{0,2}[a-z]?(?!\d)/gi },
   // The id of a session of a private tool, as it is written beside the word
   { name: 'private session id', pattern: /(?<=\bsessions?\b[^[\]\n]{0,20})\[[0-9a-f]{6}\]/gi },
-  // A Windows home, also as Linux mounts it, and a macOS one: whatever comes before it
+  // A Windows home, also with the drive of a URL
+  {
+    name: 'home directory path',
+    pattern: /\b[a-z]:[\\/]{1,2}users[\\/]{1,2}[\p{L}\p{N}_][\p{L}\p{N}_.-]*/giu
+  },
+  // A macOS home, whatever comes before it (`file://`, a colon, a flag). Not after a drive letter,
+  // which the pattern above reports
+  {
+    name: 'home directory path',
+    pattern: /(?<!\b[A-Za-z]:|https?:\/\/[^\s"'`()]*)\/Users\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
+  },
+  // A Linux home. `/home/` is also a route of a web page, so a word or a host before it is not one,
+  // except a compiler flag or an escape. `node` and `runner` are users of containers
   {
     name: 'home directory path',
     pattern:
-      /(?:\b[a-z]:[\\/]{1,2}users[\\/]{1,2}|\/mnt\/[a-z]\/users\/)[\p{L}\p{N}_][\p{L}\p{N}_.-]*/giu
-  },
-  {
-    name: 'home directory path',
-    pattern: /(?<![:/\\]|\/mnt\/[a-z])\/Users\/[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
-  },
-  // `/home/` is also a route of a web page, and `node` and `runner` are users of containers
-  {
-    name: 'home directory path',
-    pattern:
-      /(?<![\w.-])\/home\/(?!(?:node|runner)(?![\p{L}\p{N}_.-]))[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
+      /(?:(?<![\w.-])|(?<=-[IL]|\\[nt]))\/home\/(?!(?:node|runner)(?![\p{L}\p{N}_.-]))[\p{L}\p{N}_][\p{L}\p{N}_.-]*/gu
   }
 ]
 

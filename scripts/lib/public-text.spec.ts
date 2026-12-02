@@ -21,6 +21,22 @@ describe('findPrivateReferences', () => {
     ['a Windows home seen from Linux', join('/mnt/c/Us', 'ers/someone/x')],
     ['a Windows home path in lower case', join('c:\\us', 'ers\\someone\\x')],
     ['a home path of a name with an accent', join('/Us', 'ers/Álvaro/x')],
+    ['a macOS home in a file URL', join('file:///Us', 'ers/someone/x')],
+    ['a macOS home after a file and a colon', join('a.ts:/Us', 'ers/someone/x')],
+    ['a macOS home in parentheses', join('(/Us', 'ers/someone/x)')],
+    ['a macOS home in quotes', join('"/Us', 'ers/someone"')],
+    ['a Linux home in a file URL', join('file:///ho', 'me/someone/x')],
+    ['a Linux home after a colon', join('PATH=/bin:/ho', 'me/someone/bin')],
+    ['a Linux home after a compiler flag', join('-L/ho', 'me/someone/lib')],
+    ['a Linux home after an escaped line break', join('x\\n/ho', 'me/someone')],
+    ['a private folder with an underscore', join('in q', 'a_reportes/x')],
+    ['a batch of three digits', join('see LO', 'TE-100')],
+    ['a batch in lower case', join('the lo', 'te-12 fixes')],
+    ['a branch with a dash before the number', join('`fix/api-lo', 'te-4`')],
+    ['a macOS home after a list of paths', join('PATH=/usr/bin:/Us', 'ers/someone/bin')],
+    ['a macOS home after a host', join('host:/Us', 'ers/someone/x')],
+    ['a macOS home after a word and a colon', join('texto:/Us', 'ers/someone/x')],
+    ['a batch with a letter', join('see LO', 'TE-14b')],
     ['a macOS home path', `${HOME}/code/x.ts`],
     ['a Linux home path', join('/ho', 'me/someone/x')],
     ['a Windows home path', join('C:\\Us', 'ers\\someone\\x')],
@@ -36,6 +52,8 @@ describe('findPrivateReferences', () => {
     "the owner's notes",
     'GET https://example.com/home/page',
     "router.push('/home')",
+    join('GET https://example.com/Us', 'ers/someone'),
+    join('http://localhost:3000/api/Us', 'ers/someone'),
     'WORKDIR /home/node/app and /home/runner/work',
     'the lot number LOTE-001 of a batch',
     'the `~/.claude` directory',
@@ -62,6 +80,15 @@ describe('findPrivateReferences', () => {
     expect(findPrivateReferences(`docs/${FOLDER}/a.md`, '')).toEqual([
       expect.objectContaining({ line: 0 })
     ])
+  })
+
+  it('reports a batch with its letter', () => {
+    const [found] = findPrivateReferences('a.md', join('LO', 'TE-14b'))
+    expect(found?.match).toBe(join('LO', 'TE-14b'))
+  })
+
+  it('reports a Windows home once', () => {
+    expect(findPrivateReferences('a.md', join('C:/Us', 'ers/someone'))).toHaveLength(1)
   })
 
   it('reports every match of a line', () => {
