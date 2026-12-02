@@ -17,7 +17,7 @@ export async function plantSealedRow(
   client: pg.Client,
   table: string,
   column: string,
-  value = `'\\\\x01aabbccddeeff'::bytea`,
+  value = `'\\x01aabbccddeeff'::bytea`,
   others: Record<string, string> = {}
 ): Promise<void> {
   await client.query('SET LOCAL session_replication_role = replica')

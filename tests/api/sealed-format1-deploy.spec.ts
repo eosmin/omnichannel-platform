@@ -29,6 +29,7 @@ describe('The deploy of the migration that makes the bound columns refuse format
   })()
   let admin: pg.Client
   let client: pg.Client
+  let constraintsBefore: string[] = []
 
   const prisma = (...args: string[]): { status: number | null; output: string } => {
     const done = spawnSync('pnpm', ['exec', 'prisma', ...args], {
@@ -38,14 +39,20 @@ describe('The deploy of the migration that makes the bound columns refuse format
     })
     return { status: done.status, output: `${done.stdout}${done.stderr}` }
   }
-  const count = (): { status: number | null; output: string } => {
+  const count = (url = owner): { status: number | null; output: string } => {
     const done = spawnSync('pnpm', ['exec', 'tsx', 'scripts/count-sealed-format1.ts'], {
       cwd: ROOT,
       encoding: 'utf8',
-      env: { ...env, DIRECT_DATABASE_URL: owner }
+      env: { ...env, DIRECT_DATABASE_URL: url }
     })
-    return { status: done.status, output: done.stdout }
+    return { status: done.status, output: `${done.stdout}${done.stderr}` }
   }
+  const constraintNames = async (): Promise<string[]> =>
+    (
+      await client.query<{ conname: string }>(
+        `SELECT conrelid::regclass::text || '.' || conname AS conname FROM pg_constraint WHERE connamespace = 'public'::regnamespace ORDER BY 1`
+      )
+    ).rows.map(row => row.conname)
 
   beforeAll(async () => {
     const maintenance = new URL(owner)
@@ -60,6 +67,7 @@ describe('The deploy of the migration that makes the bound columns refuse format
     })
     client = new pg.Client({ connectionString: owner })
     await client.connect()
+    constraintsBefore = await constraintNames()
   })
   afterAll(async () => {
     await client?.end()
@@ -120,5 +128,13 @@ describe('The deploy of the migration that makes the bound columns refuse format
       `SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE 'chk\\_%\\_bound' AND convalidated`
     )
     expect(checks.rows[0]?.n).toBeGreaterThanOrEqual(15)
+    // The database is whole again: every constraint it had before the rollback and the plant is back (the plant took the CHECKs of its table off)
+    expect(await constraintNames()).toEqual(constraintsBefore)
+  })
+
+  it('says it could not read, and exits 2, when it cannot reach the database', () => {
+    const lost = count('postgresql://127.0.0.1:1/none')
+    expect(lost.status).toBe(2)
+    expect(lost.output).toContain('could not count')
   })
 })

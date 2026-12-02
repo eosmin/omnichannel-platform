@@ -94,7 +94,8 @@ export async function withReadOnlyTransaction<T>(
   try {
     return await work()
   } finally {
-    await db.query('ROLLBACK')
+    // A failed ROLLBACK (the connection is gone) must not hide the error of the work, which is the one to report
+    await db.query('ROLLBACK').catch(() => undefined)
   }
 }
 

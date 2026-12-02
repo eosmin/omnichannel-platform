@@ -65,4 +65,23 @@ describe('The count of values that are not format 2', () => {
     expect(exitCodeOf(zero)).toBe(0)
     expect(exitCodeOf(zero.map((c, i) => (i === 15 ? { ...c, count: 1 } : c)))).toBe(1)
   })
+
+  it('guards a column that may be absent, a column that may not and the seller of a purchase, each in its own way', () => {
+    const of = (column: string): string => {
+      const found = SEALED_FORMAT1_COLUMNS.find(c => c.column === column)
+      if (found === undefined) throw new Error(`${column} is not in the list`)
+      return countStatement(found)
+    }
+    const test = `CASE WHEN pg_catalog.octet_length("secret") >= 1 THEN pg_catalog.get_byte("secret", 0) <> 2 ELSE true END`
+    // Not nullable: no guard, an absent value is counted by the ELSE branch
+    expect(of('secret')).toBe(`SELECT count(*)::int AS n FROM public."webhooks" WHERE ${test}`)
+    // Nullable: an absent value is not a value to bind
+    expect(of('command_secret')).toBe(
+      `SELECT count(*)::int AS n FROM public."plugin_installations" WHERE "command_secret" IS NOT NULL AND ${test.replaceAll('"secret"', '"command_secret"')}`
+    )
+    // The seller: only while it is not erased
+    expect(of('seller_encrypted')).toBe(
+      `SELECT count(*)::int AS n FROM public."excluded_subject_purchases" WHERE "seller_erased_at" IS NULL AND ${test.replaceAll('"secret"', '"seller_encrypted"')}`
+    )
+  })
 })

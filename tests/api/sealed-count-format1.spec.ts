@@ -5,6 +5,9 @@ import pg from 'pg'
 import { connectionUrls } from '@platform/core/database-testing'
 
 import {
+  countFormat1,
+  exitCodeOf,
+  reportLines,
   runFormat1Count,
   SEALED_FORMAT1_COLUMNS,
   withReadOnlyTransaction
@@ -37,25 +40,41 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       await client.query('ROLLBACK')
     }
   }
-  const run = async (): Promise<{ code: number; lines: string[] }> => {
-    const lines: string[] = []
-    const code = await runFormat1Count(client, line => lines.push(line))
-    return { code, lines }
+  // Inside a transaction of the case (the planted rows are never committed): the pieces of the count, without the transaction of its own, which
+  // would end the one of the case. The READ ONLY one has its own case below, and the whole run its own in the suite of the deploy
+  const countInside = async (): Promise<{ code: number; lines: string[] }> => {
+    const counts = await countFormat1(client)
+    return { code: exitCodeOf(counts), lines: reportLines(counts) }
   }
+  const byColumn = (lines: string[]): Record<string, string> =>
+    Object.fromEntries(
+      lines
+        .filter(line => /^[a-z_]+\.[a-z_]+=\d+$/.test(line))
+        .map((line): [string, string] => [line.split('=')[0] ?? '', line.split('=')[1] ?? ''])
+    )
 
   it('says zero for each of the 16 columns and exits 0 when none holds a value that is not format 2', async () => {
-    await inTransaction(async () => {
-      const { code, lines } = await run()
-      expect(code).toBe(0)
-      for (const { table, column } of SEALED_FORMAT1_COLUMNS) {
-        expect(lines).toContain(`${table}.${column}=0`)
-      }
-    })
+    // The whole run, with its own READ ONLY transaction, over a database whose CHECKs refuse format 1 (nothing is planted)
+    const lines: string[] = []
+    const code = await runFormat1Count(client, line => lines.push(line))
+    expect(code).toBe(0)
+    for (const { table, column } of SEALED_FORMAT1_COLUMNS) {
+      expect(lines).toContain(`${table}.${column}=0`)
+    }
   })
 
   it('counts a value of format 1 and an empty one, exactly, and exits 1', async () => {
     await inTransaction(async () => {
       await client.query(withoutTransactionControl(ROLLBACK))
+      // What the shared database holds already (nothing of format 1, as its CHECKs refuse it, but a suite may leave a row): the planted ones are added to it
+      const baseline = byColumn((await countInside()).lines)
+      const expected = { ...baseline }
+      const planted = (key: string, n: number): void => {
+        expected[key] = String(Number(baseline[key]) + n)
+      }
+      planted('webhooks.secret', 2)
+      planted('channel_connections.credentials', 1)
+      planted('excluded_subject_purchases.seller_encrypted', 1)
       // Two of format 1 in one column, to tell a count from a flag
       await plantSealedRow(client, 'webhooks', 'secret', `'\\x01aabbccddeeff'::bytea`, {
         id: `'p1'`
@@ -89,21 +108,9 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
         `'\\x02aabbccdd'::bytea`
       )
 
-      const { code, lines } = await run()
+      const { code, lines } = await countInside()
       expect(code).toBe(1)
-      const counted = Object.fromEntries(
-        lines
-          .filter(line => /^[a-z_]+\.[a-z_]+=\d+$/.test(line))
-          .map((line): [string, string] => [line.split('=')[0] ?? '', line.split('=')[1] ?? ''])
-      )
-      expect(counted).toEqual({
-        ...Object.fromEntries(
-          SEALED_FORMAT1_COLUMNS.map(({ table, column }) => [`${table}.${column}`, '0'])
-        ),
-        'webhooks.secret': '2',
-        'channel_connections.credentials': '1',
-        'excluded_subject_purchases.seller_encrypted': '1'
-      })
+      expect(byColumn(lines)).toEqual(expected)
       // Never a value
       expect(lines.join('\n')).not.toMatch(/aabbcc/i)
     })
