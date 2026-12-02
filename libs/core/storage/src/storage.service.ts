@@ -76,7 +76,7 @@ function statusOf(error: unknown): number | undefined {
 // What the handler of the SDK, or its abort, raises when a limit is reached, what the system says when the store can not be reached (its
 // message names the host and port, so it goes no further), and what the store answers when it can not do its part (a
 // full disk, an error of its own, 5xx; too many requests, 503 or 429). Only a code goes with it: never the message or the body of the
-// answer. A refusal (any other 4xx) is left as it is
+// answer. A refusal (any other 4xx) stays what it is: the client already reduced it (`reduceRefusals`)
 function unavailable(error: unknown, signal?: AbortSignal): unknown {
   const { name, code } = error as { name?: string; code?: string }
   const status = statusOf(error)

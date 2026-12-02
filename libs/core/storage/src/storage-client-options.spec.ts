@@ -7,7 +7,7 @@ import { createS3Client } from './storage.module'
 // 3 attempts is also the default of the SDK, so only what the client is built with tells them apart
 jest.mock('@aws-sdk/client-s3', () => ({
   ...jest.requireActual<object>('@aws-sdk/client-s3'),
-  S3Client: jest.fn()
+  S3Client: jest.fn(() => ({ middlewareStack: { add: jest.fn() } }))
 }))
 
 describe('what the client of the storage is built with', () => {

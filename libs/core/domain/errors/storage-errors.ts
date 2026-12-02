@@ -15,3 +15,26 @@ export class StorageUnavailableError extends Error {
 
 export const isStorageUnavailableError = (error: unknown): error is StorageUnavailableError =>
   error instanceof Error && error.name === 'StorageUnavailableError'
+
+// A code of S3 (`AccessDenied`) and the id it gives a request. Both are written by the store, so they are kept only in this shape
+const STORE_CODE = /^[A-Za-z][A-Za-z0-9]{0,63}$/
+const STORE_REQUEST_ID = /^[A-Za-z0-9-]{1,128}$/
+const UNKNOWN_STORE_CODE = 'StorageRefused'
+
+// An error the store answered with, reduced to what may reach a log or Sentry: its code, the status and the id of the request. The error
+// of the SDK it replaces carries, as fields, every element of the answer (the string to sign, the canonical request with bucket and key,
+// ...), so nothing of it is kept, not even as `cause`. The name and `$metadata` keep the shape the callers read
+export class StorageRefusedError extends Error {
+  readonly $metadata: { httpStatusCode: number; requestId: string | undefined }
+
+  constructor(code: unknown, status: number, requestId: unknown) {
+    const name = typeof code === 'string' && STORE_CODE.test(code) ? code : UNKNOWN_STORE_CODE
+    super(`the object storage refused the request (${name}, ${status})`)
+    this.name = name
+    this.$metadata = {
+      httpStatusCode: status,
+      requestId:
+        typeof requestId === 'string' && STORE_REQUEST_ID.test(requestId) ? requestId : undefined
+    }
+  }
+}
