@@ -30,6 +30,13 @@ overrides:
   # range. Remove this when socket.io or Nest resolves engine.io 6.6.12 or later by itself.
   engine.io: ~6.6.13
 
+  # GHSA-37g9-w4hg-h9qr (ws >=8.0.0 <8.23.0, memory exhaustion through the unbounded automatic pong, high) reaches the
+  # websocket gateway of the api through socket.io > socket.io-adapter, which resolved ws 8.21.3. 8.23.1 is the copy
+  # engine.io already uses, so this adds no new version to the lock. Only this consumer is moved: the other copies of
+  # ws belong to dev tooling (jsdom, puppeteer) and engine.io-client. Remove this when socket.io-adapter resolves
+  # ws 8.23.0 or later by itself. Owner: Step 7.3; review by 2026-12-15, with the other overrides.
+  'socket.io-adapter>ws': 8.23.1
+
   # GHSA-ghv9-86vm-4v8m (cross-spawn >=7.0.0 <7.1.0, command injection on Windows when spawning batch files,
   # critical) reaches us through prisma > @prisma/dev > foreground-child, a prisma CLI tool that is never part of the
   # runtime. Every other user of cross-spawn asks for ^7, so 7.1.2 or later in 7.x covers them all with a single copy.

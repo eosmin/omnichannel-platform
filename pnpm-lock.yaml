@@ -9,6 +9,7 @@ overrides:
   socket.io: 4.8.3
   '@prisma/config>effect': 3.22.1
   engine.io: ~6.6.13
+  socket.io-adapter>ws: 8.23.1
   cross-spawn: ^7.1.2
 
 importers:
@@ -19628,7 +19629,7 @@ snapshots:
   socket.io-adapter@2.5.8(supports-color@8.1.1):
     dependencies:
       debug: 4.4.3(supports-color@8.1.1)
-      ws: 8.21.3
+      ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - supports-color
