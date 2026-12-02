@@ -81,7 +81,7 @@ kept in the environment.
    everything that is written is sealed with the new one.
 3. **Keep the logs.** Keep the worker logs (level info) of both jobs, by organization, until step 6 is done: they are the evidence of the
    comparison of ids in step 5. Do not let them rotate away before that.
-3b. **Wait for the nightly runs** (or run them now: `pnpm sealed:sweep -- --all --apply --rotate`, see "Running the sweeps now"; run it too for the organizations with no books): the fiscal one (04:30 UTC, `RECONCILE_FINANCE`, organizations with books) and the credentials one (04:45 UTC,
+3b. **Wait for the nightly runs:** the fiscal one (04:30 UTC, `RECONCILE_FINANCE`, organizations with books) and the credentials one (04:45 UTC,
    `RESEAL_CREDENTIALS`, every organization). Check in the worker log, per organization, with `resealed`, `failed` and `truncated`:
    `the fiscal values were checked for the previous key` and `the sealed credentials were checked for the previous key`.
 4. **Read the failures.** A job that fails with `sealed fiscal values were not sealed again` or `sealed values were not sealed again` names its cause by code in the log
@@ -123,7 +123,8 @@ kept in the environment.
    of the two lists).
    Finally, prove that nothing is left sealed with the old key, as the owner, with the previous key still set: the log of both jobs of the
    last night says `resealed: 0`, and `current` equals the number of values (`scanned`).
-6. **Retire the old key.** Remove `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` from the api and the worker and restart. Check: the fiscal screens
+6. **Retire the old key.** Only after BOTH step 5 and an exit 0 of `pnpm sealed:sweep -- --all --apply --rotate` (see "Running the sweeps now"; it
+   is also what reaches an organization with no books). Then remove `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` from the api and the worker and restart. Check: the fiscal screens
    still open a document, a receiver and the issuer's credentials, and a channel, a carrier connection, a webhook delivery (test event) and a
    plugin command still work. Only now destroy the old key. Keep the backup of step 1 until then.
 
@@ -144,7 +145,7 @@ except the backup.
 
 - The fiscal values of an organization with no books set up are NOT reached by the fiscal job (it rides on the books), and such an organization CAN
   hold some: the credentials of its issuer and the tax data of its customers are saved without books. Until a nightly job reaches every organization
-  (debt in the plan, Step 7.3), run `pnpm sealed:sweep -- --all --apply` during a rotation; the query in step 5 lists the organizations that hold a
+  (debt in the plan, Step 7.3), run `pnpm sealed:sweep -- --all --apply --rotate` during a rotation; the query in step 5 lists the organizations that hold a
   value, and a difference blocks step 6.
 - The credentials job seals again at most `CredentialsReseal.MAX_VALUES_PER_TARGET` values of each column per organization and night, the fiscal
   one at most `FiscalReseal.MAX_VALUES_PER_KIND` values of each kind (the values already
@@ -328,11 +329,13 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
   the `options` startup parameter stops it from starting: give it the URL of Postgres itself in `DATABASE_URL`.
 - **Arguments:** `--all` or `--org <id>` (repeatable). Without `--apply` it only counts and writes nothing. The counts are always of the whole database, also with `--org`. `--apply` binds the values stored without
   their data. `--apply --rotate` also seals again, with the current key, the credentials that open only with the previous one. While a previous key is
-  set the fiscal values are sealed again with `--apply` alone, as the nightly job does.
+  set the fiscal values are sealed again with `--apply` alone, as the nightly job does. **In a rotation always use `--apply --rotate`:** without `--rotate` the credentials are NOT sealed again.
 - **The switch:** `--apply` needs `SEALED_BINDING_ENABLED=true` in the environment of the command. It turns nothing on in the api or the worker. It is
   your statement that no replica from before the binding is left: the command never assumes it.
-- **Exit 0:** every organization of the table was swept (with `--all`), the 16 counts are zero, no value failed and every audit entry was written. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
-  code, see "Read the failures"), a receiver could not be opened for its mask (`maskFailed`), an audit entry could not be written, a row changed meanwhile (`conflicts`: run it again) or a run stopped at a cap without progress. Do not deploy and do
+- **Exit 0** (a run without `--apply` only means that the format counts are zero: it sweeps nothing): with `--all --apply`, as many organizations
+  were swept as the table holds (numbers, not ids: do not delete organizations while a rotation is swept, or one that was missed can go unnoticed),
+  the 16 counts are zero, no value failed and every audit entry was written. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
+  code, see "Read the failures"), a receiver could not be opened for its mask (`maskFailed`), an audit entry could not be written, a row changed meanwhile (`conflicts`: run it again) or a run stopped at a cap without progress. Also `N of M organizations were swept: run again`: fewer were swept than the table holds (one was missed, or was created while the command ran). Do not deploy and do
   not retire a key. The count only sees the format, never the key: after a rotation,
   never retire the previous key without an exit 0 of `--all --apply --rotate`, and step 5 still applies.
 - **Exit 2, it could not do its work:**

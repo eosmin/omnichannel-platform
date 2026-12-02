@@ -3710,6 +3710,10 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
 - Credentials re-seal: values already current count against the cap of reads (open, owner 7.3; found while adding `pnpm sealed:sweep`). In a
   rotation each run starts at the first id, so a column of one organization with more than `MAX_SCANNED_PER_TARGET` values is never sealed again
   past that point. To close: do not count current values against the cap, or keep the cursor between runs.
+- Limit of the count of organizations of `pnpm sealed:sweep` (open, owner 7.3): after a run over all of them it compares how many were swept with
+  `count(organizations)`, read over the connection of the sweep and not in the transaction of the count of formats (that one is the owner's, shared
+  with `sealed:count-format1`). It compares numbers, not ids: an organization created during the run makes it answer 1 (run again), but one deleted
+  after being swept could hide another one that was missed. Do not delete organizations while a rotation is swept.
 
 ### Step 7.4 — Visual polish
 
