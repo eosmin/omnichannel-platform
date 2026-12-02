@@ -319,8 +319,10 @@ described above ("PR 4 of the step"); it needs a count of zero unbound values in
 The command runs the re-seal services of the worker over one organization or all of them, with books or without, and then counts what is left. It
 starts no queue, no cron and no processor, and it changes nothing of the Redis of the platform.
 
-- **Where:** with the environment of the DEPLOYED worker: its `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX`, `CREDENTIALS_ENCRYPTION_KEY` (and
-  `..._PREVIOUS` during a rotation), plus `SEALED_BINDING_ENABLED=true` and `DIRECT_DATABASE_URL` (the owner of the same database, as for the count).
+- **Where:** with the COMPLETE environment of the DEPLOYED worker, not a selection of it: the command validates the same schema as the worker, so it
+  also asks for variables it never uses (`JWT_SECRET`, the storage keys), and `APP_ROLE=worker` (refused without it: it decides how the database is
+  opened), `WORKER_RLS_CONTEXT`, `NODE_ENV`, `QUEUE_PREFIX` and the keys must be the ones of the worker. Add two:
+  `SEALED_BINDING_ENABLED=true` and `DIRECT_DATABASE_URL` (the owner of the same database, as for the count).
   In the image of the worker: `node sealed-sweep.js` next to `main.js`, as a one-off task. From a checkout: `pnpm sealed:sweep -- <arguments>`
   (it builds the worker first; a build that fails also exits 1, before anything runs). The image of the new build may run it before its migrations: it opens its own sessions in UTC. A pooler that refuses
   the `options` startup parameter stops it from starting: give it the URL of Postgres itself in `DATABASE_URL`.
@@ -337,10 +339,15 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
   - With a previous key set, the command writes only if `CREDENTIALS_ENCRYPTION_KEY` is the key the platform remembers (see "The check of the key
     at start"), because a mistyped key would seal the data under a key nobody else holds. `the platform remembers CREDENTIALS_ENCRYPTION_KEY_PREVIOUS`:
     no api or worker has started with the new key yet (deploy first), or the new key is mistyped. `neither`: this is not the environment of the
-    deployed worker. `no memory of the key under this prefix`: check `REDIS_URL` and `QUEUE_PREFIX`. `Redis could not be read`: Redis. Without a
+    deployed worker. `no memory of the key under this prefix`: check `REDIS_URL` and `QUEUE_PREFIX`. Without
+    `QUEUE_PREFIX` the prefix comes from the database name of `DATABASE_URL`: if you changed that URL (the direct one, for a pooler) and the name
+    differs, set `QUEUE_PREFIX` to the one of the worker. If Redis really was emptied, start the worker with the right key so that it remembers it
+    again, and be sure of the key first: whatever key it starts with is the one remembered (see the limits in the plan). `Redis could not be read`: Redis. Without a
     previous key Redis is not read.
   - `could not count what is left`: no `DIRECT_DATABASE_URL`, it is not the database of `DATABASE_URL` (both are checked before the first write, and
     the run says `Nothing was written`), or its role does not see every row (as in step 0; this one is found after the writes).
+  - `<organization id> not swept: <error and code>`: that organization stopped part way. Values of it, and of organizations before it, may already be
+    sealed: fix the cause and run again (what is done is skipped).
   - `could not run`: the environment is invalid (the variables are named, never their values) or the database cannot be reached.
 - **What it leaves out:** the blind index of the sellers. It seals nothing again, its nightly job also erases sellers whose retention ended, and a
   run over a value of format 1 would mark the seller as unreadable. It stays a nightly job.

@@ -6,7 +6,11 @@ import { AuditService } from '@platform/core/audit-module'
 import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { SEALED_BINDING_ENABLED } from '@platform/core/domain'
-import { commandEnvSource as envSource, readDeployedKeyState } from '@platform/core/http'
+import {
+  commandEnvSource as envSource,
+  isCommandOfTheWorker,
+  readDeployedKeyState
+} from '@platform/core/http'
 import { FiscalResealService } from '@platform/fiscal/runtime'
 
 import { CredentialsResealService } from '../credentials/credentials-reseal.service'
@@ -32,6 +36,11 @@ export async function sealedSweep(argv: readonly string[]): Promise<SweepExit> {
   if (!parsed.ok) {
     write(`refused: ${parsed.problem}`)
     write(SWEEP_USAGE)
+    return 2
+  }
+  // The role decides how the database is opened (the context it requires, the lock timeout), and its default is the one of the api
+  if (!isCommandOfTheWorker()) {
+    write('refused: APP_ROLE must be worker, as in the environment of the deployed worker')
     return 2
   }
   const app = await NestFactory.createApplicationContext(SealedSweepModule, {

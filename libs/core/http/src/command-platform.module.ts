@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 
+import { AppRoles } from '@platform/core/config'
 import { env, envSource } from '@platform/core/config/env'
 import { DatabaseModule, utcSessionUrl } from '@platform/core/database'
 import { LoggerModule } from '@platform/core/logger'
@@ -30,3 +31,7 @@ export class CommandPlatformModule {}
 
 // The variables a command reads outside the validated schema of its service (the apps do not read the env themselves)
 export const commandEnvSource = envSource
+
+// Read as the variables are now and not as parsed at import: the default of the schema is the api, which a command of the worker must not take
+export const isCommandOfTheWorker = (): boolean =>
+  envSource(['APP_ROLE'])['APP_ROLE'] === AppRoles.WORKER
