@@ -43,7 +43,8 @@ describe('DsrSellerExportService, what the bucket says', () => {
   })
 
   it.each([
-    ['the store does not answer', new StorageUnavailableError('ECONNREFUSED')],
+    ['the store refuses the connection', new StorageUnavailableError('ECONNREFUSED')],
+    ['the store does not answer in time', new StorageUnavailableError('AbortError')],
     ['the store refuses us', new Error('access denied')]
   ])('lets the failure through when %s', async (_name, failure) => {
     await expect(download(jest.fn().mockRejectedValue(failure))).rejects.toBe(failure)

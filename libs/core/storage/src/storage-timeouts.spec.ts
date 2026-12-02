@@ -1,4 +1,10 @@
-import { Agent, createServer as createHttpServer, type RequestListener } from 'node:http'
+import {
+  Agent,
+  createServer as createHttpServer,
+  get,
+  type IncomingMessage,
+  type RequestListener
+} from 'node:http'
 import { type AddressInfo, createServer as createTcpServer, type Server, Socket } from 'node:net'
 import { Readable } from 'node:stream'
 
@@ -7,6 +13,7 @@ import type { S3Client } from '@aws-sdk/client-s3'
 import { StorageUnavailableError } from '@platform/core/errors'
 import { StorageRequestTimeouts, type StorageTimeouts } from '@platform/core/storage'
 
+import { cutWhenIdle } from './idle-body'
 import { STORAGE_TIMEOUTS } from './storage.constants'
 import { createS3Client, StorageModule } from './storage.module'
 import { StorageService } from './storage.service'
@@ -421,6 +428,71 @@ describe('a store that can not be reached', () => {
       }
     }
   )
+})
+
+describe('what each limit covers', () => {
+  // TCP is made and the handshake of TLS never ends
+  it('counts the handshake of TLS in the limit to connect', async () => {
+    const port = await mute()
+    const timeouts = { ...StorageRequestTimeouts.DEFAULTS, connectionMs: IDLE_MS, idleMs: LONG_MS }
+    const client = createS3Client({
+      bucket: 'bucket',
+      region: 'us-east-1',
+      accessKeyId: 'id',
+      secretAccessKey: 'secret',
+      endpoint: `https://127.0.0.1:${port}`,
+      forcePathStyle: true,
+      timeouts
+    })
+    const storage = new StorageService(client, 'bucket', timeouts)
+    services.push(storage)
+    const { error, ms } = await refusal(storage.put('k', Buffer.from('x'), 'text/plain'))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect(ms).toBeLessThan(BOUND_MS)
+  })
+
+  it('waits for the body of a copy that is silent after its headers, inside the cap of the copy', async () => {
+    const port = await http((request, response) => {
+      request.resume()
+      response.writeHead(200, { 'content-type': 'application/xml' })
+      response.flushHeaders()
+      setTimeout(
+        () => response.end('<CopyObjectResult><ETag>"e"</ETag></CopyObjectResult>'),
+        IDLE_MS * 4
+      )
+    })
+    const storage = storageAt(port, { idleMs: IDLE_MS, copyMs: LONG_MS })
+    await expect(storage.copy('a', 'b')).resolves.toBe(true)
+  })
+
+  it('keeps the cut for a reader that was not listening yet', async () => {
+    const port = await http((_request, response) => {
+      response.writeHead(200, { 'content-length': '10' })
+      response.flushHeaders()
+    })
+    const response = await new Promise<IncomingMessage>(resolve => {
+      get(`http://127.0.0.1:${port}`, resolve).on('error', () => undefined)
+    })
+    cutWhenIdle(response, IDLE_MS)
+    await sleep(IDLE_MS * 3)
+    const { error } = await refusal(text(response))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+  })
+
+  it('gives back what the body of an upload failed with, even when it is named as a time out', async () => {
+    const own = Object.assign(new Error('the source was too slow'), { name: 'TimeoutError' })
+    const storage = new StorageService(
+      { send: jest.fn().mockResolvedValue({}), destroy: jest.fn() } as unknown as S3Client,
+      'bucket'
+    )
+    const body = new Readable({
+      read() {
+        this.destroy(own)
+      }
+    })
+    const { error } = await refusal(storage.putStream('k', body, 'a/b'))
+    expect(error).toBe(own)
+  })
 })
 
 describe('the module', () => {

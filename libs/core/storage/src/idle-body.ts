@@ -31,7 +31,7 @@ export function cutWhenIdle(body: Readable, idleMs: number): Readable {
   )
   timer.unref()
   response.once('close', () => clearInterval(timer))
-  // A reader that has not started to listen must not turn the cut into a crash of the process: it still gets the error when it reads
-  response.on('error', () => undefined)
+  // The cut does not take down a process where nobody listens yet: Node does not emit the error of a response with no listener, and
+  // whoever reads it later still gets it
   return response
 }
