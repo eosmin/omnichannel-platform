@@ -166,6 +166,7 @@ import {
   type IsolationResource,
   type IsolationScene
 } from '../helpers/isolation'
+import { withoutRandomValues } from '../helpers/leaks'
 import { queueOf } from '../helpers/queue'
 import { unopenableSealed } from '../helpers/sealed-fixture'
 
@@ -7912,7 +7913,8 @@ describe('Tenant isolation', () => {
         expect(text).not.toMatch(
           /hasCredentials|hasWebhookSecret|webhookUrl|commissionBps|serviceRatesCents|connectFields|guidePrefix|sampleRawStatus|"contact"|70000000/
         )
-        expect(text).not.toMatch(/77700[123]/)
+        // The figures of the carrier. The random ids, digests and instants are taken out first: six digits can turn up inside them
+        expect(withoutRandomValues(text)).not.toMatch(/77700[123]/)
       }
     })
 
