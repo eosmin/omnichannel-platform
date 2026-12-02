@@ -1,5 +1,6 @@
-import { type BrowserContext, test as base } from '@playwright/test'
+import { type BrowserContext, expect, test as base } from '@playwright/test'
 
+import { brokenTextsIn } from './broken-text'
 import { FORWARDED_FOR, newClientIp } from './client-ip'
 import { answeredCookieConsent } from './cookie-consent'
 import { API_URL, WEB_URL } from './env'
@@ -31,6 +32,7 @@ export const test = base.extend({
   context: async ({ context }, use) => {
     await reachServicesFromOwnAddress(context)
     await use(context)
+    expect(await brokenTextsIn(context, WEB_URL), 'words of a message left unfilled').toEqual([])
   }
 })
 

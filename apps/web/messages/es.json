@@ -4231,7 +4231,7 @@
         "courierPrefixHint": "Hasta 6 letras mayúsculas o dígitos, por ejemplo JM. Las guías se numeran JM-000001, JM-000002…",
         "courierNotes": "Notas (opcional)",
         "credentials": "Credenciales",
-        "credentialsPlaceholder": "{\"apiKey\": \"…\"}",
+        "credentialsPlaceholder": "'{'\"apiKey\": \"…\"'}'",
         "credentialsHint": "Un objeto JSON con lo que te dio el transportista. Se guarda cifrado y no se vuelve a mostrar.",
         "displayName": "Nombre en la lista (opcional)",
         "displayNameHint": "Déjalo vacío para usar el nombre de la cuenta.",
@@ -4299,7 +4299,7 @@
         "isDefault": "Transportista predeterminado",
         "isDefaultHint": "Las guías nuevas y el panel de pedidos empiezan con este. Al elegir otro como predeterminado, este deja de serlo.",
         "credentials": "Reemplazar las credenciales (opcional)",
-        "credentialsPlaceholder": "{\"apiKey\": \"…\"}",
+        "credentialsPlaceholder": "'{'\"apiKey\": \"…\"'}'",
         "credentialsHint": "Un objeto JSON. El transportista lo comprueba primero; si lo rechaza, se quedan las credenciales anteriores.",
         "pickup": {
           "legend": "Recolecciones",
