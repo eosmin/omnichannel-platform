@@ -57,6 +57,8 @@ export function sweepPorts(deps: SweepDependencies): SweepPorts {
         if (page.length < pageSize) return
       }
     },
+    // Counted apart from the pages, so that a run that skipped one cannot answer success
+    organizationCount: () => prisma.client.organization.count(),
     organizationExists: async organizationId =>
       (await prisma.client.organization.findUnique({
         where: { id: organizationId },

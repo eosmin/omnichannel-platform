@@ -34,6 +34,7 @@ export interface SweepPorts {
   deployedKey: () => Promise<RememberedKeyState>
   organizationPages: () => AsyncIterable<string[]> | Iterable<string[]>
   organizationExists: (organizationId: string) => Promise<boolean>
+  organizationCount: () => Promise<number>
   credentials: (organizationId: string, rotate: boolean) => Promise<SweepPass>
   fiscal: (organizationId: string) => Promise<SweepPass>
   // What is left in the database, counted apart from what the passes say they did
@@ -112,6 +113,7 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
     return 2
   }
   let exit: SweepExit = 0
+  let swept = 0
   for await (const page of given === 'all' ? ports.organizationPages() : [given]) {
     for (const organizationId of page) {
       try {
@@ -128,10 +130,19 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
           ports.write
         )
         exit = worst(exit, worst(credentials, fiscal))
+        swept += 1
       } catch (error) {
         ports.write(`${organizationId} not swept: ${describeFailure(error)}`)
         exit = 2
       }
+    }
+  }
+  // The count of what is left sees the format, not the key: after a rotation, an organization nobody visited would still be under the previous one
+  if (given === 'all') {
+    const expected = await ports.organizationCount()
+    if (swept < expected) {
+      ports.write(`${swept} of ${expected} organizations were swept: run again`)
+      exit = worst(exit, 1)
     }
   }
   const lost = ports.auditLost()

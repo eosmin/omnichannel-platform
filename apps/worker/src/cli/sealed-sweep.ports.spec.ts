@@ -61,3 +61,43 @@ describe('The ports of the sealed sweep', () => {
     }
   )
 })
+
+// The table of organizations as the cursor of Prisma pages it
+function organizationsOf(ids: string[]): PrismaService {
+  return {
+    client: {
+      organization: {
+        count: () => Promise.resolve(ids.length),
+        findMany: (query: { take: number; cursor?: { id: string }; skip?: number }) => {
+          const from =
+            query.cursor === undefined ? 0 : ids.indexOf(query.cursor.id) + (query.skip ?? 0)
+          return Promise.resolve(ids.slice(from, from + query.take).map(id => ({ id })))
+        }
+      }
+    }
+  } as unknown as PrismaService
+}
+
+describe('The pages of organizations of the sealed sweep', () => {
+  it.each([0, 1, 2, 3, 4, 5, 7])(
+    'walks every one of %i organizations exactly once',
+    async total => {
+      const ids = Array.from({ length: total }, (_, i) => `org-${i}`)
+      const ports = sweepPorts({
+        prisma: organizationsOf(ids),
+        pageSize: 2
+      } as unknown as Parameters<typeof sweepPorts>[0])
+
+      const seen: string[] = []
+      let pages = 0
+      for await (const page of ports.organizationPages()) {
+        seen.push(...page)
+        pages += 1
+        if (pages > total + 1) throw new Error('the pages do not end')
+      }
+
+      expect(seen).toEqual(ids)
+      expect(await ports.organizationCount()).toBe(total)
+    }
+  )
+})

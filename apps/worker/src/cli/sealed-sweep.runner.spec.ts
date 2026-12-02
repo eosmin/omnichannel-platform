@@ -32,6 +32,7 @@ function ports(over: Partial<SweepPorts> = {}): Fake {
     sameDatabase: () => Promise.resolve(true),
     auditLost: () => 0,
     organizationPages: () => [['org-a'], ['org-b']],
+    organizationCount: () => Promise.resolve(2),
     organizationExists: () => Promise.resolve(true),
     credentials: (organizationId, rotate) => {
       calls.push(`credentials:${organizationId}:${String(rotate)}`)
@@ -113,6 +114,30 @@ describe('The run of the sealed sweep', () => {
 
     expect(p.lines.join('\n')).toContain('current=3')
     expect(p.lines.join('\n')).toContain('pendingBinding={"webhooks.secret":1}')
+  })
+
+  it('answers 1 when the table holds more organizations than the run swept, and says so', async () => {
+    const p = ports({ organizationCount: () => Promise.resolve(3) })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(1)
+
+    expect(p.lines.join('\n')).toContain('2 of 3 organizations were swept')
+  })
+
+  it('does not count the organization that stopped part way as swept', async () => {
+    const p = ports({
+      fiscal: id =>
+        id === 'org-a' ? Promise.reject(new Error('stopped')) : Promise.resolve(pass())
+    })
+
+    expect(
+      await runSealedSweep(
+        { ...APPLY, rotate: true },
+        { ...p, previousKey: true, deployedKey: () => Promise.resolve('current') }
+      )
+    ).toBe(2)
+
+    expect(p.lines.join('\n')).toContain('1 of 2 organizations were swept')
   })
 
   it('sweeps only the organizations it was given', async () => {

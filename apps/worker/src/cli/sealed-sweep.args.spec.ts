@@ -29,7 +29,8 @@ describe('The arguments of the sealed sweep', () => {
     ['a flag taken for an id', ['--org', '--apply']],
     ['an empty id', ['--org', '']],
     ['an unknown flag', ['--all', '--force']],
-    ['a rotation that writes nothing', ['--all', '--rotate']]
+    ['a rotation that writes nothing', ['--all', '--rotate']],
+    ['a rotation of one organization that writes nothing', ['--org', 'a', '--rotate']]
   ])('refuses %s', (_case, argv) => {
     expect(parseSweepArgs(argv)).toEqual({ ok: false, problem: expect.any(String) as string })
   })

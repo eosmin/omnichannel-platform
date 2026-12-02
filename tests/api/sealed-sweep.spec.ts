@@ -334,12 +334,16 @@ describe('The sweep of the sealed values on demand', () => {
     expect(await redis.keys(`${redisKey}*`)).toEqual([])
     expect(await read()).toEqual(before)
 
-    // A Redis that does not answer ends at once, and is not a yes
+    // A Redis that does not answer ends at once and is not a yes. The connection has a listener of its errors: with none ioredis prints
+    // them, and the message names the address
+    const connect = jest.spyOn(Redis.prototype, 'connect')
     const started = Date.now()
     expect(await readRememberedKeyState(mistyped, 'redis://127.0.0.1:1', redisKey)).toBe(
       'unreachable'
     )
     expect(Date.now() - started).toBeLessThan(6000)
+    expect((connect.mock.contexts[0] as Redis).listenerCount('error')).toBeGreaterThan(0)
+    connect.mockRestore()
     for (const line of lines) expect(line).not.toContain(fingerprintOf(mistyped))
     await owner.webhook.delete({ where: { id: webhook } })
   })

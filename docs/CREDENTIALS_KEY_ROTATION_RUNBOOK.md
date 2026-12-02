@@ -331,9 +331,10 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
   set the fiscal values are sealed again with `--apply` alone, as the nightly job does.
 - **The switch:** `--apply` needs `SEALED_BINDING_ENABLED=true` in the environment of the command. It turns nothing on in the api or the worker. It is
   your statement that no replica from before the binding is left: the command never assumes it.
-- **Exit 0:** the 16 counts are zero, no value failed and every audit entry was written. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
+- **Exit 0:** every organization of the table was swept (with `--all`), the 16 counts are zero, no value failed and every audit entry was written. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
   code, see "Read the failures"), a receiver could not be opened for its mask (`maskFailed`), an audit entry could not be written, a row changed meanwhile (`conflicts`: run it again) or a run stopped at a cap without progress. Do not deploy and do
-  not retire a key. A rotation is checked by step 5, not by the count, which only sees the format.
+  not retire a key. The count only sees the format, never the key: after a rotation,
+  never retire the previous key without an exit 0 of `--all --apply --rotate`, and step 5 still applies.
 - **Exit 2, it could not do its work:**
   - `refused: ... SEALED_BINDING_ENABLED`: see above. `--rotate` without a previous key, or an organization that does not exist: fix the arguments.
   - With a previous key set, the command writes only if `CREDENTIALS_ENCRYPTION_KEY` is the key the platform remembers (see "The check of the key
@@ -344,8 +345,8 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
     differs, set `QUEUE_PREFIX` to the one of the worker. If Redis really was emptied, start the worker with the right key so that it remembers it
     again, and be sure of the key first: whatever key it starts with is the one remembered (see the limits in the plan). `Redis could not be read`: Redis. Without a
     previous key Redis is not read.
-  - `could not count what is left`: no `DIRECT_DATABASE_URL`, it is not the database of `DATABASE_URL` (both are checked before the first write, and
-    the run says `Nothing was written`), or its role does not see every row (as in step 0; this one is found after the writes).
+  - `could not count what is left`: no `DIRECT_DATABASE_URL`, it is not the database of `DATABASE_URL` (these are checked before the first write, and
+    the run says `Nothing was written`), or its role does not see every row (as in step 0).
   - `<organization id> not swept: <error and code>`: that organization stopped part way. Values of it, and of organizations before it, may already be
     sealed: fix the cause and run again (what is done is skipped).
   - `could not run`: the environment is invalid (the variables are named, never their values) or the database cannot be reached.

@@ -84,8 +84,37 @@ describe('The verdict of the sealed sweep', () => {
     })
 
     expect(same).toBe(expected)
-    expect(database.statements).toEqual([DATABASE_IDENTITY_SQL])
+    expect(database.statements[0]).toBe(DATABASE_IDENTITY_SQL)
+    expect(database.statements.filter(sql => sql.startsWith('SELECT count'))).toEqual([])
     expect(database.ended).toBe(true)
+  })
+
+  it('says before any write that the role does not see every row', async () => {
+    const lines: string[] = []
+
+    const may = await sealedSweepPreflight({
+      ownerUrl: URL_OF_OWNER,
+      identityOfTheSweep: () => Promise.resolve(SAME),
+      open: () => fake({ hidden: ['webhooks'] }).client,
+      write: line => lines.push(line)
+    })
+
+    expect(may).toBe(false)
+    expect(lines.join('\n')).toContain('does not see every row of webhooks')
+  })
+
+  it('is 2 when the swept database cannot be identified', async () => {
+    const lines: string[] = []
+
+    const exit = await sealedSweepVerdict({
+      ownerUrl: URL_OF_OWNER,
+      identityOfTheSweep: () => Promise.resolve(undefined),
+      open: () => fake().client,
+      write: line => lines.push(line)
+    })
+
+    expect(exit).toBe(2)
+    expect(lines.join('\n')).toContain('is not the database')
   })
 
   it('is 2 without the URL of the owner', async () => {

@@ -2,6 +2,7 @@ import pg from 'pg'
 
 import {
   describeTarget,
+  requireEveryRow,
   runFormat1Count,
   type Queryable
 } from '@platform/core/database/sealed-format1-count'
@@ -85,9 +86,16 @@ async function onTheSweptDatabase<T>(
   }
 }
 
-// Asked before the first write
+// Asked before the first write: the same database, and a role that will be able to count it
 export function sealedSweepPreflight(input: VerdictInput): Promise<boolean> {
-  return onTheSweptDatabase(input, () => Promise.resolve(true), false)
+  return onTheSweptDatabase(
+    input,
+    async client => {
+      await requireEveryRow(client)
+      return true
+    },
+    false
+  )
 }
 
 // What is left, by the count of `pnpm sealed:count-format1` (it refuses a role that row level security may hide a row from)

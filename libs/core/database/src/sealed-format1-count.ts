@@ -111,22 +111,28 @@ export function hiddenRowsStatement(tables: readonly string[]): string {
 // The count, or an error when a zero could be a row that is hidden. The check goes before AND after the count, in its transaction: the locks that
 // the SELECTs hold keep row security and the policies of those tables as they were counted (the check after), but they do not hold the role, whose
 // attributes and memberships can change under it (the check before)
+// Throws when row level security may hide a row of one of those tables from the role of this connection
+export async function requireEveryRow(
+  db: Queryable,
+  columns: readonly SealedColumn[] = SEALED_FORMAT1_COLUMNS
+): Promise<void> {
+  const { rows } = await db.query(
+    hiddenRowsStatement([...new Set(columns.map(({ table }) => table))])
+  )
+  if (rows.length > 0) {
+    throw new Error(
+      `the role of DIRECT_DATABASE_URL does not see every row of ${rows.map(row => String(row['name'])).join(', ')} (row level security): this is not a zero. Use the role that runs the migrations (the owner of the database), never one of the application or of the pooler`
+    )
+  }
+}
+
 export async function countSeeingEveryRow(
   db: Queryable,
   columns: readonly SealedColumn[] = SEALED_FORMAT1_COLUMNS
 ): Promise<Format1Count[]> {
-  const statement = hiddenRowsStatement([...new Set(columns.map(({ table }) => table))])
-  const requireEveryRow = async (): Promise<void> => {
-    const { rows } = await db.query(statement)
-    if (rows.length > 0) {
-      throw new Error(
-        `the role of DIRECT_DATABASE_URL does not see every row of ${rows.map(row => String(row['name'])).join(', ')} (row level security): this is not a zero. Use the role that runs the migrations (the owner of the database), never one of the application or of the pooler`
-      )
-    }
-  }
-  await requireEveryRow()
+  await requireEveryRow(db, columns)
   const counts = await countFormat1(db, columns)
-  await requireEveryRow()
+  await requireEveryRow(db, columns)
   return counts
 }
 
