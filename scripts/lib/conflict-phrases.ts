@@ -208,3 +208,50 @@ export function findDebtGrowth(previous: ConflictDebt, next: ConflictDebt): stri
     })
   ]
 }
+
+export type GitRun = (args: readonly string[]) => {
+  status: number | null
+  stdout: string
+  stderr: string
+  error?: Error | undefined
+}
+
+export type DebtOfMain = { debt: ConflictDebt; skipped?: never } | { skipped: string; debt?: never }
+
+const isDebt = (value: unknown): value is ConflictDebt => {
+  const debt = value as Partial<ConflictDebt> | null
+  return Array.isArray(debt?.kinds) && typeof debt.bare === 'object' && debt.bare !== null
+}
+
+// The lists as the merge base with main has them. Fails closed: only a base without the file (or, outside CI, no main
+// at all) is not compared, and that is said. Any other trouble of git throws: a silent skip would let a list rise
+export function readDebtOfMain(git: GitRun, file: string, requireMain: boolean): DebtOfMain {
+  const run = (...args: string[]): string => {
+    const { status, stdout, stderr, error } = git(args)
+    if (status !== 0 || error !== undefined)
+      throw new Error(`git ${args.join(' ')} failed: ${error?.message ?? stderr.trim()}`)
+    return stdout.trim()
+  }
+  const ref = ['origin/main', 'main'].find(
+    candidate => git(['rev-parse', '--verify', '--quiet', candidate]).status === 0
+  )
+  const found = ref === undefined ? undefined : git(['merge-base', ref, 'HEAD'])
+  if (found === undefined || found.status !== 0) {
+    const reason = 'cannot find main to compare the conflict debt with (fetch-depth 0?)'
+    if (requireMain) throw new Error(reason)
+    return { skipped: `the conflict debt was not compared: ${reason}` }
+  }
+  const base = found.stdout.trim()
+  // Asked apart from `show`, whose failure for a missing file reads like any other in the words of git
+  if (run('ls-tree', '--name-only', base, '--', file) === '')
+    return { skipped: `the conflict debt was not compared: the base has no ${file} yet` }
+  const text = run('show', `${base}:${file}`)
+  let debt: unknown
+  try {
+    debt = JSON.parse(text)
+  } catch {
+    debt = undefined
+  }
+  if (!isDebt(debt)) throw new Error(`${file} of ${base} is not the lists of the conflict debt`)
+  return { debt }
+}

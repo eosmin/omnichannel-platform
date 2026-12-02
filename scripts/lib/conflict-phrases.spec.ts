@@ -3,7 +3,9 @@ import {
   countBareConflicts,
   findConflictPhraseProblems,
   findDebtGrowth,
-  findUnlistedKindSenders
+  findUnlistedKindSenders,
+  type GitRun,
+  readDebtOfMain
 } from './conflict-phrases'
 
 const input = (over: Partial<ConflictCheckInput> = {}): ConflictCheckInput => ({
@@ -127,6 +129,10 @@ describe('countBareConflicts', () => {
     'resourceConflict(`a ) in a template`, { conflict: AConflicts.TAKEN })',
     'resourceConflict(message, { from, to, conflict })',
     'resourceConflict(t(id), { conflict: AConflicts.TAKEN })',
+    "resourceConflict('x', ({ conflict: AConflicts.TAKEN }))",
+    "resourceConflict('x', { conflict: AConflicts.TAKEN } satisfies Meta)",
+    "new PlatformException(ErrorCodes.SOMETHING_ELSE, 'x', 409)",
+    "new AuditEntry(ErrorCodes.RESOURCE_CONFLICT, 'x')",
     'resourceConflict(message, a ? { conflict: AConflicts.TAKEN } : { conflict: AConflicts.FULL })',
     'new PlatformException(ErrorCodes.RESOURCE_CONFLICT, m, 409, { conflict: A.B })',
     "// resourceConflict('x')",
@@ -152,7 +158,9 @@ describe('findUnlistedKindSenders', () => {
     'const conflict = (m: string, kind: string) => resourceConflict(m, { conflict: kind })',
     'x({ conflict: undefined })',
     "x({ 'conflict': 'typed' })",
-    'x({ conflict: AConflicts[name] })'
+    'x({ conflict: AConflicts[name] })',
+    'x({ conflict: kinds.AConflicts.TAKEN })',
+    'x({ conflict: kindsOf(a).TAKEN })'
   ])('fails closed on a kind it cannot read as a constant of kinds: %j', text => {
     expect(found(text)).toEqual([
       'a.ts: 1 conflict kinds that are not a *Conflicts constant written there, 0 listed (write the constant; an error code goes as the code)'
@@ -162,6 +170,8 @@ describe('findUnlistedKindSenders', () => {
   it.each([
     'x({ conflict: AConflicts.TAKEN })',
     'x({ conflict: AConflicts.TAKEN as const })',
+    'x({ conflict: (AConflicts.TAKEN) })',
+    'x({ conflict: AConflicts.TAKEN satisfies Kind })',
     'x({ conflict: a ? AConflicts.TAKEN : BConflicts.FULL })',
     "// resourceConflict(m, { conflict: 'an example' })",
     "/* x({ conflict: 'an example' }) */",
@@ -205,5 +215,87 @@ describe('findDebtGrowth', () => {
       'AConflicts.new',
       'b.ts: 0 -> 1'
     ])
+  })
+})
+
+describe('readDebtOfMain', () => {
+  const DEBT = { kinds: ['AConflicts.old'], bare: { 'a.ts': 1 } }
+  type Result = ReturnType<GitRun>
+  const ok = (stdout = ''): Result => ({ status: 0, stdout, stderr: '' })
+  const failed = (stderr = 'fatal: boom'): Result => ({ status: 128, stdout: '', stderr })
+  // A git that answers well, except what a case replaces
+  const git =
+    (over: Partial<Record<string, Result>> = {}): GitRun =>
+    args =>
+      over[args[0] ?? ''] ??
+      {
+        'rev-parse': ok('abc'),
+        'merge-base': ok('base\n'),
+        'ls-tree': ok('d.json\n'),
+        show: ok(JSON.stringify(DEBT))
+      }[args[0] ?? ''] ??
+      failed()
+  const read = (run: GitRun, requireMain = true): ReturnType<typeof readDebtOfMain> =>
+    readDebtOfMain(run, 'd.json', requireMain)
+
+  it('reads the lists of the merge base', () => {
+    const asked: string[] = []
+    const run = git()
+    expect(
+      read(args => {
+        asked.push(args.join(' '))
+        return run(args)
+      })
+    ).toEqual({ debt: DEBT })
+    expect(asked).toContain('merge-base origin/main HEAD')
+    expect(asked).toContain('show base:d.json')
+  })
+
+  it('falls back to the local main when there is no remote one', () => {
+    const run = git()
+    const asked: string[] = []
+    read(args => {
+      asked.push(args.join(' '))
+      return args.includes('origin/main') ? failed() : run(args)
+    })
+    expect(asked).toContain('merge-base main HEAD')
+  })
+
+  it('says it compared nothing when the base has no such file', () => {
+    expect(read(git({ 'ls-tree': ok('') }))).toEqual({
+      skipped: 'the conflict debt was not compared: the base has no d.json yet'
+    })
+  })
+
+  it.each(['rev-parse', 'merge-base'])(
+    'fails with --require-main when %s cannot find main, and says it otherwise',
+    command => {
+      const run = git({ [command]: failed() })
+      expect(() => read(run)).toThrow(/cannot find main/)
+      expect(read(run, false).skipped).toMatch(/was not compared: cannot find main/)
+    }
+  )
+
+  it.each([
+    ['ls-tree fails', { 'ls-tree': failed('fatal: bad object') }, /bad object/],
+    ['show fails', { show: failed('fatal: permission denied') }, /permission denied/],
+    [
+      'the output is cut by the buffer',
+      { show: { status: null, stdout: '{', stderr: '', error: new Error('ENOBUFS') } },
+      /ENOBUFS/
+    ],
+    ['the text is cut', { show: ok('{"kinds": [') }, /is not the lists/],
+    ['the text is another thing', { show: ok('{}') }, /is not the lists/],
+    ['the text is nothing', { show: ok('null') }, /is not the lists/],
+    ['there are no counts', { show: ok('{"kinds": []}') }, /is not the lists/],
+    ['the counts are empty', { show: ok('{"kinds": [], "bare": null}') }, /is not the lists/],
+    [
+      'git says it went well but the call did not',
+      { show: { status: 0, stdout: '{}', stderr: '', error: new Error('ETIMEDOUT') } },
+      /ETIMEDOUT/
+    ]
+  ])('never skips the comparison when %s', (_name, over, message) => {
+    expect(() => read(git(over))).toThrow(message)
+    expect(() => read(git(over), false)).toThrow(message)
   })
 })

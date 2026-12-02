@@ -17,6 +17,8 @@ import {
   type ConflictDebt,
   findConflictPhraseProblems,
   findDebtGrowth,
+  type GitRun,
+  readDebtOfMain,
   type SourceFile
 } from './lib/conflict-phrases'
 import { findMissingTranslations, flattenKeys, type LocaleKeys } from './lib/translations'
@@ -96,25 +98,15 @@ const DEBT_FILE = 'scripts/conflict-phrase-debt.json'
 // The lists cannot be raised to make the check pass: they are compared with the ones of main. With --require-main
 // (CI) a missing ref fails, because skipping the comparison would let a pull request raise its own limit
 function debtOfMain(): ConflictDebt | undefined {
-  const ref = ['origin/main', 'main'].find(
-    candidate => spawnSync('git', ['rev-parse', '--verify', '--quiet', candidate]).status === 0
-  )
-  const base =
-    ref === undefined
-      ? undefined
-      : spawnSync('git', ['merge-base', ref, 'HEAD'], { encoding: 'utf8' })
-  if (base === undefined || base.status !== 0) {
-    if (argv.includes('--require-main')) {
-      console.error('cannot find main to compare the conflict debt with (fetch-depth 0?)')
-      exit(1)
-    }
-    return undefined
+  const git: GitRun = args => spawnSync('git', [...args], { encoding: 'utf8' })
+  try {
+    const { debt, skipped } = readDebtOfMain(git, DEBT_FILE, argv.includes('--require-main'))
+    if (skipped !== undefined) console.warn(skipped)
+    return debt
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    exit(1)
   }
-  const shown = spawnSync('git', ['show', `${base.stdout.trim()}:${DEBT_FILE}`], {
-    encoding: 'utf8'
-  })
-  // The commit that creates the lists has nothing to compare with
-  return shown.status === 0 ? (JSON.parse(shown.stdout) as ConflictDebt) : undefined
 }
 
 const debt = JSON.parse(readFileSync(DEBT_FILE, 'utf8')) as ConflictDebt
