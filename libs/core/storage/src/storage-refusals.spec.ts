@@ -1,6 +1,7 @@
+import { once } from 'node:events'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { Readable } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import { inspect } from 'node:util'
 
 import type { S3Client } from '@aws-sdk/client-s3'
@@ -201,6 +202,38 @@ describe('an answer that dresses up as something else', () => {
     expect(everything(error)).not.toContain('MARK-')
   })
 
+  // Some codes pick a class of the SDK, and the one of its base leaves `$fault` with no value on an answer it did read
+  describe.each([
+    'S3ServiceException',
+    'smithy.ts.sdk.synthetic.com.amazonaws.s3#S3ServiceException',
+    'NoSuchKey',
+    'NotFound',
+    'NoSuchBucket',
+    'NoSuchUpload',
+    'InvalidObjectState',
+    'AccessDenied',
+    'ServiceException',
+    'UnknownError',
+    'Unknown',
+    'InternalError'
+  ])('with the code %s', code => {
+    it.each([
+      '<name>TimeoutError</name><code>MARKSECRET</code>',
+      '<code>HPE_MARKSECRET</code>',
+      '<code>ECONNRESET</code>',
+      '<code>EPERM</code>',
+      '<$fault></$fault><$response>MARKSECRET</$response><code>ECONNRESET</code>'
+    ])('and %s stays a refusal', async elements => {
+      const storage = await storageAnswering(
+        answering(403, dressed(`<Code>${code}</Code>${elements}`))
+      )
+      const error = await failure(storage.delete('k'))
+      expect(error).toBeInstanceOf(StorageRefusedError)
+      expect(error).toMatchObject({ $metadata: { httpStatusCode: 403 } })
+      expect(everything(error)).not.toContain('MARKSECRET')
+    })
+  })
+
   it('a missing object with such an element is still missing', async () => {
     const storage = await storageAnswering(
       answering(404, dressed('<Code>NoSuchKey</Code><code><x>1</x></code>'))
@@ -236,22 +269,71 @@ describe('what the status still decides', () => {
   })
 })
 
-// What the client does with an error, whatever raised it. Given by hand: under jest an error of Node itself is of another realm
-async function leaving(raw: Error): Promise<Error> {
-  let step: ((next: () => Promise<never>) => (args: unknown) => Promise<unknown>) | undefined
+type Next = (args: unknown) => Promise<unknown>
+
+// The two steps the storage adds to a client: the one next to the transport and the outermost one
+function steps(): { note: (next: Next) => Next; reduce: (next: Next) => Next } {
+  const added = new Map<string, (next: Next) => Next>()
   reduceRefusals({
-    middlewareStack: { add: (middleware: typeof step) => (step = middleware) }
+    middlewareStack: {
+      add: (step: (next: Next) => Next, options: { name: string }) => added.set(options.name, step)
+    }
   } as unknown as S3Client)
-  return failure((step as NonNullable<typeof step>)(() => Promise.reject(raw))({}))
+  return {
+    note: added.get('noteStorageTransportErrors') as (next: Next) => Next,
+    reduce: added.get('reduceStorageRefusals') as (next: Next) => Next
+  }
 }
+
+// What the client does with an error. Given by hand: under jest an error of Node itself is of another realm, and the SDK wraps it, so
+// the real ones can not be followed here. `transport` says whether the transport raised it, or the SDK built it from an answer
+async function leaving(raw: Error, transport = true): Promise<Error> {
+  const { note, reduce } = steps()
+  const raise: Next = () => Promise.reject(raw)
+  return failure(reduce(transport ? note(raise) : raise)({}))
+}
+
+// The other way an error is of the transport: the body of the answer fails while the SDK reads it, after the status arrived
+describe('an answer whose body is lost', () => {
+  it('is not available, whatever status it had', async () => {
+    const { note, reduce } = steps()
+    const body = new PassThrough()
+    const lost = Object.assign(new Error('aborted'), {
+      code: 'ECONNRESET',
+      $metadata: { httpStatusCode: 403 }
+    })
+    const transport = note(() => Promise.resolve({ response: { body } }))
+    const reading: Next = async args => {
+      await transport(args)
+      const read = once(body, 'end')
+      body.destroy(lost)
+      return read
+    }
+    const error = await failure(reduce(reading)({}))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect((error as StorageUnavailableError).reason).toBe('ECONNRESET')
+  })
+})
 
 describe('what leaves the client', () => {
   // The SDK of today gives `$metadata` to every answer; one with the hidden response only is still an answer
   it('reduces an error that only holds the hidden response', async () => {
     const raw = Object.assign(new Error('MARK-MESSAGE'), { $response: { statusCode: 403 } })
-    const error = await leaving(raw)
+    const error = await leaving(raw, false)
     expect(error).toBeInstanceOf(StorageRefusedError)
     expect(everything(error)).not.toContain('MARK-')
+  })
+
+  // The same fields on an error the transport did not raise were written by whoever answered
+  it.each<[string, object]>([
+    ['the code of a lost connection', { code: 'ECONNRESET' }],
+    ['the code of a parse error', { code: 'HPE_MARK' }],
+    ['the name of a time out', { name: 'TimeoutError', code: 'MARK' }]
+  ])('believes no %s on an answer', async (_name, fields) => {
+    const raw = Object.assign(new Error('x'), { $metadata: { httpStatusCode: 403 } }, fields)
+    const error = await leaving(raw, false)
+    expect(error).toBeInstanceOf(StorageRefusedError)
+    expect(everything(error)).not.toContain('MARK')
   })
 
   // The status of the answer is on the error when the connection is lost while its body is read
@@ -285,6 +367,14 @@ describe('what leaves the client', () => {
     expect(await leaving(raw)).toBe(raw)
   })
 
+  it('keeps no bytes of a parse error whose code has a digit', async () => {
+    const raw = Object.assign(new Error('x'), {
+      code: 'HPE_PAUSED_H2_UPGRADE',
+      rawPacket: 'MARK-PACKET'
+    })
+    expect(everything(await leaving(raw))).not.toContain('MARK-')
+  })
+
   it.each(['EPERM', 'EACCES', 'EAI_FAIL'])('names no address for %s', async code => {
     const error = await leaving(Object.assign(new Error('connect MARK-HOST:9000'), { code }))
     expect(error).toBeInstanceOf(StorageUnavailableError)
@@ -301,7 +391,8 @@ describe('what leaves the client', () => {
     ['Unknown', 503]
   ])('does not call a refusal what is not one (%s, %i)', async (name, status) => {
     const error = await leaving(
-      Object.assign(new Error('x'), { name, $metadata: { httpStatusCode: status } })
+      Object.assign(new Error('x'), { name, $metadata: { httpStatusCode: status } }),
+      false
     )
     expect(error.message).toBe(
       `the object storage answered with an error (${name === 'Error' ? 'StorageRefused' : String(name)}, ${status})`
