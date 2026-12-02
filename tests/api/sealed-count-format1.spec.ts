@@ -342,6 +342,26 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       })
     })
 
+    // The locks of the count hold policies and owners still, but not a role: `ALTER ROLE ... BYPASSRLS` or a `GRANT` of the owner can arrive in the
+    // middle, so the role must see every row both before the count and after it
+    it.each(['before', 'after'])(
+      'refuses when the role does not see every row %s the count only',
+      async when => {
+        let counted = false
+        const db = {
+          query: (sql: string) => {
+            if (!sql.includes('row_security_active')) {
+              counted = true
+              return Promise.resolve({ rows: [{ n: 0 }] })
+            }
+            const hidden = counted === (when === 'after')
+            return Promise.resolve({ rows: hidden ? [{ name: 'webhooks' }] : [] })
+          }
+        }
+        await expect(countSeeingEveryRow(db)).rejects.toThrow(/does not see every row of webhooks/)
+      }
+    )
+
     it('prints no count and no verdict when it refuses', async () => {
       await enforced(async () => {
         await as('platform_app')

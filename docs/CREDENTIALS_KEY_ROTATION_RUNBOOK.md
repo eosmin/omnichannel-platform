@@ -194,7 +194,8 @@ REFUSES TO RUN while one value of those columns is not format 2, so:
    other that may `SELECT` but is bound by the policies would count zero over a table that holds format 1. The script checks, for each table it counted,
    that row security does not apply to the role (superuser, `BYPASSRLS`, an owner without `FORCE`, security off) or that a policy shows it every row (the
    `<table>_owner` policy of the role that ran the migrations); otherwise it prints no count and exits 2, naming the tables. If the ownership of the
-   tables was moved to another role after migrating, the policies still name the old one: use the role they name, or a superuser. Run it on every environment, `platform_dev` of the owner included, and again right
+   tables was moved to another role after migrating, the policies still name the old one, and that one may have lost its `SELECT`: use a superuser or a role
+   with `BYPASSRLS`. Run it on every environment, `platform_dev` of the owner included, and again right
    before the deploy (a pod of the old build can still write format 1 between the count and the deploy).
    **Why the count and not the deploy tells you:** the migration does abort when a value is left (its `DO` block names the table, the column and the
    count), but `prisma migrate deploy` does NOT print that. The script carries its own `BEGIN`, the `RAISE` leaves the transaction aborted and Prisma
@@ -204,11 +205,18 @@ REFUSES TO RUN while one value of those columns is not format 2, so:
    let the sweep run until the count is zero. Read it with the `pendingBinding` of the sweep log line, or with
    `pnpm sealed:count-format1` (step 0; do not write the `SELECT` by hand: `get_byte(<column>, 0)` fails on an empty value, and the script counts an
    empty value as not format 2, as the `CHECK` does) (the owner's task, on real data: `platform_dev` of the owner too, before the migration runs on it).
-   **There is no command that runs the sweep now:** it is queued only by the scheduler of the worker, every night at 05:15 UTC. Wait for that run, read
-   the log line of each organization (`pendingBinding`, see "Read the report" below), and count again.
+   **There is no command that runs a sweep now, and there are two sweeps, each queued only by the scheduler of the worker; count after BOTH ran:**
+   - 05:15 UTC, the 9 columns that are not fiscal (`carrier_connections`, `channel_connections`, `data_subject_requests`, `plugin_installations`,
+     `webhooks`): one line per organization, with `pendingBinding` (see "Read the report" below).
+   - 04:30 UTC, inside the nightly check of the books, the 7 fiscal columns (`customer_fiscal_data`, `excluded_subject_purchases`,
+     `fiscal_contingencies`, `fiscal_documents`, `fiscal_issuers`): the line is `the fiscal values were checked for the previous key and the masks`
+     (`failed`, `truncated`; it has no `pendingBinding`). It is queued only for an organization that has set up its books. If a fiscal column stays above
+     zero after that run with `failed` empty, waiting does not help: do not deploy and ask for a fix.
+
 2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build), **in a maintenance window** (see
    "Maintenance window" below), in this order: stop the traffic of the api and the worker, count once more (step 0, exit 0), run
-   `prisma migrate deploy`, check the constraints (below), start the build of PR 4. No pod of an older build may run again and write format 1: its write
+   `prisma migrate deploy`, check the constraints (below), recycle the pooler and every open session if `20270328130000_session_utc_dsr_lookups` was among
+   the pending migrations (below), start the build of PR 4. No pod of an older build may run again and write format 1: its write
    fails against the CHECK. One `prisma migrate deploy` applies every pending migration in the order of their folder names; do not split it.
 3. Never turn the switch on in an environment that still has the build before the binding (it cannot open format 2).
 A value left in format 1 in a column of the list is what stops the migration: fix it with the sweep and count again with step 0.
@@ -252,8 +260,9 @@ safe to run twice); roll the code back BEFORE it, because the readers of PR 4 re
 **The rollback script does not tell Prisma:** the migration stays recorded as applied, so the next `prisma migrate deploy` says there is nothing to apply and
 the `CHECK`s do not come back by themselves (`migrate resolve --rolled-back` does not help: it answers `P3012` for a migration that did not fail). To put
 them back when the build of PR 4 returns, count again (step 0) and run the migration by hand with the role of the migrations,
-`psql "$DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 -f libs/core/database/prisma/migrations/20270328100000_sealed_refuse_format_1/migration.sql`, then check
+`psql "${DIRECT_DATABASE_URL:?}" -v ON_ERROR_STOP=1 -f libs/core/database/prisma/migrations/20270328100000_sealed_refuse_format_1/migration.sql`, then check
 the constraints with the query above.
+`psql` does not read the `.env` files: export `DIRECT_DATABASE_URL` in the shell first, and check that it names the host and database that step 0 printed.
 
 **What to know first (builds before PR 4).** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
 worker would read the secret of a webhook as unreadable and lose the delivery without a retry (a webhook that fails often turns itself off), and
