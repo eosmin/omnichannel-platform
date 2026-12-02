@@ -15,7 +15,10 @@ export const UNREACHABLE_CODES: ReadonlySet<string> = new Set([
   'ENETUNREACH',
   'EADDRNOTAVAIL',
   'ENETDOWN',
-  'EHOSTDOWN'
+  'EHOSTDOWN',
+  'EPERM',
+  'EACCES',
+  'EAI_FAIL'
 ])
 
 // What S3 names the answer for a bucket that has no default encryption configured

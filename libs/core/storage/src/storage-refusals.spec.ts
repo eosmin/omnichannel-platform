@@ -152,6 +152,63 @@ describe('what a third party writes in the fields that are kept', () => {
   })
 })
 
+// Whatever raises it, the reason is a code in shape or nothing: it goes to the log
+describe('the reason of an unavailable store', () => {
+  it.each(['ECONNRESET', 'HTTP507', 'IdleBody', 'HPE_INVALID_HEADER_TOKEN', 'TimeoutError'])(
+    'keeps %s',
+    reason => {
+      expect(new StorageUnavailableError(reason).reason).toBe(reason)
+    }
+  )
+
+  it.each<[string, unknown]>([
+    ['free text', 'MARK bucket/key'],
+    ['a long one', 'M'.repeat(65)],
+    ['not text', { MARK: 1 }],
+    ['nothing', undefined]
+  ])('drops %s', (_name, reason) => {
+    const error = new StorageUnavailableError(reason)
+    expect(error.reason).toBe('Unknown')
+    expect(everything(error)).not.toMatch(/MARK|MMMM/)
+  })
+})
+
+// The SDK copies every element of the answer onto its error, so a store (or a proxy) can write the fields that tell the errors of Node and
+// our own apart
+describe('an answer that dresses up as something else', () => {
+  const dressed = (elements: string): string => `<?xml version="1.0"?><Error>${elements}</Error>`
+
+  it.each([
+    ['a code like the one of a parse error', '<Code>AccessDenied</Code><code>HPE_ MARK-KEY</code>'],
+    ['the code of a lost connection', '<Code>AccessDenied</Code><code>ECONNRESET</code>'],
+    [
+      'our own error with a reason',
+      '<Code>StorageUnavailableError</Code><reason>MARK-KEY</reason>'
+    ],
+    ['the name of a time out', '<Code>TimeoutError</Code>'],
+    ['a time out with a code of its own', '<Code>TimeoutError</Code><code>MARK-KEY</code>'],
+    ['a parse error code in shape', '<Code>AccessDenied</Code><code>HPE_MARK</code>'],
+    [
+      'a name element',
+      '<Code>AccessDenied</Code><name>StorageUnavailableError</name><reason>MARK-KEY</reason>'
+    ],
+    ['a code that is not text', '<Code>AccessDenied</Code><code><x>MARK-KEY</x></code>']
+  ])('stays a refusal with %s', async (_name, elements) => {
+    const storage = await storageAnswering(answering(403, dressed(elements)))
+    const error = await failure(storage.delete('k'))
+    expect(error).toBeInstanceOf(StorageRefusedError)
+    expect(error.name).not.toMatch(/^(StorageUnavailableError|TimeoutError|AbortError)$/)
+    expect(everything(error)).not.toContain('MARK-')
+  })
+
+  it('a missing object with such an element is still missing', async () => {
+    const storage = await storageAnswering(
+      answering(404, dressed('<Code>NoSuchKey</Code><code><x>1</x></code>'))
+    )
+    await expect(storage.stream('k')).resolves.toBeNull()
+  })
+})
+
 describe('what the status still decides', () => {
   it('an object that is not there is null', async () => {
     const storage = await storageAnswering(answering(404, refusal('NoSuchKey')))
@@ -220,9 +277,23 @@ describe('what leaves the client', () => {
     expect(everything(error)).not.toContain('MARK-')
   })
 
-  it('leaves an abort and an error of its own code as they are', async () => {
-    const abort = Object.assign(new Error('aborted'), { name: 'AbortError' })
-    expect(await leaving(abort)).toBe(abort)
+  it.each([
+    ['an abort', { name: 'AbortError' }],
+    ['a bad certificate', { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }]
+  ])('leaves %s as it is', async (_name, fields) => {
+    const raw = Object.assign(new Error('x'), fields)
+    expect(await leaving(raw)).toBe(raw)
+  })
+
+  it.each(['EPERM', 'EACCES', 'EAI_FAIL'])('names no address for %s', async code => {
+    const error = await leaving(Object.assign(new Error('connect MARK-HOST:9000'), { code }))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect(everything(error)).not.toContain('MARK-')
+  })
+
+  it('says why in the message, which is all the readiness check keeps', async () => {
+    const error = await leaving(Object.assign(new Error('x'), { code: 'ENOTFOUND' }))
+    expect(error.message).toBe('the object storage is not available (ENOTFOUND)')
   })
 
   it.each<[unknown, number]>([
