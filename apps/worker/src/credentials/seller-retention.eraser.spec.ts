@@ -124,4 +124,32 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
       truncated: false
     })
   })
+
+  it('does not stop for failures that are not of the record, however many in a row', async () => {
+    const { eraser, queryRaw } = build([hashes(4)])
+    queryRaw.mockRejectedValue(new Error('lock'))
+    expect(await eraser.run(ORGANIZATION)).toMatchObject({
+      considered: 4,
+      failed: 4,
+      truncated: false
+    })
+  })
+
+  it.each([
+    ['a seller that is held', () => Promise.resolve([{ n: 0 }])],
+    ['an erasure that fails', () => Promise.reject(new Error('lock'))]
+  ])(
+    'starts the count again after %s: only records IN A ROW stop the run',
+    async (_name, third) => {
+      const { eraser, queryRaw, log } = build([hashes(5)])
+      queryRaw
+        .mockResolvedValueOnce(erased)
+        .mockResolvedValueOnce(erased)
+        .mockImplementationOnce(third)
+        .mockResolvedValueOnce(erased)
+        .mockResolvedValueOnce(erased)
+      log.mockRejectedValue(new Error('refused'))
+      expect(await eraser.run(ORGANIZATION)).toMatchObject({ considered: 5, truncated: false })
+    }
+  )
 })

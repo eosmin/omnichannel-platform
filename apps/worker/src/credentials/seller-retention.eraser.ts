@@ -113,7 +113,6 @@ export class SellerRetentionEraser {
             return report
           }
           if (erased > 0) {
-            recordFailuresInARow = 0
             report.erasedSellers += 1
             report.erasedRows += erased
           } else {
@@ -126,14 +125,15 @@ export class SellerRetentionEraser {
             { organizationId, errorName: errorName(error) },
             'the erasure of a seller after its retention failed'
           )
-          // Records that fail one after another are not about the sellers: every other one would be erased, rolled back and waited for
-          // in turn, holding the locks of the organization each time. The run stops, as at a -1. One alone does not stop it: a seller
-          // whose erasure takes the whole unit also fails at its record, and would hold the ones after it every night
-          if (recordRefused) recordFailuresInARow += 1
-          if (recordFailuresInARow >= SellerRetentionErase.MAX_RECORD_FAILURES_IN_A_ROW) {
-            report.truncated = true
-            return report
-          }
+        }
+        // Records that fail one after another are not about the sellers: every other one would be erased, rolled back and waited for
+        // in turn, holding the locks of the organization each time. The run stops, as at a -1. One alone does not stop it: a seller
+        // whose erasure takes the whole unit also fails at its record. Any other outcome starts the count again. The next night asks
+        // in the same order, so sellers that fail their record every night, together, would keep the later ones waiting (plan, 7.3)
+        recordFailuresInARow = recordRefused ? recordFailuresInARow + 1 : 0
+        if (recordFailuresInARow >= SellerRetentionErase.MAX_RECORD_FAILURES_IN_A_ROW) {
+          report.truncated = true
+          return report
         }
       }
       if (page.length < pageSize) break
