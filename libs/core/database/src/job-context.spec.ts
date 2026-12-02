@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { JobLockTimeout } from '@platform/core/errors'
 
 import {
@@ -115,6 +118,13 @@ describe('JobContext', () => {
       await new JobContext(prisma).forStore(STORE, () => Promise.resolve(1), { timeout: 500 })
 
       expect(contexts[0]?.lockTimeoutMs).toBe(1)
+    })
+
+    it('takes the value from JobLockTimeout and writes no literal of its own, in the class or in the statement that sets it', () => {
+      for (const file of ['job-context.ts', 'prisma.service.ts']) {
+        const source = readFileSync(join(__dirname, file), 'utf8')
+        expect(source).not.toMatch(/\b10_?000\b|'10s'|"10s"/)
+      }
     })
 
     it('does not change the limit of a request when a job context joins it', async () => {
