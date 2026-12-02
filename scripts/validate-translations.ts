@@ -1,11 +1,20 @@
 // Fails when a supported locale lacks a key of the source locale, or the source lacks a key that
 // the constants imply (enum values, error codes, notification types).
 // Usage: tsx scripts/validate-translations.ts
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { exit } from 'node:process'
 
+import * as domain from '@platform/core/domain'
 import { generatedI18nKeys, SOURCE_LOCALE, SUPPORTED_LOCALES } from '@platform/core/i18n'
 
+import {
+  BARE_CONFLICT_DEBT,
+  CONFLICT_KIND_DEBT,
+  CONFLICT_PHRASE_GROUPS,
+  NOT_FOR_THE_WEB
+} from './conflict-phrase-debt'
+import { findConflictPhraseProblems, type SourceFile } from './lib/conflict-phrases'
 import { findMissingTranslations, flattenKeys, type LocaleKeys } from './lib/translations'
 
 const MESSAGES_DIR = 'apps/web/messages'
@@ -52,16 +61,55 @@ if (!existsSync(MESSAGES_DIR)) {
   exit(0)
 }
 
+// Every object of kinds of conflict of the domain, by its name
+function conflictKinds(): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(domain as Record<string, unknown>)
+      .filter(([name]) => name.endsWith('Conflicts') && !NOT_FOR_THE_WEB.includes(name))
+      .map(([name, values]) => [name, Object.values(values as Record<string, string>)])
+  )
+}
+
+// What can answer a request of the web: the api and the libraries, without their specs and without the factory that
+// builds the answer
+const FACTORY = 'libs/core/domain/errors/error-factories.ts'
+function apiSources(): SourceFile[] {
+  return execFileSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'apps/api/src', 'libs'],
+    { encoding: 'utf8' }
+  )
+    .split('\0')
+    .filter(
+      file =>
+        file.endsWith('.ts') && !file.endsWith('.spec.ts') && file !== FACTORY && existsSync(file)
+    )
+    .map(file => ({ file, text: readFileSync(file, 'utf8') }))
+}
+
+const locales = SUPPORTED_LOCALES.map(load)
+const source = locales.find(({ locale }) => locale === SOURCE_LOCALE) ?? load(SOURCE_LOCALE)
+
 const problems = findMissingTranslations(
-  load(SOURCE_LOCALE),
-  SUPPORTED_LOCALES.filter(locale => locale !== SOURCE_LOCALE).map(load),
+  source,
+  locales.filter(({ locale }) => locale !== SOURCE_LOCALE),
   generatedI18nKeys()
 )
 
-if (problems.length > 0) {
-  for (const { locale, missing } of problems) {
-    console.error(`[${locale}] missing ${missing.length} keys:\n  ${missing.join('\n  ')}`)
-  }
-  exit(1)
+const conflictProblems = findConflictPhraseProblems({
+  kinds: conflictKinds(),
+  groups: CONFLICT_PHRASE_GROUPS,
+  messages: Object.fromEntries(locales.map(({ locale, keys }) => [locale, keys])),
+  kindDebt: CONFLICT_KIND_DEBT,
+  sources: apiSources(),
+  bareDebt: BARE_CONFLICT_DEBT
+})
+
+for (const { locale, missing } of problems) {
+  console.error(`[${locale}] missing ${missing.length} keys:\n  ${missing.join('\n  ')}`)
 }
+if (conflictProblems.length > 0) {
+  console.error(`conflicts without a phrase:\n  ${conflictProblems.join('\n  ')}`)
+}
+if (problems.length > 0 || conflictProblems.length > 0) exit(1)
 console.log(`translations complete for ${SUPPORTED_LOCALES.join(', ')}`)
