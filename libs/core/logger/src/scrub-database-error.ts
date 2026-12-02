@@ -3,6 +3,7 @@ import {
   REDACTION_CIRCULAR,
   REDACTION_MAX_DEPTH,
   REDACTION_MAX_NODES,
+  REDACTION_MAX_TEXT,
   REDACTION_TRUNCATED
 } from '@platform/core/domain'
 
@@ -19,31 +20,91 @@ const VALUE_FIELDS: ReadonlySet<string> = new Set(['detail', 'where', 'internalQ
 // The fields that carry text a row can be written in
 const TEXT_FIELDS: ReadonlySet<string> = new Set(['message', 'stack', 'originalMessage'])
 
+// Every pattern below runs on each string that is logged, so none may take more than linear time: no quantifier
+// nests in another, a gap between words is bounded, and the values that run "to the end of the line" are found by
+// a scan that looks at each line once (`scrubQuotedValues`), not by a pattern that backtracks from every start.
+
 // The row runs to the end of the text, or to the first frame of a stack: a value can hold a ")" or a line break,
-// and a cut that stops early would leave the rest of the row in the line
-const FAILING_ROW = /Failing row contains \([\s\S]*?(?=\n\s+at\s|$)/g
+// and a cut that stops early would leave the rest of the row in the line. The frame is written on one line
+// (`[ \t]`, never `\s`, which would walk over every line break that follows).
+const FAILING_ROW = /Failing row contains \([\s\S]*?(?=\n[ \t]+at[ \t]|$)/g
 // Key (columns)=(values) followed by what Postgres says next; "conflicts with existing key" is the exclusion
-// constraint. A column can be an expression: lower(email).
-const KEY_VALUE =
-  /[Kk]ey \(((?:[^()]|\([^()]*\))*)\)=\([\s\S]*?\)(?= (?:already exists|is not present|is still referenced|conflicts with)|\.?\s*(?:\n|$))/g
+// constraint. A column can be an expression: lower(email). The end of the values is found by a scan
+// (`scrubKeyValues`): a lazy pattern that cannot find its end would try again from every "Key (".
+const KEY_START = /[Kk]ey \(((?:[^()]|\([^()]*\))*)\)=\(/g
+const KEY_END =
+  / (?:already exists|is not present|is still referenced|conflicts with)|\.?[ \t]*(?:\n|$)/y
 // The value of a data exception sits in the message between quotes, to the end of its line: after a colon
 // ("invalid input syntax for type uuid: "x"", "date/time field value out of range: "x""), in "time zone "x" not
 // recognized" and in "value "x" is out of range for type integer"
-const QUOTED_AFTER_COLON =
-  /((?:invalid|malformed|unrecognized)[^\n:"]*|[\w/ ]*out of range): "[^\n]*"/g
-const QUOTED_TIME_ZONE = /time zone "[^\n]*"(?= not recognized)/g
-const QUOTED_OUT_OF_RANGE = /value "[^\n]*"(?= is out of range)/g
+const QUOTE_ANCHOR =
+  /(?:(?:invalid|malformed|unrecognized)[^\n:"]{0,80}|out of range): "|(time zone ")|(value ")/g
+const ZONE_END = '" not recognized'
+const RANGE_END = '" is out of range'
 const TEXT_WITH_VALUE = /[Kk]ey \(|invalid|malformed|unrecognized|out of range|time zone/
+// The longest text that is read; what is past it is not logged
+const MAX_SCRUBBED_TEXT = REDACTION_MAX_TEXT
 
-// The text of a row, a key or a value, with the values taken out
+// The values of a key: up to the first ")" that Postgres follows with its next words, or to the end of the text
+// when there is none (the values are not kept, never left half cut)
+function scrubKeyValues(text: string): string {
+  KEY_START.lastIndex = 0
+  let out = ''
+  let copied = 0
+  for (let key = KEY_START.exec(text); key !== null; key = KEY_START.exec(text)) {
+    let end = text.indexOf(')', KEY_START.lastIndex)
+    while (end !== -1) {
+      KEY_END.lastIndex = end + 1
+      if (KEY_END.test(text)) break
+      end = text.indexOf(')', end + 1)
+    }
+    const closed = end !== -1
+    out += `${text.slice(copied, key.index)}Key (${key[1] ?? ''})=(${REDACTED}${closed ? ')' : ''}`
+    copied = closed ? end + 1 : text.length
+    KEY_START.lastIndex = copied
+  }
+  return copied === 0 ? text : out + text.slice(copied)
+}
+
+// The values that sit between quotes after an anchor, up to the last closing quote of their line. Each line is
+// measured once, so a text of any shape costs the length of the text.
+function scrubQuotedValues(text: string): string {
+  QUOTE_ANCHOR.lastIndex = 0
+  let out = ''
+  let copied = 0
+  let lineEnd = -1
+  let lastQuote = -1
+  let lastZoneEnd = -1
+  let lastRangeEnd = -1
+  for (let anchor = QUOTE_ANCHOR.exec(text); anchor !== null; anchor = QUOTE_ANCHOR.exec(text)) {
+    const open = anchor.index + anchor[0].length
+    if (open > lineEnd) {
+      const newline = text.indexOf('\n', open)
+      lineEnd = newline === -1 ? text.length : newline
+      lastQuote = text.lastIndexOf('"', lineEnd - 1)
+      lastZoneEnd = text.lastIndexOf(ZONE_END, lineEnd - ZONE_END.length)
+      lastRangeEnd = text.lastIndexOf(RANGE_END, lineEnd - RANGE_END.length)
+    }
+    const close =
+      anchor[1] !== undefined ? lastZoneEnd : anchor[2] !== undefined ? lastRangeEnd : lastQuote
+    // No closing quote on the line: nothing to cut
+    if (close < open) continue
+    out += `${text.slice(copied, open)}${REDACTED}`
+    copied = close
+    QUOTE_ANCHOR.lastIndex = close + 1
+  }
+  return copied === 0 && out === '' ? text : out + text.slice(copied)
+}
+
+// The text of a row, a key or a value, with the values taken out. A text past the limit is read up to it and
+// the rest is not kept.
 export function scrubRowText(text: string): string {
+  if (text.length > MAX_SCRUBBED_TEXT) {
+    return `${scrubRowText(text.slice(0, MAX_SCRUBBED_TEXT))}${REDACTION_TRUNCATED}`
+  }
   if (!text.includes('Failing row contains (') && !TEXT_WITH_VALUE.test(text)) return text
-  return text
-    .replace(FAILING_ROW, `Failing row contains (${REDACTED})`)
-    .replace(KEY_VALUE, (_match, columns: string) => `Key (${columns})=(${REDACTED})`)
-    .replace(QUOTED_AFTER_COLON, (_match, lead: string) => `${lead}: "${REDACTED}"`)
-    .replace(QUOTED_TIME_ZONE, `time zone "${REDACTED}"`)
-    .replace(QUOTED_OUT_OF_RANGE, `value "${REDACTED}"`)
+  const row = text.replace(FAILING_ROW, `Failing row contains (${REDACTED})`)
+  return scrubQuotedValues(scrubKeyValues(row))
 }
 
 // A data exception (class 22) quotes the value that failed in its message in many shapes ("date/time field value

@@ -380,3 +380,48 @@ describe('scrubRowText', () => {
     expect(scrubRowText('Key figures are (fine)')).toBe('Key figures are (fine)')
   })
 })
+
+// Every string that is logged goes through the scrub, so a text an attacker shapes must not cost more than its length
+describe('scrubRowText, time', () => {
+  const SIZE = 100_000
+  const shapes: Array<[string, (size: number) => string]> = [
+    ['invalid and a long text', size => `invalid ${'x'.repeat(size)}`],
+    ['a text and invalid at the end', size => `${'x'.repeat(size)} invalid`],
+    ['spaces and invalid', size => `${' '.repeat(size)}invalid`],
+    ['invalid repeated', size => 'invalid '.repeat(size / 8)],
+    ['out of range repeated', size => 'out of range '.repeat(size / 13)],
+    ['out of range after a long word', size => `${'a'.repeat(size)}out of range`],
+    ['Key ( repeated', size => 'Key ('.repeat(size / 5)],
+    ['Key (a)=( repeated', size => 'Key (a)=('.repeat(size / 10)],
+    ['Failing row repeated', size => 'Failing row contains ('.repeat(size / 22)],
+    ['line breaks after a row', size => `Failing row contains (${'\n'.repeat(size)}`],
+    ['time zone repeated', size => 'time zone "'.repeat(size / 11)],
+    ['value repeated', size => 'value "'.repeat(size / 7)],
+    ['colon and quote repeated', size => 'invalid a: "'.repeat(size / 12)]
+  ]
+
+  it.each(shapes)('takes linear time for %s', (_name, build) => {
+    const time = (size: number): number => {
+      const text = build(size)
+      const start = process.hrtime.bigint()
+      scrubRowText(text)
+      return Number(process.hrtime.bigint() - start) / 1e6
+    }
+
+    time(10_000)
+    const full = time(SIZE)
+    const double = time(SIZE * 2)
+
+    expect(full).toBeLessThan(250)
+    expect(double).toBeLessThan(500)
+  })
+
+  it('reads a text only up to its limit and does not keep the rest', () => {
+    const long = `Failing row contains (${'a'.repeat(70_000)}${EMAIL}`
+
+    const scrubbed = scrubRowText(`x ${long}`)
+
+    expect(scrubbed).not.toContain(EMAIL)
+    expect(scrubbed.endsWith('[truncated]')).toBe(true)
+  })
+})
