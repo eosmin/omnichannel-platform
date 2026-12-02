@@ -354,6 +354,20 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       }
     )
 
+    // A restrictive policy narrows only the roles it is for: one of another role takes nothing from this one
+    it('counts when a restrictive policy is for another role only', async () => {
+      await enforced(async () => {
+        const all = await everyWebhook()
+        await becomeOwner()
+        await client.query(
+          `CREATE POLICY probe_narrow ON public.webhooks AS RESTRICTIVE FOR ALL TO platform_app USING (false)`
+        )
+        await as(PROBE)
+        expect(await everyWebhook()).toBe(all)
+        expect(await webhooks()).toBe(all)
+      })
+    })
+
     it.each([
       ['PUBLIC', [`ALTER POLICY webhooks_owner ON public.webhooks TO PUBLIC`]],
       [

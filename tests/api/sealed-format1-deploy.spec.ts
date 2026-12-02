@@ -13,6 +13,7 @@ import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-seal
 const MIGRATION_NAME = '20270328100000_sealed_refuse_format_1'
 // The id that `plantSealedRow` gives the row it writes when it is not told another
 const PLANTED_WEBHOOK_ID = 'x'
+const ISOLATION_WEBHOOK_ID = 'iso'
 const ROOT = join(__dirname, '../..')
 const ROLLBACK = join(ROOT, `libs/core/database/rollbacks/${MIGRATION_NAME}.rollback.sql`)
 const MIGRATION = join(ROOT, `libs/core/database/prisma/migrations/${MIGRATION_NAME}/migration.sql`)
@@ -170,7 +171,9 @@ describe('The deploy of the migration that makes the bound columns refuse format
       await reader.connect()
       try {
         await client.query('BEGIN')
-        await plantSealedRow(client, 'webhooks', 'secret', undefined, { id: `'iso'` })
+        await plantSealedRow(client, 'webhooks', 'secret', undefined, {
+          id: `'${ISOLATION_WEBHOOK_ID}'`
+        })
         await client.query('ALTER TABLE webhooks ENABLE ROW LEVEL SECURITY')
         await client.query(
           `CREATE POLICY probe_all ON webhooks FOR SELECT TO ${DatabaseRoles.APP} USING (true)`
@@ -201,7 +204,7 @@ describe('The deploy of the migration that makes the bound columns refuse format
         await client.query('DROP POLICY IF EXISTS probe_none ON webhooks')
         await client.query('DROP POLICY IF EXISTS probe_all ON webhooks')
         await client.query('ALTER TABLE webhooks DISABLE ROW LEVEL SECURITY')
-        await client.query(`DELETE FROM webhooks WHERE id = 'iso'`)
+        await client.query(`DELETE FROM webhooks WHERE id = $1`, [ISOLATION_WEBHOOK_ID])
       }
     }
   )
