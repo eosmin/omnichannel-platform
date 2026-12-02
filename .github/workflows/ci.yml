@@ -273,25 +273,33 @@ jobs:
           # shellcheck disable=SC2024 # the file is of the user of the job, on purpose
           sudo apt-get "${want[@]}" -qq --print-uris -o Dir::Cache::Archives="$empty" > "$RUNNER_TEMP/ffmpeg-uris.txt" ||
             : > "$RUNNER_TEMP/ffmpeg-uris.txt" # no index: the check below discards the whole cache
-          sudo bash scripts/ci-verify-apt-archives.sh "$RUNNER_TEMP/ffmpeg-uris.txt" "$archives"
+          set -o pipefail # a check that fails must fail the step, through the pipe too
+          sudo bash scripts/ci-verify-apt-archives.sh "$RUNNER_TEMP/ffmpeg-uris.txt" "$archives" |
+            tee "$RUNNER_TEMP/ffmpeg-check.txt"
           sudo apt-get "${net[@]}" "${want[@]}" --download-only -o Dir::Cache::Archives="$archives"
       # A download that ran out of time still keeps its complete packages, so the next run starts from them
       - name: Name the packages of ffmpeg
         id: ffmpeg-packages
         if: '!cancelled()'
         run: |
+          # A cached package that was discarded is replaced in the cache, even if the names did not change
+          check="$RUNNER_TEMP/ffmpeg-check.txt"
+          if [ -f "$check" ] && ! grep -q ', 0 discarded' "$check"; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
           list=$(find "$HOME/.apt-ffmpeg" -maxdepth 1 -name '*.deb' -printf '%f\n' | LC_ALL=C sort)
           if [ -n "$list" ]; then
             digest=$(sha256sum <<< "$list" | cut -c1-16)
             echo "prefix=apt-ffmpeg-${{ steps.runner-image.outputs.os }}-$digest-" >> "$GITHUB_OUTPUT"
           fi
       # Saved here, and not by the post step of a cache action, so a job that fails later still keeps it
-      # Only when the set changed. The run id makes the key new, so that a set seen before can be the newest again
+      # Only when the set changed or a cached package was bad. The run id makes the key new, so that a set seen before can be the newest again
       - name: Save the packages of ffmpeg
         if: >-
           !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           steps.ffmpeg-packages.outputs.prefix != '' &&
-          !startsWith(steps.ffmpeg-cache.outputs.cache-matched-key, steps.ffmpeg-packages.outputs.prefix)
+          (steps.ffmpeg-packages.outputs.stale == 'true' ||
+          !startsWith(steps.ffmpeg-cache.outputs.cache-matched-key, steps.ffmpeg-packages.outputs.prefix))
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.apt-ffmpeg/*.deb

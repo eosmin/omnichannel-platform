@@ -30,9 +30,11 @@ grep -q "^'" "$index" || exit 1
 reused=0
 discarded=0
 for file in "$folder"/*.deb; do
-  [ -e "$file" ] || continue
+  [ -e "$file" ] || [ -L "$file" ] || continue
   name=${file##*/}
   expected=$(awk -v name="$name" '/^\047/ && $2 == name { print $4; exit }' "$index")
+  # apt writes plain files: a link is never one of them
+  [ -L "$file" ] && expected=''
   case "$expected" in
     SHA256:*) actual="SHA256:$(sha256sum <"$file" | cut -d' ' -f1)" ;;
     SHA512:*) actual="SHA512:$(sha512sum <"$file" | cut -d' ' -f1)" ;;

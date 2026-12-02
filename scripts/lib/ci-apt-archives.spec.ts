@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -99,6 +107,20 @@ describe('ci-verify-apt-archives.sh', () => {
     })
 
     expect(existsSync(good)).toBe(false)
+    expect(out).toContain('0 reused, 1 discarded')
+  })
+
+  it.each([
+    ['nothing', 'nowhere'],
+    ['the right bytes', 'good-copy']
+  ])('discards a link, even one that points to %s', (_, target) => {
+    writeFileSync(join(dir, 'good-copy'), BYTES)
+    const link = join(dir, NAME)
+    symlinkSync(join(dir, target), link)
+
+    const out = run([line(NAME, `SHA256:${digest('sha256', BYTES)}`)])
+
+    expect(() => lstatSync(link)).toThrow()
     expect(out).toContain('0 reused, 1 discarded')
   })
 
