@@ -3702,10 +3702,21 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
   it reads (a `beforeEach`, or a `describe` that builds its own case), then add a weekly job that runs the integration suites with `--randomize`
   and reports, without gating a merge. Do it per file as each one is touched, and add the job when the first files are clean.
 - Storage variables read without a trim (owner 7.3; left by the PR that made `S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` refuse blank values; open): (a) `AWS_SESSION_TOKEN` is read raw, with no trim, in `scripts/bucket-protection.ts`, so a temporary credential that ends in a newline or is only blanks reaches the signer; (b) `AWS_REGION` and `S3_ENDPOINT` have no `.trim()` and no `.min(1)` in `libs/core/platform/config/env-schema.ts` and in `scripts/bucket-env.ts`. To close it: apply `.trim().min(1)` (optional for the token and the endpoint, empty read as absent) with a failing spec per variable, in both schemas, ideally from one shared fragment so the two cannot drift.
-- [ ] **The nightly jobs of the sealed values reach the fiscal columns of every organization (owner 7.3; a PR of its own, after the one that adds
+- [x] **The nightly jobs of the sealed values reach the fiscal columns of every organization (owner 7.3; a PR of its own, after the one that adds
   `pnpm sealed:sweep`).** `FiscalResealService` runs only inside `RECONCILE_FINANCE`, queued for organizations with books, and an organization without
   books can hold issuer credentials and customer tax data. Neither the 05:15 UTC binding nor the 04:45 UTC re-seal calls it. To close: both call it for
   every organization.
+  - [x] Done (branch `fix/fiscal-sweep-every-organization`): `RESEAL_CREDENTIALS` and, with no previous key, `BIND_SEALED_VALUES` call the fiscal
+    re-seal for an organization with no books; one with books stays with its check of the books, so each is swept once a night. No new queue,
+    job or schedule. **Left, owner 7.3:** the caps of the fiscal re-seal (next lines); an organization that sets up its books between the 04:30 UTC
+    enqueue and the processing of its sweep job waits for the next night; the seller index (`SELLER_INDEX_SWEEP`) is not part of this.
+- Logs and metrics of the nightly sealed jobs (open, owner 7.3; found while adding the fiscal values with no books to them): (a) the one line of
+  the binding of the credentials has no cause for `write_failed`, and its job ends as completed; (b) the fiscal re-seal writes one error line per
+  value that does not open, with no cap and with the words of a re-seal; (c) `truncated` also counts the cap of the masks, so the binding can say
+  values are not bound when only masks are left; (d) when both steps of a job fail, the lock timeout metric and the dead-letter copy see the
+  `AggregateError` and not its causes (the log keeps both).
+- The fiscal binding of an organization with no books rejects its job only when it could write nothing (known limit): a database that refuses
+  some writes and takes others is only in the error line, and the binding of the credentials never rejects for a write. Owner 7.3.
 - Limits of `pnpm sealed:sweep` (open, owner 7.3): (a) with a previous key it trusts the fingerprint that the start check keeps in Redis, so a Redis
   that was emptied and filled again by a process with a wrong key would pass; (b) through a pooler that refuses the `options` startup parameter it does
   not start; (c) it does not run the blind index of the sellers (reasons in the runbook); (d) its exit 0 checks the format and the failures of its run,

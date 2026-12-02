@@ -297,6 +297,27 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
     super(QueueNames.HEAVY_PROCESSING, support)
   }
 
+  // Steps that do not hide each other: each runs whatever the others did, and a failure rejects the job so the queue asks again (they are
+  // idempotent). One failure is itself; more are all of them, so no cause is lost.
+  private async runEach(
+    job: Job<HeavyJob>,
+    steps: ReadonlyArray<() => Promise<unknown>>,
+    message: string
+  ): Promise<void> {
+    const failures: Error[] = []
+    for (const step of steps) {
+      try {
+        // An organization deleted after the job was queued has nothing left to do: the step is done, not retried
+        await this.skipIfGone(job, step)
+      } catch (error) {
+        failures.push(error instanceof Error ? error : new Error(String(error)))
+      }
+    }
+    const [only] = failures
+    if (only !== undefined && failures.length === 1) throw only
+    if (failures.length > 1) throw new AggregateError(failures, message)
+  }
+
   protected async handle(job: Job<HeavyJob>): Promise<void> {
     if (job.name === JobNames.FETCH_INBOUND_MEDIA) {
       const fetch = fetchJobSchema.safeParse(job.data)
@@ -385,8 +406,14 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
         throw new JobRejectedError('the re-seal job does not fit its schema')
       }
       // An organization deleted after the job was queued has nothing left to seal: the job is done, not retried
-      await this.skipIfGone(job, () =>
-        this.credentialsResealer.reconcile(reseal.data.organizationId)
+      // The credentials and the fiscal values of an organization with no books
+      await this.runEach(
+        job,
+        [
+          () => this.credentialsResealer.reconcile(reseal.data.organizationId),
+          () => this.fiscalResealer.reconcileWithoutBooks(reseal.data.organizationId)
+        ],
+        'the re-seal of the credentials and of the fiscal values failed'
       )
       return
     }
@@ -396,7 +423,16 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
         throw new JobRejectedError('the sealed binding job does not fit its schema')
       }
       // An organization deleted after the job was queued has nothing left to bind: the job is done, not retried
-      await this.skipIfGone(job, () => this.credentialsResealer.bind(bind.data.organizationId))
+      const steps = [() => this.credentialsResealer.bind(bind.data.organizationId)]
+      // With a previous key held the re-seal of 04:45 already swept the fiscal values (and bound them): once a night
+      if (!this.credentialsResealer.enabled) {
+        steps.push(() => this.fiscalResealer.bindWithoutBooks(bind.data.organizationId))
+      }
+      await this.runEach(
+        job,
+        steps,
+        'the binding of the credentials and of the fiscal values failed'
+      )
       return
     }
     if (job.name === JobNames.SELLER_INDEX_SWEEP) {

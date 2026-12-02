@@ -10,7 +10,8 @@ Two jobs, both run only while `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` is set (with
 column of the schema is in one of the two, or is declared in `sealed-columns.spec.ts` as holding nothing sealed (that spec fails when a new
 `Bytes` column is added without a decision).
 
-**Fiscal re-seal** (`FiscalResealService`, inside the nightly books job `RECONCILE_FINANCE`, 04:30 UTC, only organizations with books set up):
+**Fiscal re-seal** (`FiscalResealService`, once a night per organization: inside the nightly books job `RECONCILE_FINANCE`, 04:30 UTC, for an
+organization with books set up, and inside `RESEAL_CREDENTIALS`, 04:45 UTC, for one without them):
 
 | Column | Re-sealed |
 | --- | --- |
@@ -82,9 +83,11 @@ kept in the environment.
 3. **Keep the logs.** Keep the worker logs (level info) of both jobs, by organization, until step 6 is done: they are the evidence of the
    comparison of ids in step 5. Do not let them rotate away before that.
 3b. **Wait for the nightly runs:** the fiscal one (04:30 UTC, `RECONCILE_FINANCE`, organizations with books) and the credentials one (04:45 UTC,
-   `RESEAL_CREDENTIALS`, every organization). Check in the worker log, per organization, with `resealed`, `failed` and `truncated`:
-   `the fiscal values were checked for the previous key` and `the sealed credentials were checked for the previous key`.
-4. **Read the failures.** A job that fails with `sealed fiscal values were not sealed again` or `sealed values were not sealed again` names its cause by code in the log
+   `RESEAL_CREDENTIALS`, every organization, and the fiscal values of those with no books). Check in the worker log, per organization, with
+   `resealed`, `failed` and `truncated`: `the fiscal values were checked for the previous key` and `the sealed credentials were checked for the
+   previous key`.
+4. **Read the failures.** A job that fails with `fiscal values were not sealed again or masked`, `sealed values were not sealed again` or, when both
+   steps of one job failed, `the re-seal of the credentials and of the fiscal values failed`, names its cause by code in the log
    (`a sealed fiscal value was not sealed again` or `a sealed value was not sealed again`, with `failure`, `what` and the ids of the row, never a value):
    - Both jobs log the same codes; the credentials job names the column in `what` (a target id from the table above).
    - `key_mismatch`: opens with neither key. A wrong previous key, or a row that was altered. The row is LEFT AS IT WAS (nothing is lost).
@@ -99,8 +102,6 @@ kept in the environment.
    A `conflict` means a person changed the row while the job ran: the row was left alone and is picked up the next night, so keep waiting.
    **`truncated: true` means the run stopped at a cap with rows left: the previous key is NOT retired** (it is only in the info log, the job does not
    fail for it).
-   For an organization with no books set up, which the fiscal job never visits, the evidence is its `fiscal` line of
-   `pnpm sealed:sweep -- --all --apply --rotate`, with those same four fields (and `maskFailed={}`). The command does not replace the two nights.
    `resealed: 0` means every value already opens with the new key. Also look at the audit trail: `fiscal.value_resealed` and
    `credentials.value_resealed` have one entry per value sealed again (kind or column, and row id, never content).
    **Condition, a risk of LOSING DATA:** every organization that holds a sealed value must appear in the log of the last run of the job that
@@ -111,7 +112,8 @@ kept in the environment.
      SELECT id FROM organizations;
      ```
      (and the log of `RESEAL_CREDENTIALS` of the last night must name each id).
-   - Fiscal job: only organizations with books set up are visited, so list the ones that hold a fiscal value, books or not:
+   - Fiscal re-seal: its line comes from `RECONCILE_FINANCE` (organizations with books) or from `RESEAL_CREDENTIALS` (without them), so look in
+     both logs. List the organizations that hold a fiscal value, books or not:
      ```sql
      SELECT organization_id FROM fiscal_documents
      UNION SELECT organization_id FROM fiscal_issuers
@@ -123,8 +125,7 @@ kept in the environment.
    of the two lists).
    Finally, prove that nothing is left sealed with the old key, as the owner, with the previous key still set: the log of both jobs of the
    last night says `resealed: 0`, and `current` equals the number of values (`scanned`).
-6. **Retire the old key.** Only after BOTH step 5 and an exit 0 of `pnpm sealed:sweep -- --all --apply --rotate` (see "Running the sweeps now"; it
-   is also what reaches an organization with no books). Then remove `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` from the api and the worker and restart. Check: the fiscal screens
+6. **Retire the old key.** Only after BOTH step 5 and an exit 0 of `pnpm sealed:sweep -- --all --apply --rotate` (see "Running the sweeps now"). Then remove `CREDENTIALS_ENCRYPTION_KEY_PREVIOUS` from the api and the worker and restart. Check: the fiscal screens
    still open a document, a receiver and the issuer's credentials, and a channel, a carrier connection, a webhook delivery (test event) and a
    plugin command still work. Only now destroy the old key. Keep the backup of step 1 until then.
 
@@ -143,10 +144,9 @@ except the backup.
 - The owner of the function `fiscal_reseal_document` (the role of the migrations) also passes the door if it sets the setting by hand: the
   same level of power as being able to disable the trigger. The door is closed to `platform_app` and `platform_worker`.
 
-- The fiscal values of an organization with no books set up are NOT reached by the fiscal job (it rides on the books), and such an organization CAN
-  hold some: the credentials of its issuer and the tax data of its customers are saved without books. Until a nightly job reaches every organization
-  (debt in the plan, Step 7.3), run `pnpm sealed:sweep -- --all --apply --rotate` during a rotation; the query in step 5 lists the organizations that hold a
-  value, and a difference blocks step 6.
+- An organization that sets up its books after the 04:30 UTC enqueue and before its sweep job (04:45 or 05:15 UTC) is processed is not swept for
+  fiscal values that night: the books job did not queue it, and the sweep job leaves it to the books job. The next night has it; two clean nights
+  (step 5) cover this.
 - The credentials job seals again at most `CredentialsReseal.MAX_VALUES_PER_TARGET` values of each column per organization and night, the fiscal
   one at most `FiscalReseal.MAX_VALUES_PER_KIND` values of each kind (the values already
   current are only skipped and do not count): a larger organization takes more than one night, and `truncated: true` says the run stopped
@@ -211,10 +211,11 @@ REFUSES TO RUN while one value of those columns is not format 2, so:
    `pnpm sealed:count-format1` (step 0; do not write the `SELECT` by hand: `get_byte(<column>, 0)` fails on an empty value, and the script counts an
    empty value as not format 2, as the `CHECK` does) (the owner's task, on real data: `platform_dev` of the owner too, before the migration runs on it).
    **Run the sweep now** instead of waiting for the night: `pnpm sealed:sweep -- --all --apply` (see "Running the sweeps now" below), then count.
-   The nightly sweeps stay as they are, and they do NOT cover everything: the 05:15 UTC one binds the 9 columns that are not fiscal
-   (`carrier_connections`, `channel_connections`, `data_subject_requests`, `plugin_installations`, `webhooks`), and the 7 fiscal ones
-   (`customer_fiscal_data`, `excluded_subject_purchases`, `fiscal_contingencies`, `fiscal_documents`, `fiscal_issuers`) are bound only inside the 04:30
-   UTC check of the books, which is queued for an organization that has set up its books and for no other. The command covers every organization.
+   The nightly sweeps do the same, more slowly: the 05:15 UTC one binds the 9 columns that are not fiscal (`carrier_connections`,
+   `channel_connections`, `data_subject_requests`, `plugin_installations`, `webhooks`) of every organization, and the 7 fiscal ones
+   (`customer_fiscal_data`, `excluded_subject_purchases`, `fiscal_contingencies`, `fiscal_documents`, `fiscal_issuers`) of an organization with no
+   books; those of an organization with books are bound inside its 04:30 UTC check of the books. With a previous key held, the fiscal values of an
+   organization with no books are bound by the 04:45 UTC re-seal instead.
 2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build), **in a maintenance window** (see
    "Maintenance window" below), in this order: stop the traffic of the api and the worker, count once more (step 0, exit 0), run
    `prisma migrate deploy`, check the constraints (below), recycle the pooler and every open session if `20270328130000_session_utc_dsr_lookups` was among
@@ -289,7 +290,12 @@ is: the build with the switch off writes exactly what the old build wrote.
 4. **Read the report.** The sweep writes one line per organization and run: `the sealed values were bound to their rows` (all done) or
    `sealed values are still not bound to their rows` (an error line: look at `failed` by code and at `pendingBinding`, the values still without
    the data, by column; `truncated` means the run stopped at its cap and the next night goes on). Repeat the next nights until `pendingBinding`
-   is empty and `failed` is `{}` in every organization.
+   is empty and `failed` is `{}` in every organization. The fiscal values of an organization with no books have their own error line, `fiscal values
+   are still not bound to their rows` (`failed`, `truncated`): look for it too. With a previous key held that line does not appear: look at the
+   `RESEAL_CREDENTIALS` job instead (its failure, and `truncated` in its fiscal line). A job asked again writes its lines again, so there can be
+   several per organization and night. For the fiscal values judge the LAST attempt by its `the fiscal values were checked for the previous key and
+   the masks` line (every attempt that sweeps writes it; `failed`, `truncated`): an attempt that bound everything writes no `still not bound` line,
+   so an older one may be the last of its kind and no longer true.
    A request of the public form of the data requests that reaches a worker replica of the old build after the switch is on is dropped (the job
    does not open); the worker says `a data request job does not open and was dropped` in its log, with nothing of the request. That is one more reason
    to check that no old worker replica is left before turning the switch on: the order is the new worker in every replica first, and only then the
@@ -304,7 +310,7 @@ is: the build with the switch off writes exactly what the old build wrote.
 6. A value that no key opens is left exactly as it was and is counted; it never blocks the others. Fix its key (see the rotation above) and the
    next night binds it.
 
-**Fiscal values (S18 PR 3).** The tax data of a customer and the credentials of the issuer follow the same switch: deploy every pod of the api and of the worker before turning it on, because from then on editing an issuer or the data of a customer writes format 2 and a pod of the old build cannot open it. Going back to an older build needs those values sealed again in format 1 first. The fiscal sweep runs inside the nightly check of the books of each organization (not at 05:15 UTC), and logs once per organization.
+**Fiscal values (S18 PR 3).** The tax data of a customer and the credentials of the issuer follow the same switch: deploy every pod of the api and of the worker before turning it on, because from then on editing an issuer or the data of a customer writes format 2 and a pod of the old build cannot open it. Going back to an older build needs those values sealed again in format 1 first. The fiscal sweep runs inside the nightly check of the books of an organization that has them, and for one without books inside the 05:15 UTC sweep (the 04:45 UTC re-seal while a previous key is held); it logs once per organization.
 
 **Fiscal documents (S18 PR 3-B).** The receiver, the built payload and the signed event of a void of every fiscal document follow the same switch, with one purpose each. The api writes the first two on EVERY issue (and the worker the third and the payload of a contingency), so with the switch on every new document is format 2 at once: deploy every pod, api AND worker, with this build BEFORE turning the switch on, and seal these columns again in format 1 BEFORE going back to an older build (a pod of the old build cannot open them). The sweep binds the old documents (a document counts as current only when its receiver AND its payload are bound). During a rotation of the key seal first and calculate masks after: the nightly run does it in that order, but a receiver that only the previous key opens is counted in `maskFailed` until the re-seal has passed over it (it is not a failure of the rotation). A receiver that cannot be opened is an operations matter, not a data loss: a substitute or a remission note made again refuses with `receiver_unreadable`, a credit note is refused with the same reason and is retried by a person once the key or the value is restored; repair it with the re-seal before the deadline of an invalidation that needs a substitute.
 

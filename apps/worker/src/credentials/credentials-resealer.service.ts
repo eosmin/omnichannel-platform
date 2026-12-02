@@ -46,7 +46,8 @@ export class CredentialsResealer {
 
   // The nightly sweep of the binding (Step 7.3-S18): runs with or without a previous key. ONE line for the whole run of the organization: an
   // error with the failures by code when any value could not be bound, else an info with the counts and what is still unbound by column. It
-  // does not throw, so the queue does not ask again and write the same line twice; tomorrow's run tries the rest.
+  // does not throw for a value, so the queue does not ask again for it; tomorrow's run tries the rest. The job can still be asked again by its
+  // other step (the fiscal values with no books), and then this line is written again, with what was left.
   async bind(organizationId: string): Promise<void> {
     const report = await this.reseal.run(
       organizationId,

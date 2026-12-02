@@ -26,7 +26,8 @@ const LOCK_SECONDS = 600
 const DAY_LENGTH = 10 // "2026-11-12" in an ISO date
 
 // Daily at 04:45 UTC, on one replica, ONLY while the deployment holds a previous key (Step 7.3-S11c): one re-seal job for EVERY organization,
-// with books or without them (the fiscal re-seal rides on the books and misses the ones that have none). Without a previous key nothing is
+// with books or without them. The job also seals the fiscal values of an
+// organization with no books (those of one with books ride on its nightly check of the books). Without a previous key nothing is
 // queued and nothing is read. The job is the heavy-processing job, so a slow organization does not hold the lock of the schedule.
 @Injectable()
 export class CredentialsResealScheduler {
