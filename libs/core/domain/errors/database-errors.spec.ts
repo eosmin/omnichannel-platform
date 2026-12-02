@@ -323,6 +323,13 @@ describe('the errors of a pooler (PgBouncer)', () => {
     expect(isDatabaseUnreachableError(error)).toBe(false)
   })
 
+  it('does not offer a connection closed with a query in flight as safe to repeat', () => {
+    const error = new Error('Connection terminated unexpectedly')
+    expect(isPoolConnectTimeoutError(error)).toBe(false)
+    expect(isPoolerSaturatedError(error)).toBe(false)
+    expect(isDatabaseUnreachableError(error)).toBe(false)
+  })
+
   it('stops on an error that wraps itself', () => {
     const loop: Record<string, unknown> = {}
     loop['cause'] = loop
