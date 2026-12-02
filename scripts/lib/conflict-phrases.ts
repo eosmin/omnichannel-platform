@@ -30,7 +30,7 @@ const blank = (text: string): string =>
   text.replace(NOISE, found => (found.startsWith('/') ? '' : "''"))
 
 const CONFLICT_CALL =
-  /\bresourceConflict\(|\bnew\s+PlatformException\(\s*(?=ErrorCodes\.RESOURCE_CONFLICT\b)/g
+  /\bresourceConflict\(|\bnew PlatformException\(\s*(?=ErrorCodes\.RESOURCE_CONFLICT\b)/g
 
 // The arguments of a call, from the character after its opening parenthesis to the one that closes it
 function argumentsAt(text: string, start: number): string {

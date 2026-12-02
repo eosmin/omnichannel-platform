@@ -45,11 +45,19 @@ describe('findConflictPhraseProblems', () => {
     ])
   })
 
-  it('refuses a kind that the web could not turn into a message key', () => {
-    const problems = findConflictPhraseProblems(
-      input({ kinds: { AConflicts: ['TAKEN'] }, messages: {} })
-    )
-    expect(problems).toEqual(['AConflicts.TAKEN is not a snake_case kind: the web ignores it'])
+  it.each(['TAKEN', 'taken Twice', '1_taken', 'taken-twice'])(
+    'refuses a kind the web could not turn into a message key: %j',
+    value => {
+      const problems = findConflictPhraseProblems(
+        input({ kinds: { AConflicts: [value] }, messages: {} })
+      )
+      expect(problems).toEqual([`AConflicts.${value} is not a snake_case kind: the web ignores it`])
+    }
+  )
+
+  it('reports a sender of a kind that is not a constant of kinds', () => {
+    const sources = [{ file: 'a.ts', text: 'x({ conflict: ErrorCodes.A })' }]
+    expect(findConflictPhraseProblems(input({ sources }))).toHaveLength(1)
   })
 
   it('lets a kind of the debt list have no phrase', () => {
@@ -90,6 +98,7 @@ describe('countBareConflicts', () => {
     "resourceConflict('a conflict: (here)', { reason })",
     'resourceConflict(\n  message,\n  { from, to }\n)',
     'new PlatformException(ErrorCodes.RESOURCE_CONFLICT, m, 409)',
+    'resourceConflict(`the ) ${name} conflict:`)',
     "new PlatformException(\n  ErrorCodes.RESOURCE_CONFLICT,\n  'x'\n)"
   ])('counts %j', text => {
     expect(countBareConflicts(text)).toBe(1)
@@ -99,6 +108,7 @@ describe('countBareConflicts', () => {
     "resourceConflict('x', { conflict: AConflicts.TAKEN })",
     "resourceConflict('x (y)', {\n  lines,\n  conflict: AConflicts.TAKEN\n})",
     'resourceConflict(message, { conflict })',
+    'resourceConflict(`a ) in a template`, { conflict: AConflicts.TAKEN })',
     'resourceConflict(message, { from, to, conflict })',
     'new PlatformException(ErrorCodes.RESOURCE_CONFLICT, m, 409, { conflict: A.B })',
     "// resourceConflict('x')",
