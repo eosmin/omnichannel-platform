@@ -15,7 +15,9 @@ import {
   HttpCacheDirectives,
   HttpHeaders,
   HttpStatusCodes,
+  isDatabaseUnreachableError,
   isLockTimeoutError,
+  isPoolConnectTimeoutError,
   isRedisUnavailableError,
   isTransactionWaitError,
   PlatformException,
@@ -221,6 +223,39 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           code: ErrorCodes.DATABASE_BUSY,
           message: DATABASE_BUSY_MESSAGE,
           metadata: { [RETRY_AFTER_METADATA_KEY]: ApiLockTimeout.RETRY_AFTER_SECONDS }
+        },
+        correlationId
+      })
+      return
+    }
+
+    // The pool had no connection free in time (ApiPoolConnectTimeout): a route that reads outside a tenant transaction (the public ones)
+    // gets the same busy answer as one that waits inside it, instead of a request that hangs. Nothing was run, so the caller can come back
+    if (isPoolConnectTimeoutError(exception)) {
+      this.logger.warn(
+        { route: this.routeOf(request) },
+        'a request gave up waiting for a database connection'
+      )
+      this.send(response, HttpStatusCodes.SERVICE_UNAVAILABLE, {
+        error: {
+          code: ErrorCodes.DATABASE_BUSY,
+          message: DATABASE_BUSY_MESSAGE,
+          metadata: { [RETRY_AFTER_METADATA_KEY]: ApiLockTimeout.RETRY_AFTER_SECONDS }
+        },
+        correlationId
+      })
+      return
+    }
+
+    // The database does not take the connection (too many connections for the role, starting up, refused): the caller is asked to
+    // come back, as for Redis. A warning, not a page: /health/ready and the alert on the database already say it
+    if (isDatabaseUnreachableError(exception)) {
+      this.logger.warn({ route: this.routeOf(request) }, 'a request could not reach the database')
+      this.send(response, HttpStatusCodes.SERVICE_UNAVAILABLE, {
+        error: {
+          code: ErrorCodes.DEPENDENCY_UNAVAILABLE,
+          message: DEPENDENCY_UNAVAILABLE_MESSAGE,
+          metadata: { [RETRY_AFTER_METADATA_KEY]: REDIS_RETRY_AFTER_SECONDS }
         },
         correlationId
       })

@@ -62,7 +62,9 @@ export class HttpPlatformModule {
             nodeEnv: env.NODE_ENV,
             databaseUrl: env.DATABASE_URL,
             replicaUrl: env.DATABASE_REPLICA_URL,
-            requireContext: isRequireContextOn()
+            requireContext: isRequireContextOn(),
+            appRole: env.APP_ROLE,
+            poolConnectTimeoutMs: env.DATABASE_POOL_CONNECT_TIMEOUT_MS
           }),
           // A job waits for a lock as long as its own setting says; the api keeps the limit of its role for what it opens
           jobLockTimeoutOf({ appRole: env.APP_ROLE, configuredMs: env.JOB_LOCK_TIMEOUT_MS })

@@ -25,6 +25,8 @@ function build(
     webhookReadFails?: boolean
     // The first N reads of the webhooks fail with the lock timeout of the database (SQLSTATE 55P03): a pause, not an answer
     transientWebhookReads?: number
+    // What the transient reads fail with: the lock timeout (default) or the pool that had no connection free in time
+    transientKind?: 'lock' | 'pool'
     queueFails?: boolean
     // The installations read fails with the lock timeout this many times (a second side, read after the webhooks)
     transientInstallationReads?: number
@@ -56,7 +58,11 @@ function build(
         findMany: () => {
           webhookReads += 1
           if (webhookReads <= (options.transientWebhookReads ?? 0)) {
-            return Promise.reject(Object.assign(new Error('lock timeout'), { code: '55P03' }))
+            return Promise.reject(
+              options.transientKind === 'pool'
+                ? new Error('timeout exceeded when trying to connect')
+                : Object.assign(new Error('lock timeout'), { code: '55P03' })
+            )
           }
           return options.webhookReadFails === true
             ? Promise.reject(new Error('read failed'))
@@ -215,6 +221,19 @@ describe('WebhookDispatcher under row security', () => {
 
     it('asks again after a lock timeout and delivers when the read then answers', async () => {
       const { dispatcher, lost, reads, queued } = build({ transientWebhookReads: 2 })
+      expect(
+        await dispatchToEnd(dispatcher.dispatch(Events.ORDER_CREATED, { storeId: STORE }))
+      ).toBe(1)
+      expect(reads()).toBe(3)
+      expect(queued).toHaveLength(1)
+      expect(lost).toEqual([])
+    })
+
+    it('asks again after the pool had no connection free in time, and delivers when the read then answers', async () => {
+      const { dispatcher, lost, reads, queued } = build({
+        transientWebhookReads: 2,
+        transientKind: 'pool'
+      })
       expect(
         await dispatchToEnd(dispatcher.dispatch(Events.ORDER_CREATED, { storeId: STORE }))
       ).toBe(1)
