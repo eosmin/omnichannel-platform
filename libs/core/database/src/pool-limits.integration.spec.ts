@@ -19,7 +19,7 @@ const LIMITED_ROLE = `pool_limit_${runId}`
 const LIMITED_PASSWORD = `pw_${runId}`
 const HOLD_SECONDS = 3
 const WAIT_MS = 600
-const DATABASE_NAME = new URL(urls.app).pathname.slice(1)
+const DATABASE_NAME = new URL(urls.owner).pathname.slice(1)
 
 async function asOwner<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: urls.owner })
@@ -31,8 +31,15 @@ async function asOwner<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
   }
 }
 
+// Straight to Postgres, never through PgBouncer (TEST_POOLER_URL): the limit of connections of a role and a port with nothing behind it
+// are things of the server, and a pooler keeps its own server connections and answers the client in its own way, so the pooler job of the
+// CI would be testing PgBouncer and not the errors the api maps to a 503
+function directUrl(): URL {
+  return new URL(urls.owner)
+}
+
 function urlOf(user: string, password: string): string {
-  const url = new URL(urls.app)
+  const url = directUrl()
   url.username = user
   url.password = password
   return url.toString()
@@ -137,7 +144,7 @@ describe('a pool that cannot give a connection', () => {
   })
 
   it('raises the not-reachable kind of the adapter when nothing listens at the address, and it is known as the database not taking the connection', async () => {
-    const url = new URL(urls.app)
+    const url = directUrl()
     url.hostname = '127.0.0.1'
     url.port = '1'
     const closed = new PrismaService({ databaseUrl: url.toString(), poolSize: 1 })
