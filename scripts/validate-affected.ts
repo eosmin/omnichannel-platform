@@ -70,8 +70,14 @@ const PLAN_FILE = 'docs/IMPLEMENTATION_PLAN.md'
 const PLAN_CHECKS = ['validate:isolation', 'validate:frontend', 'validate:plugin-api']
 // A stray backup (`docs/x.md-e`) is exactly what a docs-only push can carry: that check is path-based and always runs
 const STRAY_CHECK = 'validate:stray-files'
+// So is a private reference: it is text, and documentation is where it is written
+const PUBLIC_TEXT_CHECK = 'validate:public-text'
 const docsOnly = isDocsOnly(pushed)
-const docsChecks = pushed.includes(PLAN_FILE) ? [...PLAN_CHECKS, STRAY_CHECK] : [STRAY_CHECK]
+const docsChecks = [
+  ...(pushed.includes(PLAN_FILE) ? PLAN_CHECKS : []),
+  STRAY_CHECK,
+  PUBLIC_TEXT_CHECK
+]
 
 const STEPS: AffectedStep[] = [
   {
@@ -94,6 +100,7 @@ const STEPS: AffectedStep[] = [
   { name: 'validate:env', command: ['validate:env'] },
   { name: 'validate:deprecations', command: ['validate:deprecations'] },
   { name: 'validate:stray-files', command: ['validate:stray-files'] },
+  { name: 'validate:public-text', command: ['validate:public-text'] },
   { name: 'validate:translations', command: ['validate:translations'] },
   { name: 'validate:rollbacks', command: ['validate:rollbacks'] },
   { name: 'validate:isolation', command: ['validate:isolation'] },
