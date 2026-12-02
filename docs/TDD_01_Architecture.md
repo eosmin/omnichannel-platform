@@ -400,6 +400,7 @@ download path verify that prefix against the current store before touching the o
 | `dotenv-flow` | `4.1.0` |
 | `@react-pdf/renderer` | `4.3.0` |
 | `@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner` | `3.1125.0` |
+| `@smithy/node-http-handler` | `4.14.1` — time limits of the storage client; must stay the version `@aws-sdk/client-s3` resolves |
 | `ipaddr.js` | `2.2.0` — SSRF address classification (`TDD_07` §2) |
 | `@node-rs/argon2` | `2.0.2` — password hashing (Argon2id) |
 

@@ -7,18 +7,10 @@ import { DsrStatus } from '@platform/core/domain'
 import { ErrorCodes, StorageUnavailableError } from '@platform/core/errors'
 import type { StorageService } from '@platform/core/storage-module'
 
+import { inOrganizationTransaction } from './dsr-seller-context'
 import { DsrSellerExportService } from './dsr-seller-export.service'
 
-jest.mock('./dsr-seller-context', () => ({
-  inOrganizationTransaction: jest.fn(() =>
-    Promise.resolve({
-      status: 'completed',
-      resultKey: 'k',
-      resultPasswordSealed: 'sealed',
-      resultExpiresAt: new Date(Date.now() + 60_000)
-    })
-  )
-}))
+jest.mock('./dsr-seller-context', () => ({ inOrganizationTransaction: jest.fn() }))
 
 describe('DsrSellerExportService, what the bucket says', () => {
   const service = (head: jest.Mock): DsrSellerExportService =>
@@ -32,14 +24,21 @@ describe('DsrSellerExportService, what the bucket says', () => {
   const download = (head: jest.Mock): Promise<unknown> =>
     service(head).download('org', 'id', { userId: 'u' } as never)
 
-  it('is mocked on a status under which the file is handed over', () => {
-    expect(String(DsrStatus.COMPLETED)).toBe('completed')
+  beforeEach(() => {
+    jest.mocked(inOrganizationTransaction).mockResolvedValue({
+      status: DsrStatus.COMPLETED,
+      resultKey: 'k',
+      resultPasswordSealed: 'sealed',
+      resultExpiresAt: new Date(Date.now() + 60_000)
+    })
   })
 
   it('says the request is not ready only for a file that is not there', async () => {
-    await expect(download(jest.fn().mockResolvedValue(null))).rejects.toMatchObject({
+    const head = jest.fn().mockResolvedValue(null)
+    await expect(download(head)).rejects.toMatchObject({
       code: ErrorCodes.DSR_SELLER_EXPORT_NOT_READY
     })
+    expect(head).toHaveBeenCalledWith('k')
   })
 
   it.each([

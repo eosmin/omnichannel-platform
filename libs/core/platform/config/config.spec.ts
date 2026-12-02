@@ -96,6 +96,20 @@ describe('parseEnv', () => {
     })
   })
 
+  it('takes the bounds themselves', () => {
+    for (const name of [
+      'S3_CONNECTION_TIMEOUT_MS',
+      'S3_OPERATION_TIMEOUT_MS',
+      'S3_COPY_TIMEOUT_MS'
+    ] as const) {
+      for (const ms of [StorageRequestTimeouts.MIN_MS, StorageRequestTimeouts.MAX_MS]) {
+        expect(parseEnv({ ...validEnv, [name]: String(ms) })[name]).toBe(ms)
+      }
+    }
+    const idle = String(StorageRequestTimeouts.MAX_MS)
+    expect(parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: idle }).S3_IDLE_TIMEOUT_MS).toBe(600_000)
+  })
+
   // The SDK holds the body of a big upload up to 6 s waiting for the store to say continue, with no byte moving
   it('S3_IDLE_TIMEOUT_MS refuses a limit that would cut a big upload before its body leaves', () => {
     expect(() => parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: '6999' })).toThrow()

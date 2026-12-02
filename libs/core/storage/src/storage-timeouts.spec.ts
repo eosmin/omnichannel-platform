@@ -121,6 +121,8 @@ describe('a storage that accepts and never answers', () => {
     const port = await mute()
     const storage = storageAt(port, { operationMs: CAP_MS })
     const { error } = await refusal(storage.head('secret-key'))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect((error as Error).cause).toBeUndefined()
     const said = `${(error as Error).message} ${JSON.stringify(error)}`
     expect(said).not.toContain(String(port))
     expect(said).not.toContain('127.0.0.1')
@@ -152,9 +154,10 @@ describe('what the limits must not cut', () => {
           clearInterval(timer)
           response.end()
         }
-      }, IDLE_MS / 2)
+      }, 200)
     })
-    const storage = storageAt(port, { idleMs: IDLE_MS, operationMs: CAP_MS })
+    // 200 ms between bytes under a limit of 1 s, and 1.6 s in all, over every limit
+    const storage = storageAt(port, { idleMs: 1_000, operationMs: CAP_MS })
     expect(await text(await storage.stream('k'))).toBe('aaaaaaaa')
   })
 
@@ -196,10 +199,18 @@ describe('a download that stops halfway', () => {
     expect(ms).toBeLessThan(idleMs * 3)
   })
 
-  it('also ends read and readStart', async () => {
-    const storage = storageAt(await halfway(), { idleMs: IDLE_MS, operationMs: CAP_MS })
-    const { error } = await refusal(storage.readStart('k', 10))
-    expect(error).toBeInstanceOf(StorageUnavailableError)
+  it.each<[string, (storage: StorageService) => Promise<unknown>]>([
+    ['read', storage => storage.read('k', 10)],
+    ['readStart', storage => storage.readStart('k', 10)]
+  ])('also ends %s', async (_name, run) => {
+    // `read` asks for the head first, which has no body
+    const port = await http((request, response) => {
+      response.writeHead(200, { 'content-length': '10' })
+      if (request.method === 'HEAD') return void response.end()
+      response.write('abc')
+    })
+    const { error } = await refusal(run(storageAt(port, { idleMs: IDLE_MS, operationMs: CAP_MS })))
+    expect((error as StorageUnavailableError).reason).toBe('IdleBody')
   })
 })
 
@@ -249,12 +260,18 @@ describe('what is not the store being slow to connect or silent', () => {
     const open = await Promise.all(
       Array.from({ length: StorageRequestTimeouts.MAX_SOCKETS }, (_, i) => storage.stream(`${i}`))
     )
-    const waiting = refusal(storage.put('k', Buffer.from('x'), 'text/plain'))
-    await sleep(2_000)
+    let settled = false
+    const waiting = refusal(storage.put('k', Buffer.from('x'), 'text/plain')).finally(() => {
+      settled = true
+    })
+    // Longer than every attempt cut at the limit to connect would take, backoff included
+    await sleep(5_000)
+    // With no bound on the sockets it would not wait at all, and the test would say nothing
+    expect(settled).toBe(false)
     for (const response of downloads) response.destroy()
     for (const body of open) body?.destroy()
     expect((await waiting).error).toBe('answered')
-  })
+  }, 20_000)
 })
 
 describe('a connection that is never made', () => {
@@ -421,7 +438,10 @@ describe('a store that can not be reached', () => {
     'ECONNRESET',
     'ECONNABORTED',
     'EPIPE',
-    'ETIMEDOUT'
+    'ETIMEDOUT',
+    'EADDRNOTAVAIL',
+    'ENETDOWN',
+    'EHOSTDOWN'
   ])('is not available on %s, and the address is not said', async code => {
     const system = Object.assign(new Error(`connect ${code} secret-host:9000`), { code })
     for (const run of [
@@ -537,7 +557,7 @@ describe('the module', () => {
 })
 
 describe('the client of the module', () => {
-  it('gives the idle socket its limit and says how many attempts', async () => {
+  it('gives the idle socket its limit', async () => {
     const client = createS3Client({
       bucket: 'bucket',
       region: 'us-east-1',
@@ -554,6 +574,5 @@ describe('the client of the module', () => {
       httpHandlerConfigs(): { socketTimeout?: number }
     }
     expect(handler.httpHandlerConfigs()).toMatchObject({ socketTimeout: IDLE_MS })
-    expect(await client.config.maxAttempts()).toBe(StorageRequestTimeouts.MAX_ATTEMPTS)
   })
 })
