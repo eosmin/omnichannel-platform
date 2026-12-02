@@ -81,4 +81,47 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
     expect(logger.warn).toHaveBeenCalledTimes(1)
     expect(logger.error).not.toHaveBeenCalled()
   })
+
+  const hashes = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ hash: `s1111aaaa:${String(i).repeat(64)}` }))
+  const erased = [{ n: 1 }]
+
+  it('goes on to the next seller when the erasure of one fails', async () => {
+    const { eraser, queryRaw } = build([hashes(2)])
+    queryRaw.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(erased)
+    expect(await eraser.run(ORGANIZATION)).toMatchObject({
+      considered: 2,
+      failed: 1,
+      erasedSellers: 1,
+      truncated: false
+    })
+  })
+
+  it('stops the run after three records in a row that cannot be written', async () => {
+    const { eraser, log } = build([hashes(4), erased, erased, erased, erased])
+    log.mockRejectedValue(new Error('refused'))
+    expect(await eraser.run(ORGANIZATION)).toMatchObject({
+      considered: 3,
+      failed: 3,
+      erasedSellers: 0,
+      truncated: true
+    })
+  })
+
+  it('does not stop while the failed records are not in a row: one slow seller does not hold the rest', async () => {
+    const { eraser, log } = build([hashes(5), erased, erased, erased, erased, erased])
+    const refused = new Error('refused')
+    log
+      .mockRejectedValueOnce(refused)
+      .mockRejectedValueOnce(refused)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(refused)
+      .mockRejectedValueOnce(refused)
+    expect(await eraser.run(ORGANIZATION)).toMatchObject({
+      considered: 5,
+      failed: 4,
+      erasedSellers: 1,
+      truncated: false
+    })
+  })
 })

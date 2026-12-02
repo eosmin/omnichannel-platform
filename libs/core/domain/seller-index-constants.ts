@@ -39,5 +39,7 @@ export const SellerRetentionErase = {
   MAX_HASHES_PER_RUN: 2000,
   // The limits of the context of the organization of ONE unit of work (a page, a hash)
   CONTEXT_MAX_WAIT_MS: 10_000,
-  CONTEXT_TIMEOUT_MS: 30_000
+  CONTEXT_TIMEOUT_MS: 30_000,
+  // Records of an erasure that cannot be written, IN A ROW, after which the run of the organization stops
+  MAX_RECORD_FAILURES_IN_A_ROW: 3
 } as const

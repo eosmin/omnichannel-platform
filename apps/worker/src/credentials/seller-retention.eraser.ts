@@ -71,6 +71,7 @@ export class SellerRetentionEraser {
     report: SellerRetentionReport
   ): Promise<SellerRetentionReport> {
     let after: string | null = null
+    let recordFailuresInARow = 0
     for (;;) {
       const cursor: string | null = after
       const page: { hash: string }[] = await this.unit(
@@ -112,6 +113,7 @@ export class SellerRetentionEraser {
             return report
           }
           if (erased > 0) {
+            recordFailuresInARow = 0
             report.erasedSellers += 1
             report.erasedRows += erased
           } else {
@@ -124,9 +126,11 @@ export class SellerRetentionEraser {
             { organizationId, errorName: errorName(error) },
             'the erasure of a seller after its retention failed'
           )
-          // A record that cannot be written is not about this seller: every other one would be erased, rolled back and waited for in
-          // turn, holding the locks of the organization each time. The run stops, as at a -1, and tomorrow decides again
-          if (recordRefused) {
+          // Records that fail one after another are not about the sellers: every other one would be erased, rolled back and waited for
+          // in turn, holding the locks of the organization each time. The run stops, as at a -1. One alone does not stop it: a seller
+          // whose erasure takes the whole unit also fails at its record, and would hold the ones after it every night
+          if (recordRefused) recordFailuresInARow += 1
+          if (recordFailuresInARow >= SellerRetentionErase.MAX_RECORD_FAILURES_IN_A_ROW) {
             report.truncated = true
             return report
           }
