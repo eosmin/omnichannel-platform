@@ -6,6 +6,7 @@ import { connectionUrls } from '@platform/core/database-testing'
 
 import {
   countFormat1,
+  countSeeingEveryRow,
   exitCodeOf,
   reportLines,
   runFormat1Count,
@@ -140,6 +141,221 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       expect(byColumn(lines)).toEqual(expected)
       // Never a value
       expect(lines.join('\n')).not.toMatch(/aabbcc/i)
+    })
+  })
+
+  // A row that row level security hides is not counted, so a zero read by a role that is bound by it says nothing: the count must refuse to answer.
+  // Row security is turned on inside the transaction of the case, never committed
+  // The truth table, each row with a value of format 1 planted. Counts: superuser; BYPASSRLS; the owner (FORCE or not) with its `<table>_owner`
+  // policy. Refuses: the roles of the application and of the replica; a role with SELECT and no policy; a new owner after the migrations, bound by
+  // FORCE, as `<table>_owner` still names the old one
+  describe('under row level security', () => {
+    const PROBE = 'sealed_count_probe'
+    const GROUP = 'sealed_count_probe_group'
+    const tables = [...new Set(SEALED_FORMAT1_COLUMNS.map(({ table }) => table))]
+    const enforced = async (work: () => Promise<void>): Promise<void> =>
+      inTransaction(async () => {
+        await client.query(withoutTransactionControl(ROLLBACK))
+        await plantSealedRow(client, 'webhooks', 'secret', `'\\x01aabbccddeeff'::bytea`, {
+          id: `'rls1'`
+        })
+        await client.query('SELECT rls_set_enforcement(true, $1::text[])', [tables])
+        await work()
+      })
+    // A role that is not a superuser, does not skip row security and owns the tables, with the policy of the owner: the owner of a managed database
+    const becomeOwner = async (): Promise<void> => {
+      await client.query(`CREATE ROLE ${PROBE} NOLOGIN NOSUPERUSER NOBYPASSRLS`)
+      await client.query(`GRANT USAGE, CREATE ON SCHEMA public TO ${PROBE}`)
+      for (const table of tables) {
+        await client.query(`ALTER TABLE public.${table} OWNER TO ${PROBE}`)
+        await client.query(`ALTER POLICY ${table}_owner ON public.${table} TO ${PROBE}`)
+      }
+    }
+    const as = (role: string): Promise<unknown> => client.query(`SET LOCAL ROLE ${role}`)
+    const webhooks = async (): Promise<number | undefined> =>
+      (await countSeeingEveryRow(client)).find(c => c.table === 'webhooks')?.count
+    const everyWebhook = async (): Promise<number> => {
+      const found = (await countFormat1(client)).find(c => c.table === 'webhooks')
+      if (found === undefined) throw new Error('webhooks is not counted')
+      return found.count
+    }
+
+    it.each(['platform_app', 'platform_worker', 'platform_replica_ro'])(
+      'refuses to answer as %s, which the policies of the tenant bind',
+      async role => {
+        await enforced(async () => {
+          // The worker keeps BYPASSRLS until the last stage of the plan takes it away; inside this transaction only
+          if (role === 'platform_worker') await client.query(`ALTER ROLE ${role} NOBYPASSRLS`)
+          await as(role)
+          // What it would have printed: the planted row is hidden from it
+          expect(await everyWebhook()).toBe(0)
+          await expect(countSeeingEveryRow(client)).rejects.toThrow(
+            /does not see every row of .*webhooks.*not a zero/
+          )
+        })
+      }
+    )
+
+    it('counts exactly as the superuser, with row security forced', async () => {
+      await enforced(async () => {
+        const all = await everyWebhook()
+        expect(all).toBeGreaterThanOrEqual(1)
+        expect(await webhooks()).toBe(all)
+      })
+    })
+
+    it('counts as a role with BYPASSRLS, which no policy binds', async () => {
+      await enforced(async () => {
+        const all = await everyWebhook()
+        await client.query('ALTER ROLE platform_worker BYPASSRLS')
+        await as('platform_worker')
+        expect(await webhooks()).toBe(all)
+      })
+    })
+
+    it('counts as an owner that is bound by FORCE but has the policy that shows it every row', async () => {
+      await enforced(async () => {
+        const all = await everyWebhook()
+        await becomeOwner()
+        await as(PROBE)
+        const active = await client.query<{ on: boolean }>(
+          `SELECT row_security_active('public.webhooks'::regclass) AS on`
+        )
+        expect(active.rows[0]?.on).toBe(true)
+        expect(await webhooks()).toBe(all)
+      })
+    })
+
+    // Ownership moves and the policies keep the name of the role that ran the migrations
+    const ownTheTables = async (): Promise<void> => {
+      await client.query(`CREATE ROLE ${PROBE} NOLOGIN NOSUPERUSER NOBYPASSRLS`)
+      await client.query(`GRANT USAGE, CREATE ON SCHEMA public TO ${PROBE}`)
+      for (const table of tables) {
+        await client.query(`ALTER TABLE public.${table} OWNER TO ${PROBE}`)
+      }
+    }
+
+    it('refuses to answer as a new owner after the migrations, while FORCE binds it', async () => {
+      await enforced(async () => {
+        await ownTheTables()
+        await as(PROBE)
+        expect(await everyWebhook()).toBe(0)
+        await expect(countSeeingEveryRow(client)).rejects.toThrow(/does not see every row of /)
+      })
+    })
+
+    it.each([
+      ['a new owner with no policy of its own', ownTheTables],
+      ['the owner with its policy', becomeOwner]
+    ])(
+      'counts as %s when row security is not forced: it does not bind an owner',
+      async (_n, own) => {
+        await enforced(async () => {
+          const all = await everyWebhook()
+          await own()
+          for (const table of tables) {
+            await client.query(`ALTER TABLE public.${table} NO FORCE ROW LEVEL SECURITY`)
+          }
+          await as(PROBE)
+          expect(await webhooks()).toBe(all)
+        })
+      }
+    )
+
+    it.each(['FORCE', 'NO FORCE'])(
+      'refuses to answer as a role that may SELECT and has no policy (%s)',
+      async force => {
+        await enforced(async () => {
+          await client.query(`CREATE ROLE ${PROBE} NOLOGIN NOSUPERUSER NOBYPASSRLS`)
+          await client.query(`GRANT USAGE ON SCHEMA public TO ${PROBE}`)
+          for (const table of tables) {
+            await client.query(`GRANT SELECT ON public.${table} TO ${PROBE}`)
+            await client.query(`ALTER TABLE public.${table} ${force} ROW LEVEL SECURITY`)
+          }
+          await as(PROBE)
+          expect(await everyWebhook()).toBe(0)
+          await expect(countSeeingEveryRow(client)).rejects.toThrow(/does not see every row of /)
+        })
+      }
+    )
+
+    it.each([
+      ['has no policy of its own', [`DROP POLICY webhooks_owner ON public.webhooks`]],
+      [
+        'has a policy that only shows rows to an update',
+        [
+          `DROP POLICY webhooks_owner ON public.webhooks`,
+          `CREATE POLICY probe_update ON public.webhooks FOR UPDATE TO ${PROBE} USING (true)`
+        ]
+      ],
+      [
+        'has a policy with a condition',
+        [`ALTER POLICY webhooks_owner ON public.webhooks USING (store_id = 'none')`]
+      ],
+      [
+        'is narrowed by a restrictive policy',
+        [
+          `CREATE POLICY probe_narrow ON public.webhooks AS RESTRICTIVE FOR SELECT TO PUBLIC USING (store_id = 'none')`
+        ]
+      ],
+      [
+        'has the policy of another role only',
+        [`ALTER POLICY webhooks_owner ON public.webhooks TO platform_app`]
+      ]
+    ])('refuses to answer as an owner that %s', async (_name, statements) => {
+      await enforced(async () => {
+        await becomeOwner()
+        for (const statement of statements) await client.query(statement)
+        await as(PROBE)
+        await expect(countSeeingEveryRow(client)).rejects.toThrow(
+          /does not see every row of webhooks \(/
+        )
+      })
+    })
+
+    it.each([
+      ['PUBLIC', [`ALTER POLICY webhooks_owner ON public.webhooks TO PUBLIC`]],
+      [
+        'a role it is a member of',
+        [
+          `CREATE ROLE ${GROUP} NOLOGIN`,
+          `GRANT ${GROUP} TO ${PROBE}`,
+          `ALTER POLICY webhooks_owner ON public.webhooks TO ${GROUP}`
+        ]
+      ]
+    ])('counts when the policy that shows every row is for %s', async (_name, statements) => {
+      await enforced(async () => {
+        const all = await everyWebhook()
+        await becomeOwner()
+        for (const statement of statements) await client.query(statement)
+        await as(PROBE)
+        expect(await webhooks()).toBe(all)
+      })
+    })
+
+    it('counts as a role of the application while row security is off: nothing hides a row from it', async () => {
+      await inTransaction(async () => {
+        await client.query('SELECT rls_set_enforcement(false, $1::text[])', [tables])
+        const all = await everyWebhook()
+        await as('platform_app')
+        expect(await webhooks()).toBe(all)
+      })
+    })
+
+    it('prints no count and no verdict when it refuses', async () => {
+      await enforced(async () => {
+        await as('platform_app')
+        // The transaction of its own is the one of the case here: BEGIN and ROLLBACK are left out
+        const inside = {
+          query: (sql: string) =>
+            /^(BEGIN|ROLLBACK)/.test(sql) ? Promise.resolve({ rows: [] }) : client.query(sql)
+        }
+        const lines: string[] = []
+        await expect(runFormat1Count(inside, line => lines.push(line))).rejects.toThrow(
+          /not a zero/
+        )
+        expect(lines).toEqual([])
+      })
     })
   })
 

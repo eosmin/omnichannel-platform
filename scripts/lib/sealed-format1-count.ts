@@ -1,7 +1,8 @@
 // The count behind `pnpm sealed:count-format1`: how many values of each bound sealed column are not format 2. It is what an operator reads BEFORE
 // `prisma migrate deploy` of `20270328100000_sealed_refuse_format_1`: that migration refuses to run while one value is left, but `prisma migrate
 // deploy` does not show why (the script has its own BEGIN, the RAISE leaves the transaction aborted and Prisma fails to save its log; the evidence is
-// only in the log of Postgres). Reads only: one SELECT per column, inside a READ ONLY transaction, and it never returns a value, only a count.
+// only in the log of Postgres). Reads only: one SELECT per column and one of the catalog, inside a READ ONLY transaction, and it never returns a
+// value, only a count. It refuses to answer when row level security may hide a row from its role.
 
 export interface SealedColumn {
   readonly table: string
@@ -88,6 +89,42 @@ export async function countFormat1(
   return counts
 }
 
+// The tables of the count where row level security may hide a row from the role of this connection: it applies to the role
+// (`row_security_active` is false for a superuser, for BYPASSRLS, for an owner without FORCE and for a table with it off) and the role does not
+// have what shows every row, which is a permissive policy `USING (true)` for reads (the `<table>_owner` of the owner of a managed database, bound
+// by FORCE and still reading all) with no restrictive policy narrowing it. `SET row_security = off` is not used: it also refuses that owner.
+// Anything the statement cannot prove is reported as hidden: the count stops rather than answer
+export function hiddenRowsStatement(tables: readonly string[]): string {
+  const mine = (permissive: boolean): string =>
+    `SELECT 1 FROM pg_catalog.pg_policy p WHERE p.polrelid = t.rel AND p.polcmd IN ('*', 'r') AND p.polpermissive = ${permissive}
+       AND EXISTS (SELECT 1 FROM pg_catalog.unnest(p.polroles) AS r(id)
+                    WHERE CASE WHEN r.id = 0 THEN true ELSE pg_catalog.pg_has_role(current_user, r.id, 'USAGE') END)`
+  const values = tables.map(table => `('${table}', 'public."${table}"'::pg_catalog.regclass)`)
+  return `SELECT t.name FROM (VALUES ${values.join(', ')}) AS t(name, rel)
+    WHERE pg_catalog.row_security_active(t.rel)
+      AND (NOT EXISTS (${mine(true)} AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true')
+        OR EXISTS (${mine(false)}))
+    ORDER BY t.name`
+}
+
+// The count, or an error when a zero could be a row that is hidden. The check goes AFTER the count, in its transaction: the locks that the
+// SELECTs hold keep row security and the policies of those tables as they were while they were counted
+export async function countSeeingEveryRow(
+  db: Queryable,
+  columns: readonly SealedColumn[] = SEALED_FORMAT1_COLUMNS
+): Promise<Format1Count[]> {
+  const counts = await countFormat1(db, columns)
+  const { rows } = await db.query(
+    hiddenRowsStatement([...new Set(columns.map(({ table }) => table))])
+  )
+  if (rows.length > 0) {
+    throw new Error(
+      `the role of DIRECT_DATABASE_URL does not see every row of ${rows.map(row => String(row['name'])).join(', ')} (row level security): this is not a zero. Use the role that runs the migrations (the owner of the database), never one of the application or of the pooler`
+    )
+  }
+  return counts
+}
+
 export function exitCodeOf(counts: readonly Format1Count[]): 0 | 1 {
   return counts.some(({ count }) => count > 0) ? 1 : 0
 }
@@ -120,7 +157,7 @@ export async function runFormat1Count(
   db: Queryable,
   write: (line: string) => void
 ): Promise<0 | 1> {
-  const counts = await withReadOnlyTransaction(db, () => countFormat1(db))
+  const counts = await withReadOnlyTransaction(db, () => countSeeingEveryRow(db))
   for (const line of reportLines(counts)) write(line)
   return exitCodeOf(counts)
 }

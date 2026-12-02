@@ -5,7 +5,7 @@ import { env } from 'node:process'
 
 import pg from 'pg'
 
-import { connectionUrls } from '@platform/core/database-testing'
+import { connectionUrls, DatabaseRoles } from '@platform/core/database-testing'
 
 import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-sealed-row'
 
@@ -132,6 +132,29 @@ describe('The deploy of the migration that makes the bound columns refuse format
     expect(checks.rows[0]?.n).toBeGreaterThanOrEqual(15)
     // The database is whole again: every constraint it had before the rollback and the plant is back (the plant took the CHECKs of its table off)
     expect(await constraintNames()).toEqual(constraintsBefore)
+  })
+
+  it('exits 2, and never says zero, over the URL of a role that row level security binds', async () => {
+    const tables = (
+      await client.query<{ table_name: string }>('SELECT table_name FROM rls_status')
+    ).rows.map(row => row.table_name)
+    await client.query('SELECT rls_set_enforcement(true, $1::text[])', [tables])
+    try {
+      const url = new URL(owner)
+      url.username = DatabaseRoles.APP
+      url.password = env['DB_APP_PASSWORD'] ?? ''
+      const bound = count(url.toString())
+      expect(bound.output).toContain('could not count')
+      expect(bound.output).toContain('does not see every row')
+      expect(bound.output).not.toContain('=0')
+      expect(bound.output).not.toContain('the migration can run')
+      if (url.password !== '') expect(bound.output).not.toContain(url.password)
+      expect(bound.status).toBe(2)
+      // The owner still counts with row security forced
+      expect(count().status).toBe(0)
+    } finally {
+      await client.query('SELECT rls_set_enforcement(false, $1::text[])', [tables])
+    }
   })
 
   it('says it could not read, and exits 2, when it cannot reach the database', () => {
