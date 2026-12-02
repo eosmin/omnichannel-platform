@@ -48,7 +48,8 @@ const CONFIRMED = ReconciliationMatchStatus.CONFIRMED
 const REJECTED = ReconciliationMatchStatus.REJECTED
 
 const isoDay = dateToDay
-const conflict = (message: string, kind: string) => resourceConflict(message, { conflict: kind })
+type Kind = (typeof FinanceConflicts)[keyof typeof FinanceConflicts]
+const conflict = (message: string, kind: Kind) => resourceConflict(message, { conflict: kind })
 
 // A line of the journal that nothing reversed and that is no reversal: a voided transaction never reached the bank, so neither of its
 // two entries is a candidate for a statement line

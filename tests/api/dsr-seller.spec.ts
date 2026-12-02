@@ -285,6 +285,8 @@ describe('The data requests of the seller of a purchase from an excluded subject
       expect((await open(ctx.adminA, bodyOf(seller.number))).status).toBe(CREATED)
       const again = await open(secondAdmin, bodyOf(seller.number))
       expect(again.status).toBe(CONFLICT)
+      // The code the web has words for: a generic conflict reads as "someone changed it" and hides that one is open
+      expect(codeOf(again.body)).toBe(ErrorCodes.DSR_SELLER_REQUEST_OPEN)
     })
 
     it('takes the document in the body only: an unknown field, a number in the query and a number that is too long are refused', async () => {

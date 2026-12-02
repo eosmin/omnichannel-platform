@@ -65,6 +65,15 @@ describe('the words of an error that carries a number or a kind', () => {
     expect(textOf('es', error)).not.toBe(es.errors.RESOURCE_CONFLICT)
   })
 
+  // Opening a second request for the same seller said "someone changed it, reload", and reloading changed nothing
+  it('says a request for the seller is already open', () => {
+    const error = new ApiError(409, 'DSR_SELLER_REQUEST_OPEN', 'x')
+    for (const locale of ['es', 'en'] as const) {
+      expect(textOf(locale, error)).toBe(catalogs[locale].errors.DSR_SELLER_REQUEST_OPEN)
+      expect(textOf(locale, error)).not.toBe(catalogs[locale].errors.RESOURCE_CONFLICT)
+    }
+  })
+
   it('keeps the message of the code for a conflict kind the page has no sentence for', () => {
     const error = new ApiError(409, 'RESOURCE_CONFLICT', 'x', null, { conflict: 'something_new' })
     expect(textOf('es', error)).toBe(es.errors.RESOURCE_CONFLICT)
