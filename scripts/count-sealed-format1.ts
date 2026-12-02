@@ -4,7 +4,7 @@ import { exit } from 'node:process'
 import pg from 'pg'
 
 import { loadOwnerDatabaseUrl } from './db-role-env'
-import { runFormat1Count } from './lib/sealed-format1-count'
+import { describeTarget, runFormat1Count } from './lib/sealed-format1-count'
 
 // Counts, per column, the sealed values that are not format 2, before `prisma migrate deploy` of `20270328100000_sealed_refuse_format_1`. Prints
 // `table.column=count` for the 16 columns, never a value. Exit 0: every count is zero, the migration can run. Exit 1: a count is above zero, do not
@@ -20,6 +20,8 @@ if (url === undefined) {
 const client = new pg.Client({ connectionString: url })
 let code: 0 | 1 | 2 = 2
 try {
+  // Which database it is: a `.env` file may give another URL than the one the operator has in mind. Host and name only, never the credentials
+  console.log(`database: ${describeTarget(url)}`)
   await client.connect()
   code = await runFormat1Count(client, line => console.log(line))
 } catch (error) {

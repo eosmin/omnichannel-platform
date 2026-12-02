@@ -89,6 +89,8 @@ describe('The deploy of the migration that makes the bound columns refuse format
     // The way to see it: the count, before the deploy
     const before = count()
     expect(before.status).toBe(1)
+    // It says which database it counted (host and name, no credentials)
+    expect(before.output).toContain(`/${scratch}`)
     expect(before.output).toContain('webhooks.secret=1')
     expect(before.output).toContain('carrier_connections.credentials=0')
     expect(before.output).not.toMatch(/aabbcc/i)

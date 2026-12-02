@@ -184,7 +184,7 @@ migration `20270328100000_sealed_refuse_format_1` adds a `CHECK` (format byte 2)
 REFUSES TO RUN while one value of those columns is not format 2, so:
 
 0. **Mandatory step before `prisma migrate deploy`: count.** With `DIRECT_DATABASE_URL` pointing at the database to migrate (the owner's), run
-   `pnpm sealed:count-format1`. It reads only (a `READ ONLY` transaction) and prints `table.column=count` for the 16 columns, never a value. Exit 0:
+   `pnpm sealed:count-format1`. It reads only (a `READ ONLY` transaction) and prints `table.column=count` for the 16 columns, never a value. Its first line is `database: <host>/<name>` (no credentials): read it, because the script loads the `.env` files like the other scripts do, and a `.env` can name another `DIRECT_DATABASE_URL` than the one you mean. For the seller of a purchase it also counts a value that is format 2 but shorter than a seal (29 bytes), which `fiscal_reseal_shape_ok` refuses when the `CHECK` is validated and the `DO` block of the migration does not see. Exit 0:
    every count is zero, the migration can run. Exit 1: a count is above zero, DO NOT deploy; let the sweep bind what is left and count again. Exit 2:
    it could not read (no URL, no connection): that is not a zero. Run it on every environment, `platform_dev` of the owner included, and again right
    before the deploy (a pod of the old build can still write format 1 between the count and the deploy).

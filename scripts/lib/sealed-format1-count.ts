@@ -10,7 +10,13 @@ export interface SealedColumn {
   readonly nullable: boolean
   // The seller of a purchase has a way out: the row of an erased seller keeps an empty seal on purpose
   readonly unlessErased?: string
+  // A value that is format 2 but shorter than a seal can be (the seller of a purchase goes through `fiscal_reseal_shape_ok`, which also asks for
+  // this length): the DO block of the migration does not count it, but the VALIDATE of its CHECK refuses it
+  readonly minLength?: number
 }
+
+// What `fiscal_reseal_shape_ok` asks of a sealed value besides its format byte
+const SEAL_MIN_LENGTH = 29
 
 // The columns that the migration puts a CHECK on (and `excluded_subject_purchases.seller_encrypted`, which `fiscal_reseal_shape_ok` narrows). The spec
 // of the script reads the DO block of the migration and fails when this list differs from it
@@ -25,7 +31,8 @@ export const SEALED_FORMAT1_COLUMNS: readonly SealedColumn[] = [
     table: 'excluded_subject_purchases',
     column: 'seller_encrypted',
     nullable: false,
-    unlessErased: 'seller_erased_at'
+    unlessErased: 'seller_erased_at',
+    minLength: SEAL_MIN_LENGTH
   },
   { table: 'fiscal_contingencies', column: 'responsible_encrypted', nullable: true },
   { table: 'fiscal_documents', column: 'built_payload_encrypted', nullable: true },
@@ -50,8 +57,18 @@ export interface Queryable {
 
 // The condition is the one of the CHECK, negated: a value is format 2 only when it has a first byte and that byte is 2. An empty value is not (the
 // `get_byte` of an empty bytea fails, so it is never read), and neither is an absent one in a column that cannot be absent
-export function countStatement({ table, column, nullable, unlessErased }: SealedColumn): string {
-  const notFormat2 = `CASE WHEN pg_catalog.octet_length("${column}") >= 1 THEN pg_catalog.get_byte("${column}", 0) <> 2 ELSE true END`
+export function countStatement({
+  table,
+  column,
+  nullable,
+  unlessErased,
+  minLength
+}: SealedColumn): string {
+  const format = `CASE WHEN pg_catalog.octet_length("${column}") >= 1 THEN pg_catalog.get_byte("${column}", 0) <> 2 ELSE true END`
+  const notFormat2 =
+    minLength === undefined
+      ? format
+      : `(${format} OR pg_catalog.length("${column}") < ${minLength})`
   const guards = [
     unlessErased === undefined ? undefined : `"${unlessErased}" IS NULL`,
     nullable ? `"${column}" IS NOT NULL` : undefined
@@ -106,4 +123,10 @@ export async function runFormat1Count(
   const counts = await withReadOnlyTransaction(db, () => countFormat1(db))
   for (const line of reportLines(counts)) write(line)
   return exitCodeOf(counts)
+}
+
+// Where the count looks, without the credentials: `dotenv-flow` can take the URL from a `.env` that is not the one the operator has in mind
+export function describeTarget(url: string): string {
+  const parsed = new URL(url)
+  return `${parsed.host}/${decodeURIComponent(parsed.pathname.slice(1))}`
 }

@@ -74,7 +74,7 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       }
       planted('webhooks.secret', 2)
       planted('channel_connections.credentials', 1)
-      planted('excluded_subject_purchases.seller_encrypted', 1)
+      planted('excluded_subject_purchases.seller_encrypted', 2)
       // Two of format 1 in one column, to tell a count from a flag
       await plantSealedRow(client, 'webhooks', 'secret', `'\\x01aabbccddeeff'::bytea`, {
         id: `'p1'`
@@ -99,6 +99,24 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
         client_key: `'k2'`,
         seller_erased_at: 'now()'
       })
+      // The seller of format 2 but shorter than a seal (what `fiscal_reseal_shape_ok` refuses) counts; one of the length of a seal does not
+      await plantSealedRow(
+        client,
+        'excluded_subject_purchases',
+        'seller_encrypted',
+        `'\\x02aabbccdd'::bytea`,
+        {
+          id: `'s3'`,
+          client_key: `'k3'`
+        }
+      )
+      await plantSealedRow(
+        client,
+        'excluded_subject_purchases',
+        'seller_encrypted',
+        `('\\x02'::bytea || decode(repeat('ab', 40), 'hex'))`,
+        { id: `'s4'`, client_key: `'k4'` }
+      )
       // Absent where the column may be absent: not counted. Format 2: not counted
       await plantSealedRow(client, 'carrier_connections', 'credentials', 'NULL')
       await plantSealedRow(

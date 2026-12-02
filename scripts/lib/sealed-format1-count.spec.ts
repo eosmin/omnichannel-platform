@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import {
   countStatement,
+  describeTarget,
   exitCodeOf,
   reportLines,
   SEALED_FORMAT1_COLUMNS
@@ -81,7 +82,15 @@ describe('The count of values that are not format 2', () => {
     )
     // The seller: only while it is not erased
     expect(of('seller_encrypted')).toBe(
-      `SELECT count(*)::int AS n FROM public."excluded_subject_purchases" WHERE "seller_erased_at" IS NULL AND ${test.replaceAll('"secret"', '"seller_encrypted"')}`
+      `SELECT count(*)::int AS n FROM public."excluded_subject_purchases" WHERE "seller_erased_at" IS NULL AND (${test.replaceAll('"secret"', '"seller_encrypted"')} OR pg_catalog.length("seller_encrypted") < 29)`
     )
+  })
+
+  it('names the host and the database it looks at and never the credentials', () => {
+    const named = describeTarget(
+      'postgresql://owner:s3cret%21@db.example.com:6543/platform_prod?sslmode=require'
+    )
+    expect(named).toBe('db.example.com:6543/platform_prod')
+    expect(named).not.toMatch(/owner|s3cret/)
   })
 })
