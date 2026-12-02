@@ -25,4 +25,5 @@ export const StorageRequestTimeouts = {
   MIN_MS: number
   MAX_MS: number
   MAX_ATTEMPTS: number
+  MAX_SOCKETS: number
 }

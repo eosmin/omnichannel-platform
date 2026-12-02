@@ -19,6 +19,7 @@ export const EXTERNAL_IO_PROVIDERS: readonly ExternalIoProvider[] = [
   { name: 'PluginIconService', reason: 'downloads the icon of a plugin from its address' },
   { name: 'MetaGraphClient', reason: 'the HTTP API of the channel provider' },
   { name: 'S3Client', reason: 'the bucket, through the AWS SDK' },
+  { name: 'NodeHttpHandler', reason: 'the requests of the AWS SDK to the bucket' },
   { name: 'Transporter', reason: 'the SMTP transport of nodemailer' },
   { name: 'EmailProvider', reason: 'the port of the mail provider' },
   { name: 'SvAuthOptions', reason: 'carries the fetch of the tax authority of El Salvador' }
