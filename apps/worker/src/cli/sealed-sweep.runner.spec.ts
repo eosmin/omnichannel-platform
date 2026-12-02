@@ -26,6 +26,7 @@ function ports(over: Partial<SweepPorts> = {}): Fake {
     calls,
     switchOn: true,
     previousKey: false,
+    deployedKey: () => Promise.resolve('none'),
     organizationPages: () => [['org-a'], ['org-b']],
     organizationExists: () => Promise.resolve(true),
     credentials: (organizationId, rotate) => {
@@ -95,11 +96,34 @@ describe('The run of the sealed sweep', () => {
   })
 
   it('asks the credentials for a rotation when told to', async () => {
-    const p = ports({ previousKey: true })
+    const p = ports({ previousKey: true, deployedKey: () => Promise.resolve('current') })
 
     await runSealedSweep({ organizations: ['org-a'], apply: true, rotate: true }, p)
 
     expect(p.calls).toContain('credentials:org-a:true')
+  })
+
+  it.each([
+    ['previous', 'no api or worker has started'],
+    ['other', 'neither'],
+    ['none', 'QUEUE_PREFIX'],
+    ['unreachable', 'could not be read']
+  ] as const)(
+    'with a previous key held writes nothing when the memory of the key is %s, and says so',
+    async (state, said) => {
+      const p = ports({ previousKey: true, deployedKey: () => Promise.resolve(state) })
+
+      expect(await runSealedSweep(APPLY, p)).toBe(2)
+
+      expect(p.calls).toEqual([])
+      expect(p.lines.join('\n')).toContain(said)
+    }
+  )
+
+  it('does not ask for the memory of the key without a previous one: a wrong key then opens nothing and writes nothing', async () => {
+    const p = ports({ deployedKey: () => Promise.reject(new Error('asked')) })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(0)
   })
 
   it('refuses an organization that does not exist before touching any', async () => {

@@ -16,6 +16,7 @@ export interface SweepDependencies {
   fiscal: FiscalResealService
   switchOn: boolean
   previousKey: boolean
+  deployedKey: SweepPorts['deployedKey']
   verdict: SweepPorts['verdict']
   write: SweepPorts['write']
   pageSize?: number
@@ -36,6 +37,7 @@ export function sweepPorts(deps: SweepDependencies): SweepPorts {
   return {
     switchOn: deps.switchOn,
     previousKey: deps.previousKey,
+    deployedKey: deps.deployedKey,
     verdict: deps.verdict,
     write: deps.write,
     organizationPages: async function* () {

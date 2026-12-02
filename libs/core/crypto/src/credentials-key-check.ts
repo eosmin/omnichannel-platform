@@ -1,3 +1,5 @@
+import type { CredentialCipher } from './credential-cipher'
+
 // The start check of the key of the credentials (Step 7.3): a key that is not the one that sealed the credentials makes every connection of every
 // store open to nothing, and the platform learns it from the errors of the senders. At start the process compares a fingerprint of its key (never
 // the key) with the one the platform remembered the last time it started.
@@ -70,3 +72,34 @@ export const CREDENTIALS_KEY_ROTATED_MESSAGE =
   'the key of the credentials is the new key of a rotation: remembered'
 export const CREDENTIALS_KEY_ROLLED_BACK_MESSAGE =
   'the key of the credentials is the key from before the last rotation (a rotation rolled back, or a replica of the old configuration)'
+
+// What the memory of the start check says of the key of a command. Only CURRENT lets a command write while a previous key is held.
+export const RememberedKeyStates = {
+  // The current key is the one the processes of the platform remembered
+  CURRENT: 'current',
+  // The previous key is the remembered one: no process has started with the new key yet, or the current key of the command is mistyped
+  PREVIOUS: 'previous',
+  // Neither of the two
+  OTHER: 'other',
+  // Nothing under the key: another QUEUE_PREFIX or database name, an emptied Redis, or no process has ever started
+  NONE: 'none',
+  // The memory could not be read
+  UNREACHABLE: 'unreachable'
+} as const
+export type RememberedKeyState = (typeof RememberedKeyStates)[keyof typeof RememberedKeyStates]
+
+// Stricter than the start check on purpose: a mistyped current key beside the real one as previous reads there as a rotation, and a command
+// would seal the data under a key nobody else holds. It only reads.
+export async function rememberedKeyState(
+  cipher: CredentialCipher,
+  read: (key: string) => Promise<string | null>,
+  redisKey: string
+): Promise<Exclude<RememberedKeyState, typeof RememberedKeyStates.UNREACHABLE>> {
+  const print = [CREDENTIALS_KEY_CHECK_LABEL, CREDENTIALS_KEY_CHECK_TEXT] as const
+  const remembered = await read(redisKey)
+  if (remembered === null) return RememberedKeyStates.NONE
+  if (remembered === cipher.fingerprint(...print)) return RememberedKeyStates.CURRENT
+  return remembered === cipher.previousFingerprint(...print)
+    ? RememberedKeyStates.PREVIOUS
+    : RememberedKeyStates.OTHER
+}

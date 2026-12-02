@@ -1,3 +1,5 @@
+import { type RememberedKeyState, RememberedKeyStates } from '@platform/core/crypto'
+
 import type { SweepArgs } from './sealed-sweep.args'
 import { describeFailure } from './sealed-sweep.failure'
 
@@ -18,6 +20,8 @@ export interface SweepPorts {
   // `SEALED_BINDING_ENABLED` in the environment of THIS command
   switchOn: boolean
   previousKey: boolean
+  // What the platform remembered of the key; asked only while a previous key is held
+  deployedKey: () => Promise<RememberedKeyState>
   organizationPages: () => AsyncIterable<string[]> | Iterable<string[]>
   organizationExists: (organizationId: string) => Promise<boolean>
   credentials: (organizationId: string, rotate: boolean) => Promise<SweepPass>
@@ -28,6 +32,17 @@ export interface SweepPorts {
 }
 
 const worst = (a: SweepExit, b: SweepExit): SweepExit => (a > b ? a : b)
+
+// Why a run with a previous key is refused: never a key, never a fingerprint
+const KEY_REFUSALS: Record<Exclude<RememberedKeyState, 'current'>, string> = {
+  previous:
+    'the platform remembers CREDENTIALS_ENCRYPTION_KEY_PREVIOUS, not CREDENTIALS_ENCRYPTION_KEY: no api or worker has started with the new key yet, or the new key is mistyped here',
+  other:
+    'the platform remembers a key that is neither CREDENTIALS_ENCRYPTION_KEY nor CREDENTIALS_ENCRYPTION_KEY_PREVIOUS: this is not the environment of the deployed worker',
+  none: 'Redis holds no memory of the key under this prefix: check REDIS_URL and QUEUE_PREFIX (the ones of the deployed worker)',
+  unreachable:
+    'Redis could not be read (REDIS_URL), so CREDENTIALS_ENCRYPTION_KEY cannot be checked'
+}
 
 // One kind of values of one organization, until its cap stops cutting it. A capped pass that sealed and masked nothing would give the same
 // answer for ever (the rows that never open fill the cap), so it ends there and the run does not answer success.
@@ -61,6 +76,15 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
   if (args.rotate && !ports.previousKey) {
     ports.write('refused: --rotate needs CREDENTIALS_ENCRYPTION_KEY_PREVIOUS')
     return 2
+  }
+  // With a previous key held a run seals again with the current one: a mistyped current key would lose the data. Without one, only what the
+  // current key opens is written, so there is nothing to ask
+  if (ports.previousKey) {
+    const state = await ports.deployedKey()
+    if (state !== RememberedKeyStates.CURRENT) {
+      ports.write(`refused: ${KEY_REFUSALS[state]}. Nothing was written`)
+      return 2
+    }
   }
   const given = args.organizations
   if (given !== 'all') {

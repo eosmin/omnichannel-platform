@@ -1,11 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 
 import type { INestApplication } from '@nestjs/common'
+import Redis from 'ioredis'
 import type { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import {
+  CREDENTIALS_KEY_CHECK_LABEL,
+  CREDENTIALS_KEY_CHECK_TEXT,
   CredentialCipher,
   customerFiscalDataAad,
   fiscalIssuerCredentialsAad,
@@ -15,6 +18,7 @@ import {
 } from '@platform/core/crypto'
 import { JobContext } from '@platform/core/database'
 import type { OwnerClient } from '@platform/core/database-testing'
+import { readRememberedKeyState } from '@platform/core/http'
 import { FiscalResealService } from '@platform/fiscal/runtime'
 
 import type { SweepArgs } from '../../apps/worker/src/cli/sealed-sweep.args'
@@ -22,6 +26,7 @@ import { sweepPorts } from '../../apps/worker/src/cli/sealed-sweep.ports'
 import { runSealedSweep, type SweepExit } from '../../apps/worker/src/cli/sealed-sweep.runner'
 import { CredentialsResealService } from '../../apps/worker/src/credentials/credentials-reseal.service'
 import { FinanceReconcileScheduler } from '../../apps/worker/src/schedulers/finance-reconcile.scheduler'
+import { REDIS_URL } from '../../libs/core/redis/src/testing/test-env'
 import { createCustomer } from '../builders/customer'
 import { createWebhook } from '../builders/webhook'
 import { createTestApp } from '../helpers/app'
@@ -57,6 +62,10 @@ describe('The sweep of the sealed values on demand', () => {
     { table: 'fiscal_issuers', column: 'credentials_encrypted', nullable: true }
   ] as const
 
+  const redis = new Redis(REDIS_URL)
+  const fingerprintOf = (sealer: CredentialCipher): string =>
+    sealer.fingerprint(CREDENTIALS_KEY_CHECK_LABEL, CREDENTIALS_KEY_CHECK_TEXT)
+
   beforeAll(async () => {
     owner = ownerClient()
     app = await createTestApp([], onWorkerDatabase())
@@ -66,6 +75,7 @@ describe('The sweep of the sealed values on demand', () => {
     await cleanUp(owner, prefix)
     await app.close()
     await owner.$disconnect()
+    redis.disconnect()
   })
   beforeEach(() => {
     lines.length = 0
@@ -79,7 +89,8 @@ describe('The sweep of the sealed values on demand', () => {
   function run(
     args: Partial<SweepArgs>,
     switchOn = true,
-    sealer: CredentialCipher = cipher
+    sealer: CredentialCipher = cipher,
+    redisKey = `${prefix}:no-memory`
   ): Promise<SweepExit> {
     const prisma = createGuardedWorkerPrisma()
     const audit = app.get(AuditService)
@@ -93,6 +104,7 @@ describe('The sweep of the sealed values on demand', () => {
         fiscal: new FiscalResealService(prisma, sealer, audit, logger),
         switchOn,
         previousKey: sealer.hasPreviousKey,
+        deployedKey: () => readRememberedKeyState(sealer, REDIS_URL, redisKey),
         // Stands for the count of what is left: this suite reads the rows itself
         verdict: () => Promise.resolve(0),
         write: line => lines.push(line),
@@ -258,11 +270,57 @@ describe('The sweep of the sealed values on demand', () => {
       (await owner.webhook.findUniqueOrThrow({ where: { id: webhook } })).secret
 
     const before = Buffer.from(await read())
-    expect(await run({}, true, rotating)).toBe(0)
+    const redisKey = `${prefix}:credentials-key-check-rotation`
+    await redis.set(redisKey, fingerprintOf(rotating))
+    expect(await run({}, true, rotating, redisKey)).toBe(0)
     expect(Buffer.from(await read())).toEqual(before)
 
-    expect(await run({ rotate: true }, true, rotating)).toBe(0)
+    expect(await run({ rotate: true }, true, rotating, redisKey)).toBe(0)
+    await redis.del(redisKey)
     expect(new CredentialCipher(newKey).open(await read(), aad)).toEqual({ secret: SECRET })
+    await owner.webhook.delete({ where: { id: webhook } })
+  })
+
+  it('with a mistyped current key and the real one as previous, writes nothing: it would seal the data under a key nobody else has', async () => {
+    const deployed = randomBytes(32)
+    const webhook = (await createWebhook(owner, { storeId: ctx.storeA.id })).id
+    const aad = sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeA.id, webhook)
+    await owner.webhook.update({
+      where: { id: webhook },
+      data: { secret: plain(new CredentialCipher(deployed).seal({ secret: SECRET }, aad)) }
+    })
+    const read = async (): Promise<Buffer> =>
+      Buffer.from((await owner.webhook.findUniqueOrThrow({ where: { id: webhook } })).secret)
+    const before = await read()
+    const mistyped = new CredentialCipher(randomBytes(32), deployed, { bindStored: true })
+    // What the api and the worker remembered at their last start
+    const redisKey = `${prefix}:credentials-key-check`
+    await redis.set(redisKey, fingerprintOf(new CredentialCipher(deployed)))
+
+    expect(await run({ rotate: true }, true, mistyped, redisKey)).toBe(2)
+    expect(await read()).toEqual(before)
+
+    expect(lines.join('\n')).toContain('no api or worker has started')
+    // The check only reads
+    expect(await redis.get(redisKey)).toBe(fingerprintOf(new CredentialCipher(deployed)))
+
+    await redis.set(redisKey, fingerprintOf(new CredentialCipher(randomBytes(32))))
+    expect(await run({ rotate: true }, true, mistyped, redisKey)).toBe(2)
+    expect(lines.join('\n')).toContain('neither')
+
+    // Nothing remembered is not a yes either, and nothing is remembered by asking
+    await redis.del(redisKey)
+    expect(await run({ rotate: true }, true, mistyped, redisKey)).toBe(2)
+    expect(await redis.keys(`${redisKey}*`)).toEqual([])
+    expect(await read()).toEqual(before)
+
+    // A Redis that does not answer ends at once, and is not a yes
+    const started = Date.now()
+    expect(await readRememberedKeyState(mistyped, 'redis://127.0.0.1:1', redisKey)).toBe(
+      'unreachable'
+    )
+    expect(Date.now() - started).toBeLessThan(6000)
+    for (const line of lines) expect(line).not.toContain(fingerprintOf(mistyped))
     await owner.webhook.delete({ where: { id: webhook } })
   })
 

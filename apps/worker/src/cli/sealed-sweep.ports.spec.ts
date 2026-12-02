@@ -47,6 +47,7 @@ describe('The ports of the sealed sweep', () => {
         fiscal: service as unknown as FiscalResealService,
         switchOn: true,
         previousKey: false,
+        deployedKey: () => Promise.resolve('none'),
         verdict: () => Promise.resolve(0),
         write: () => undefined
       })

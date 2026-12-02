@@ -5,7 +5,10 @@ import {
   CREDENTIALS_KEY_CHECK_LABEL,
   CREDENTIALS_KEY_CHECK_TEXT,
   credentialsKeyDecision,
-  CredentialsKeyVerdicts
+  CredentialsKeyVerdicts,
+  CREDENTIALS_KEY_CHECK_LABEL,
+  CREDENTIALS_KEY_CHECK_TEXT,
+  rememberedKeyState
 } from './credentials-key-check'
 
 describe('credentialsKeyDecision', () => {
@@ -91,5 +94,29 @@ describe('the fingerprints that the check compares', () => {
       credentialsKeyDecision({ remembered, current: of(new CredentialCipher(randomBytes(32))) })
         .verdict
     ).toBe(CredentialsKeyVerdicts.MISMATCH)
+  })
+})
+
+describe('What the memory of the key says to a command', () => {
+  const key = randomBytes(32)
+  const old = randomBytes(32)
+  const cipher = new CredentialCipher(key, old)
+  const printOf = (of: Buffer): string =>
+    new CredentialCipher(of).fingerprint(CREDENTIALS_KEY_CHECK_LABEL, CREDENTIALS_KEY_CHECK_TEXT)
+
+  it.each([
+    ['current', printOf(key)],
+    ['previous', printOf(old)],
+    ['other', printOf(randomBytes(32))],
+    ['none', null]
+  ])('is %s', async (state, remembered) => {
+    const asked: string[] = []
+    const read = (name: string): Promise<string | null> => {
+      asked.push(name)
+      return Promise.resolve(remembered)
+    }
+
+    expect(await rememberedKeyState(cipher, read, 'p:check')).toBe(state)
+    expect(asked).toEqual(['p:check'])
   })
 })

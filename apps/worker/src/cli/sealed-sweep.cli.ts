@@ -5,6 +5,7 @@ import { AuditService } from '@platform/core/audit-module'
 import { CredentialCipher } from '@platform/core/crypto'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { SEALED_BINDING_ENABLED } from '@platform/core/domain'
+import { readDeployedKeyState } from '@platform/core/http'
 import { FiscalResealService } from '@platform/fiscal/runtime'
 
 import { CredentialsResealService } from '../credentials/credentials-reseal.service'
@@ -31,6 +32,7 @@ export async function sealedSweep(argv: readonly string[]): Promise<SweepExit> {
     abortOnError: false
   })
   try {
+    const cipher = app.get(CredentialCipher, { strict: false })
     return await runSealedSweep(
       parsed.args,
       sweepPorts({
@@ -40,7 +42,8 @@ export async function sealedSweep(argv: readonly string[]): Promise<SweepExit> {
         credentials: app.get(CredentialsResealService),
         fiscal: app.get(FiscalResealService),
         switchOn: app.get<boolean>(SEALED_BINDING_ENABLED, { strict: false }),
-        previousKey: app.get(CredentialCipher, { strict: false }).hasPreviousKey,
+        previousKey: cipher.hasPreviousKey,
+        deployedKey: () => readDeployedKeyState(cipher),
         verdict: () => sealedSweepVerdict(write),
         write
       })
