@@ -72,7 +72,7 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       const planted = (key: string, n: number): void => {
         expected[key] = String(Number(baseline[key]) + n)
       }
-      planted('webhooks.secret', 2)
+      planted('webhooks.secret', 5)
       planted('channel_connections.credentials', 1)
       planted('excluded_subject_purchases.seller_encrypted', 2)
       // Two of format 1 in one column, to tell a count from a flag
@@ -82,6 +82,15 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
       await plantSealedRow(client, 'webhooks', 'secret', `'\\x01aabbccddeeff'::bytea`, {
         id: `'p2'`
       })
+      // Any first byte that is not 2 counts, not only 1: a zero byte, a byte of a format that does not exist yet, and a value that was never sealed (text)
+      const odd: Array<[string, string]> = [
+        ['p3', `'\\x00aabbccddeeff'::bytea`],
+        ['p4', `'\\x03aabbccddeeff'::bytea`],
+        ['p5', `convert_to('a legacy value in text', 'UTF8')`]
+      ]
+      for (const [id, value] of odd) {
+        await plantSealedRow(client, 'webhooks', 'secret', value, { id: `'${id}'` })
+      }
       // An empty value in a column that is never absent
       await plantSealedRow(client, 'channel_connections', 'credentials', `''::bytea`)
       // The seller of a purchase that is not erased counts when it is not format 2; an erased one with an empty seal does not
