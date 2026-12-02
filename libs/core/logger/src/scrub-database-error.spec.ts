@@ -257,8 +257,10 @@ describe('log line of a data exception with a value in its message', () => {
 
     expect(lines().join('')).not.toContain(EMAIL)
     const [first] = lines().map(
-      line => JSON.parse(line) as { err: { message: string; routine: string } }
+      line => JSON.parse(line) as { err: { message: string; routine: string; stack: string } }
     )
+    // What follows a closed value is kept: the frames of the stack are what operations read
+    expect(first?.err.stack).toContain('at query (file.js:1:1)')
     expect(first?.err).toMatchObject({
       message: 'date/time field value out of range: "[redacted]"',
       routine: 'DateTimeParseError'
@@ -423,5 +425,52 @@ describe('scrubRowText, time', () => {
 
     expect(scrubbed).not.toContain(EMAIL)
     expect(scrubbed.endsWith('[truncated]')).toBe(true)
+  })
+})
+
+describe('scrubRowText, a value that is not closed', () => {
+  it('cuts a value whose closing quote is missing, or is on another line', () => {
+    expect(scrubRowText(`invalid input syntax for type uuid: "${EMAIL}`)).not.toContain(EMAIL)
+    const withBreak = scrubRowText(`invalid input syntax for type text: "l1\n${EMAIL}"`)
+    expect(withBreak).not.toContain(EMAIL)
+    expect(withBreak.startsWith('invalid input syntax for type text: "[redacted]')).toBe(true)
+  })
+
+  it('keeps the start of a value out of the line when the limit cuts it', () => {
+    for (const lead of [65_531, 65_524]) {
+      const prefix = 'x'.repeat(lead - 'invalid input syntax for type uuid: "'.length)
+      const text = `${prefix}invalid input syntax for type uuid: "${EMAIL}${'y'.repeat(100)}`
+
+      const scrubbed = scrubRowText(text)
+
+      expect(scrubbed).not.toContain('ana.p')
+      expect(scrubbed.endsWith('[truncated]')).toBe(true)
+    }
+  })
+
+  it('cuts the start of a time zone or a value whose ending the limit took away', () => {
+    const text = `${'x'.repeat(65_520)}time zone "${EMAIL}`
+
+    expect(scrubRowText(text)).not.toContain('ana.p')
+  })
+
+  it('does the same inside a data exception, whose message is cut in every quote', () => {
+    const { lines, logger } = capture()
+    const error = Object.assign(new Error(`bad: "${EMAIL}`), { code: '22P02' })
+    const broken = Object.assign(new Error(`bad: "l1\n${EMAIL}"`), { code: '22P02' })
+
+    logger.error({ err: error }, 'unclosed')
+    logger.error({ err: broken }, 'line break')
+
+    expect(lines().join('')).not.toContain(EMAIL)
+  })
+
+  it('takes linear time for a quote that is never closed, on many lines', () => {
+    const text = 'invalid input syntax for type uuid: "x\n'.repeat(1700)
+    const start = process.hrtime.bigint()
+
+    scrubRowText(text)
+
+    expect(Number(process.hrtime.bigint() - start) / 1e6).toBeLessThan(250)
   })
 })

@@ -66,10 +66,31 @@ function scrubKeyValues(text: string): string {
   return copied === 0 ? text : out + text.slice(copied)
 }
 
+// Where every `needle` starts, found once for the whole text (a search from each line would read it all again)
+function positionsOf(text: string, needle: string): number[] {
+  const found: number[] = []
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) found.push(at)
+  return found
+}
+
+// The last position of `positions` that starts before `limit`; the lines come in order, so the cursor only advances
+function lastBefore(positions: number[], cursor: { at: number }, limit: number): number {
+  while (cursor.at + 1 < positions.length && (positions[cursor.at + 1] ?? limit) < limit)
+    cursor.at += 1
+  return positions[cursor.at] ?? -1
+}
+
 // The values that sit between quotes after an anchor, up to the last closing quote of their line. Each line is
-// measured once, so a text of any shape costs the length of the text.
-function scrubQuotedValues(text: string): string {
+// measured once, so a text of any shape costs the length of the text. A value whose closing quote is not on its
+// line (a line break inside the value, a quote that is never closed) is cut to the next quote, or to the end of
+// the text: what cannot be told is not kept. `cut` says the text was read only up to a limit, so an anchor of
+// "time zone" or "value" that lost its ending to the cut is not kept either.
+function scrubQuotedValues(text: string, cut: boolean): string {
   QUOTE_ANCHOR.lastIndex = 0
+  const zoneEnds = positionsOf(text, ZONE_END)
+  const rangeEnds = positionsOf(text, RANGE_END)
+  const zoneCursor = { at: -1 }
+  const rangeCursor = { at: -1 }
   let out = ''
   let copied = 0
   let lineEnd = -1
@@ -82,13 +103,18 @@ function scrubQuotedValues(text: string): string {
       const newline = text.indexOf('\n', open)
       lineEnd = newline === -1 ? text.length : newline
       lastQuote = text.lastIndexOf('"', lineEnd - 1)
-      lastZoneEnd = text.lastIndexOf(ZONE_END, lineEnd - ZONE_END.length)
-      lastRangeEnd = text.lastIndexOf(RANGE_END, lineEnd - RANGE_END.length)
+      lastZoneEnd = lastBefore(zoneEnds, zoneCursor, lineEnd)
+      lastRangeEnd = lastBefore(rangeEnds, rangeCursor, lineEnd)
     }
-    const close =
+    const withEnding = anchor[1] !== undefined || anchor[2] !== undefined
+    let close =
       anchor[1] !== undefined ? lastZoneEnd : anchor[2] !== undefined ? lastRangeEnd : lastQuote
-    // No closing quote on the line: nothing to cut
-    if (close < open) continue
+    if (close < open) {
+      // An anchor that needs its ending and has none is plain text, unless the cut took the ending away
+      if (withEnding && !(cut && lineEnd === text.length)) continue
+      const next = withEnding ? -1 : text.indexOf('"', lineEnd)
+      close = next === -1 ? text.length : next
+    }
     out += `${text.slice(copied, open)}${REDACTED}`
     copied = close
     QUOTE_ANCHOR.lastIndex = close + 1
@@ -100,21 +126,44 @@ function scrubQuotedValues(text: string): string {
 // the rest is not kept.
 export function scrubRowText(text: string): string {
   if (text.length > MAX_SCRUBBED_TEXT) {
-    return `${scrubRowText(text.slice(0, MAX_SCRUBBED_TEXT))}${REDACTION_TRUNCATED}`
+    return `${scrubText(text.slice(0, MAX_SCRUBBED_TEXT), true)}${REDACTION_TRUNCATED}`
   }
+  return scrubText(text, false)
+}
+
+function scrubText(text: string, cut: boolean): string {
   if (!text.includes('Failing row contains (') && !TEXT_WITH_VALUE.test(text)) return text
   const row = text.replace(FAILING_ROW, `Failing row contains (${REDACTED})`)
-  return scrubQuotedValues(scrubKeyValues(row))
+  return scrubQuotedValues(scrubKeyValues(row), cut)
 }
 
 // A data exception (class 22) quotes the value that failed in its message in many shapes ("date/time field value
 // out of range: "99/99/2020"", "time zone "x" not recognized"): in such a node every quoted text of its message and
 // stack goes, to the end of the line, because a value can hold a quote itself
 const DATA_EXCEPTION_STATE = /^22[0-9A-Z]{3}$/
-const QUOTED_TEXT = /"[^\n]*"/g
 
+// Each quoted text goes to the last quote of its line; a quote that is not closed on its line starts a value that
+// runs to the next quote, or to the end of the text. One pass, a line is measured once.
 function scrubQuotedText(text: string): string {
-  return text.replace(QUOTED_TEXT, `"${REDACTED}"`)
+  let out = ''
+  let copied = 0
+  let open = text.indexOf('"')
+  while (open !== -1) {
+    const newline = text.indexOf('\n', open)
+    const lineEnd = newline === -1 ? text.length : newline
+    const lastQuote = text.lastIndexOf('"', lineEnd - 1)
+    const close =
+      lastQuote > open
+        ? lastQuote
+        : (() => {
+            const next = text.indexOf('"', lineEnd)
+            return next === -1 ? text.length : next
+          })()
+    out += `${text.slice(copied, open)}"${REDACTED}"`
+    copied = Math.min(close + 1, text.length)
+    open = text.indexOf('"', copied)
+  }
+  return copied === 0 ? text : out + text.slice(copied)
 }
 
 function isDataException(node: Record<string, unknown>): boolean {
