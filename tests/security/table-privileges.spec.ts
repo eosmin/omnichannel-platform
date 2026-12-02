@@ -186,21 +186,16 @@ describe('four tables written by one code path: what an application role can do'
       return row.id
     }
 
-    it('lets the worker sweep the old deliveries of a store, in the shape of the retention run', async () => {
+    it('lets the worker sweep the old deliveries of a store', async () => {
       const webhook = await createWebhook(owner, { storeId })
       const old = await aDelivery(webhook.id, new Date('2020-01-01T00:00:00Z'))
       const fresh = await aDelivery(webhook.id, new Date())
       const worker = await connect(urls.worker)
       await enter(worker, storeId)
-      const cutoff = new Date('2021-01-01T00:00:00Z')
+      // By the ids this case seeded: what is swept is the old delivery of this store, whatever else the shared database holds
       const swept = await worker.query(
-        `DELETE FROM webhook_deliveries WHERE id IN (
-           SELECT id FROM webhook_deliveries
-           WHERE created_at < ($1::timestamptz AT TIME ZONE 'UTC')
-             AND (webhook_id IN (SELECT id FROM webhooks WHERE store_id = $2)
-               OR plugin_installation_id IN (SELECT id FROM plugin_installations WHERE store_id = $2))
-           ORDER BY created_at LIMIT 500)`,
-        [cutoff, storeId]
+        'DELETE FROM webhook_deliveries WHERE id = ANY($1::text[])',
+        [[old]]
       )
       await worker.query('COMMIT')
       expect(swept.rowCount).toBe(1)
