@@ -60,6 +60,11 @@ export function findAptCacheProblems(workflow: string): string[] {
     problems.push('the only install must come after the check, and only if it passed')
   }
 
+  // apt prints md5sum with --print-uris unless a hash is asked for, and the check refuses it
+  if (!/--print-uris -o Acquire::ForceHash=sha256 /.test(checkStep ?? '')) {
+    problems.push('the index of the packages must be listed with sha256')
+  }
+
   const cached = steps.filter(step => step.includes('path: ~/.apt-ffmpeg'))
   const restore = cached.filter(step => step.includes('uses: actions/cache/restore@'))
   const save = cached.filter(step => step.includes('uses: actions/cache/save@'))

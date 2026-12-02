@@ -127,6 +127,7 @@ always pinned to SHAs):
     mirror; the cache of the repository is over its 10 GB quota, so GitHub evicts by last use.
   - [ ] Known limit (Step 7.3): the apt cache of `.github/actions/web-stack` is also written by pull requests and
     is not checked against the index, and `playwright install-deps` has no step timeout.
+  - [x] The packages are listed with sha256: apt prints md5sum there by default, so the first cache was never reused.
   - [ ] After the merge: two runs of `main` with a warm cache must log `apt archives: N reused` with N above 0 (an
     index with only weak hashes would make the cache useless, not unsafe); a follow-up PR if they do not.
 - **CI round of 2026-11-10 (PRs 366, 367, 373, 375, 378), what is left:** the e2e suite went from about 15 min in one job to five slices (longest 284-305 s; six slices then brought the longest to 240 s and 264 s in two runs, cases per slice 32/42/21/29/43/18 = 185, slices 142-264 s), by a raised per-address magic link limit in the suite's api only (PR 373) and the slices (PRs 367, 378); the security suite from one job of 372-398 s to two of 220-268 s (PR 375). The critical path of a run is now the longest e2e slice (about 285-305 s), then the security shards (about 240 s) and `lint-and-types` (230-255 s). Two improvements were studied and left for later (debts, owner 2026-11-10):
