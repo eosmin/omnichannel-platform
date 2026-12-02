@@ -7,6 +7,8 @@ const NodeTypes = { SELECT: 1, PLURAL: 2, SELECT_ORDINAL: 3, NUMBER: 4, DATE: 5,
 const PLURAL_COUNTS = [0, 1, 2, 3, 4, 5, 11, 21, 101, 1_000_000, 1.5]
 const PLAIN_NUMBERS = [0, 1, 1_234_567.891]
 const UNKNOWN_BRANCH = 'a-branch-no-message-has'
+// The combinations grow with each plural or select of a message: past this it says so
+const MAX_VALUE_SETS = 5_000
 const SAMPLE_TEXT = "Ana's <b>{x}</b> #"
 const SAMPLE_DATE = new Date('2026-03-04T17:05:09Z')
 
@@ -70,24 +72,47 @@ function readNode(node: unknown, found: Arguments, selectors: Set<string>): void
 }
 
 // Every combination of the arguments that choose a branch, so that a branch nested in another is
-// reached; the others take their samples in turn, each one at least once
+// reached, and with each one every sample of the other arguments
 export function valueSetsOf(compiled: unknown): (Values | undefined)[] {
   const found: Arguments = new Map()
   const selectors = new Set<string>()
   // A message is a text or a list of parts; `[["name"]]` and `["a ", ["name"]]` are both lists
   if (Array.isArray(compiled)) readNodes(compiled, found, selectors)
   if (found.size === 0) return [undefined]
+  const others = [...found].filter(([name]) => !selectors.has(name))
+  const rounds = Math.max(1, ...others.map(([, samples]) => samples.length))
+  const combinations = [...selectors].reduce(
+    (count, name) => count * (found.get(name)?.length ?? 1),
+    rounds
+  )
+  if (combinations > MAX_VALUE_SETS) {
+    throw new Error(`${combinations} combinations of values, more than ${MAX_VALUE_SETS}`)
+  }
   let chosen: Values[] = [{}]
   for (const name of selectors) {
     const samples = found.get(name) ?? []
     chosen = chosen.flatMap(set => samples.map(sample => ({ ...set, [name]: sample })))
   }
-  const others = [...found].filter(([name]) => !selectors.has(name))
-  const length = Math.max(chosen.length, ...others.map(([, samples]) => samples.length))
-  return Array.from({ length }, (_, index) => ({
-    ...chosen[index % chosen.length],
-    ...Object.fromEntries(others.map(([name, samples]) => [name, samples[index % samples.length]]))
-  }))
+  return chosen.flatMap(set =>
+    Array.from({ length: rounds }, (_, round) => ({
+      ...set,
+      ...Object.fromEntries(
+        others.map(([name, samples]) => [name, samples[round % samples.length]])
+      )
+    }))
+  )
+}
+
+// Precompiled, `t.raw` answers with the compiled form and not the text, so no call may be written.
+// A translator is a `t` or a `t` with a capitalized suffix (`tAll`, `tBulk`)
+export function findRawCalls(files: readonly { file: string; text: string }[]): string[] {
+  return files.flatMap(({ file, text }) =>
+    text
+      .split('\n')
+      .flatMap((line, index) =>
+        /\bt(?:[A-Z]\w*)?\.raw\(/.test(line) ? [`${file}:${index + 1}`] : []
+      )
+  )
 }
 
 function textOf(output: unknown): string {
@@ -130,7 +155,14 @@ export function findPrecompileDifferences(
       differences.push(`${key}: does not compile (${String(error)})`)
       continue
     }
-    for (const values of valueSetsOf(compiled)) {
+    let sets: (Values | undefined)[]
+    try {
+      sets = valueSetsOf(compiled)
+    } catch (error) {
+      differences.push(`${key}: ${error instanceof Error ? error.message : String(error)}`)
+      continue
+    }
+    for (const values of sets) {
       compared += 1
       const before = outcome(fromText, message, values)
       const after = outcome(fromCompiled, compiled, values)

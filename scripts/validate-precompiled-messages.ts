@@ -1,12 +1,13 @@
 // The web precompiles its messages at build time (apps/web/next.config.ts). This formats every
 // message of every file both ways, with the same libraries next-intl uses, and fails on any
 // difference. Part of `pnpm validate:translations`.
-import { readdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { exit } from 'node:process'
 import { pathToFileURL } from 'node:url'
 
-import { findPrecompileDifferences, type Format } from './lib/precompiled-messages'
+import { findPrecompileDifferences, findRawCalls, type Format } from './lib/precompiled-messages'
 
 const MESSAGES_DIR = 'apps/web/messages'
 const TIME_ZONE = 'America/El_Salvador'
@@ -57,11 +58,24 @@ function messageFiles(): { file: string; locale: string }[] {
   )
 }
 
+function webSources(): { file: string; text: string }[] {
+  return execFileSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'apps/web'],
+    { encoding: 'utf8' }
+  )
+    .split('\0')
+    .filter(file => /\.tsx?$/.test(file) && !/\.spec\.tsx?$/.test(file) && existsSync(file))
+    .map(file => ({ file, text: readFileSync(file, 'utf8') }))
+}
+
 async function main(): Promise<void> {
   const compile = await load<(message: string) => unknown>('icu-minify/compile')
   const text = await load<FormatMessage>('use-intl/format-message')
   const compiled = await load<FormatMessage>('use-intl/format-message/format-only')
-  let failed = false
+  const raw = findRawCalls(webSources())
+  let failed = raw.length > 0
+  if (failed) console.error(`t.raw does not work with precompiled messages:\n${raw.join('\n')}`)
   for (const { file, locale } of messageFiles()) {
     const messages = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
     const { compared, differences } = findPrecompileDifferences(messages, {

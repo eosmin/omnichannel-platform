@@ -1,3 +1,5 @@
+import { env } from 'node:process'
+
 import createNextIntlPlugin from 'next-intl/plugin'
 
 import { nextIntlOptions } from './lib/next-intl-options'
@@ -68,6 +70,29 @@ describe('the Next.js config', () => {
     })
     expect(built.turbopack?.resolveAlias?.['use-intl/format-message']).toMatch(/format-only/)
     expect(nextIntlOptions(false)).toEqual({})
+  })
+
+  // The wiring itself: only the build loads the config with NODE_ENV=production
+  it('turns the precompilation on when the config is loaded for production, and only then', () => {
+    const aliasWith = (nodeEnv: 'production' | 'development' | 'test'): unknown => {
+      const replaced = jest.replaceProperty(env, 'NODE_ENV', nodeEnv)
+      let loaded: typeof nextConfig = {}
+      jest.isolateModules(() => {
+        loaded = jest.requireActual<{ default: typeof nextConfig }>('./next.config').default
+      })
+      replaced.restore()
+      return loaded.turbopack?.resolveAlias?.['use-intl/format-message']
+    }
+    // As `next build` runs: from the folder of the app, where the plugin looks for its files
+    const from = process.cwd()
+    process.chdir(__dirname)
+    try {
+      expect(aliasWith('production')).toMatch(/format-only/)
+      expect(aliasWith('development')).toBeUndefined()
+      expect(aliasWith('test')).toBeUndefined()
+    } finally {
+      process.chdir(from)
+    }
   })
 
   // Compiled, a missing argument is written as "undefined" and reported to nobody

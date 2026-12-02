@@ -1,4 +1,9 @@
-import { findPrecompileDifferences, type Formatters, valueSetsOf } from './precompiled-messages'
+import {
+  findPrecompileDifferences,
+  findRawCalls,
+  type Formatters,
+  valueSetsOf
+} from './precompiled-messages'
 
 // "Compiled" here is the text itself unless a test says otherwise: the real libraries are run by
 // the script, these specs hold what the comparison reports
@@ -83,9 +88,37 @@ describe('valueSetsOf', () => {
     expect(pairs.size).toBe(9)
   })
 
+  it('gives the arguments inside a branch every sample in every branch', () => {
+    const sets = valueSetsOf([['s', 1, { a: [['x', 4], ' ', ['y']], other: 'o' }]])
+    const under = (name: string): number =>
+      new Set(sets.filter(set => set?.s === 'a').map(set => set?.[name])).size
+    expect(under('x')).toBe(3)
+    expect(under('y')).toBe(4)
+  })
+
   it('gives a tag a function that keeps its name', () => {
     const [set] = valueSetsOf([['strong', 'text']])
     const strong = set?.strong as (chunks: unknown) => string
     expect(strong(['te', 'xt'])).toBe('[strong]text[/strong]')
+  })
+})
+
+describe('the limits of the check', () => {
+  const plural = (name: string): unknown[] => [name, 2, { other: 'o' }]
+
+  it('names the message whose branches are too many instead of running out of memory', () => {
+    const { differences } = findPrecompileDifferences(
+      { a: { huge: 'x' } },
+      { ...same, compile: () => ['a', 'b', 'c', 'd', 'e'].map(plural) }
+    )
+    expect(differences).toEqual([expect.stringMatching(/^a\.huge: .*combinations/)])
+  })
+
+  it('finds a call that reads a message raw, which precompiled gives its compiled form', () => {
+    const files = [
+      { file: 'a.tsx', text: "const x = t.raw('k')\nString.raw`x`" },
+      { file: 'b.tsx', text: "tAll.raw('k'); t('raw'); format.raw(1)" }
+    ]
+    expect(findRawCalls(files)).toEqual(['a.tsx:1', 'b.tsx:1'])
   })
 })
