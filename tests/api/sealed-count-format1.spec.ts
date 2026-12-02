@@ -299,19 +299,60 @@ describe('pnpm sealed:count-format1 (the count of values that are not format 2)'
         ]
       ],
       [
+        'is narrowed by a restrictive policy for every command',
+        [
+          `CREATE POLICY probe_narrow ON public.webhooks AS RESTRICTIVE FOR ALL TO PUBLIC USING (store_id = 'none')`
+        ]
+      ],
+      [
+        'is a member of the role of the policy through a grant WITH INHERIT FALSE',
+        [
+          `CREATE ROLE ${GROUP} NOLOGIN`,
+          `GRANT ${GROUP} TO ${PROBE} WITH INHERIT FALSE`,
+          `ALTER POLICY webhooks_owner ON public.webhooks TO ${GROUP}`
+        ]
+      ],
+      [
         'has the policy of another role only',
         [`ALTER POLICY webhooks_owner ON public.webhooks TO platform_app`]
+      ],
+      // A member that does not inherit is not covered by the policy of its group: `MEMBER` would call it covered, `USAGE` does not
+      [
+        'is a member without INHERIT of the role the policy is for',
+        [
+          `ALTER ROLE ${PROBE} NOINHERIT`,
+          `CREATE ROLE ${GROUP} NOLOGIN`,
+          `GRANT ${GROUP} TO ${PROBE}`,
+          `ALTER POLICY webhooks_owner ON public.webhooks TO ${GROUP}`
+        ]
       ]
     ])('refuses to answer as an owner that %s', async (_name, statements) => {
       await enforced(async () => {
         await becomeOwner()
         for (const statement of statements) await client.query(statement)
         await as(PROBE)
+        // The planted row is hidden from it in each of these
+        expect(await everyWebhook()).toBe(0)
         await expect(countSeeingEveryRow(client)).rejects.toThrow(
           /does not see every row of webhooks \(/
         )
       })
     })
+
+    // No table of the count is taken on trust: each one alone, without what shows its owner every row, stops the count and is named
+    it.each(tables)(
+      'checks %s: without its owner policy the count refuses and names it',
+      async table => {
+        await enforced(async () => {
+          await becomeOwner()
+          await client.query(`DROP POLICY ${table}_owner ON public.${table}`)
+          await as(PROBE)
+          await expect(countSeeingEveryRow(client)).rejects.toThrow(
+            new RegExp(`does not see every row of ${table} \\(`)
+          )
+        })
+      }
+    )
 
     it.each([
       ['PUBLIC', [`ALTER POLICY webhooks_owner ON public.webhooks TO PUBLIC`]],

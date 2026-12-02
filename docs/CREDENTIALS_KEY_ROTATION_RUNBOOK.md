@@ -235,8 +235,10 @@ new one (`test "$(<list of the workers that run another build>)" = ""`; the depl
 list is not empty. A worker that was killed and replaced takes 60 to 120 seconds to pick up its jobs again: wait that long before counting again.
 **After the migration `20270328130000_session_utc_dsr_lookups`** (it sets the session time zone of the roles of the application to UTC): recycle the
 pooler (PgBouncer) and every session that was open, so that no connection opened before it keeps another zone, BEFORE mixing builds again. The api and the
-worker refuse to start with a zone that is not UTC. To check by hand, run `SHOW timezone` through the pooler with the `DATABASE_URL` of the application
-(and of the worker): it answers `UTC`.
+worker refuse to start with a zone that is not UTC. The guarantee is the recycle itself: restart the pooler or `RECONNECT` its server connections
+(`RELOAD` is not enough, TDD_03). `SHOW timezone` through the pooler with the `DATABASE_URL` of the application (and of the worker) must answer `UTC`, but
+it samples ONE server connection of the pool, so a `UTC` does not prove that no old one is left. Whether that migration is pending is read before the deploy
+with `pnpm exec prisma migrate status`.
 **What the rehearsal measured (50,000 base rows; 200,000 with `fiscal_documents` at 1.23 GB):** the tables are blocked for about 1.6 s with 50,000 rows
 and 2.2 s with 200,000; reads are blocked for about 0.85 s, writes for the whole time. A window of 5 to 10 minutes is more than enough. The real risk is
 not the size but the `lock_timeout` of 5 seconds: a transaction that has been open for a long time on one of the 10 tables makes the migration give
@@ -263,6 +265,11 @@ them back when the build of PR 4 returns, count again (step 0) and run the migra
 `psql "${DIRECT_DATABASE_URL:?}" -v ON_ERROR_STOP=1 -f libs/core/database/prisma/migrations/20270328100000_sealed_refuse_format_1/migration.sql`, then check
 the constraints with the query above.
 `psql` does not read the `.env` files: export `DIRECT_DATABASE_URL` in the shell first, and check that it names the host and database that step 0 printed.
+Give `psql` the URL without the parameters of Prisma (`?schema=...` makes it fail with `invalid URI query parameter`), and run the command from the root of
+the repository (the path of the file is relative).
+This is a deploy of the `CHECK`s like the first one: do it in the maintenance window, with the api and the worker stopped, in the order of step 2, with
+this `psql` command in the place of `prisma migrate deploy`. It takes the same locks (`ACCESS EXCLUSIVE`, `lock_timeout` of 5 seconds). Run it once: after the
+rollback it leaves the 16 constraints validated, and a second run fails at `ADD CONSTRAINT` (they exist) without changing anything.
 
 **What to know first (builds before PR 4).** A replica of a build older than the one that introduced the binding cannot open a bound value: it fails the tag. A
 worker would read the secret of a webhook as unreadable and lose the delivery without a retry (a webhook that fails often turns itself off), and
