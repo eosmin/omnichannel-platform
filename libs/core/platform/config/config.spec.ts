@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { ApiPoolConnectTimeout, JobLockTimeout } from '@platform/core/errors'
+import { StorageRequestTimeouts } from '@platform/core/storage'
 
 import { parseEnv } from './env-schema'
 
@@ -69,6 +70,50 @@ describe('parseEnv', () => {
         expect(() => parseEnv({ ...validEnv, DATABASE_POOL_CONNECT_TIMEOUT_MS: value })).toThrow()
       }
     )
+  })
+
+  describe('the limits of the storage', () => {
+    const names = [
+      ['S3_CONNECTION_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.connectionMs],
+      ['S3_IDLE_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.idleMs],
+      ['S3_OPERATION_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.operationMs],
+      ['S3_COPY_TIMEOUT_MS', StorageRequestTimeouts.DEFAULTS.copyMs]
+    ] as const
+
+    it.each(names)(
+      '%s has a default, also when blank, and takes a number in bounds',
+      (name, ms) => {
+        expect(parseEnv(validEnv)[name]).toBe(ms)
+        expect(parseEnv({ ...validEnv, [name]: '' })[name]).toBe(ms)
+        expect(parseEnv({ ...validEnv, [name]: '8000' })[name]).toBe(8000)
+      }
+    )
+
+    it.each(names)('%s refuses no limit, a limit out of bounds and a fraction', name => {
+      for (const value of ['0', '99', '600001', '5.5', 'soon']) {
+        expect(() => parseEnv({ ...validEnv, [name]: value })).toThrow()
+      }
+    })
+  })
+
+  it('takes the bounds themselves', () => {
+    for (const name of [
+      'S3_CONNECTION_TIMEOUT_MS',
+      'S3_OPERATION_TIMEOUT_MS',
+      'S3_COPY_TIMEOUT_MS'
+    ] as const) {
+      for (const ms of [StorageRequestTimeouts.MIN_MS, StorageRequestTimeouts.MAX_MS]) {
+        expect(parseEnv({ ...validEnv, [name]: String(ms) })[name]).toBe(ms)
+      }
+    }
+    const idle = String(StorageRequestTimeouts.MAX_MS)
+    expect(parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: idle }).S3_IDLE_TIMEOUT_MS).toBe(600_000)
+  })
+
+  // The SDK holds the body of a big upload up to 6 s waiting for the store to say continue, with no byte moving
+  it('S3_IDLE_TIMEOUT_MS refuses a limit that would cut a big upload before its body leaves', () => {
+    expect(() => parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: '6999' })).toThrow()
+    expect(parseEnv({ ...validEnv, S3_IDLE_TIMEOUT_MS: '7000' }).S3_IDLE_TIMEOUT_MS).toBe(7000)
   })
 
   describe('E2E_USER_RATE_LIMIT, the budget per person raised for the e2e suite', () => {

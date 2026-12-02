@@ -86,8 +86,9 @@ export class DsrSellerExportService {
     ) {
       throw notReady()
     }
-    // A file the bucket no longer holds (a lifecycle rule, a purge race) hands over nothing
-    if ((await this.storage.head(row.resultKey).catch(() => null)) === null) throw notReady()
+    // A file the bucket no longer holds (a lifecycle rule, a purge race) hands over nothing. Any other failure of the bucket is thrown:
+    // a store that is down is not a file that is gone
+    if ((await this.storage.head(row.resultKey)) === null) throw notReady()
     let password: string
     try {
       password = openDsrExportPassword(this.cipher, id, row.resultPasswordSealed)

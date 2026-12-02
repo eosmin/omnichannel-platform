@@ -100,7 +100,7 @@ export class DsrExportDownloadService {
     // An export with no sealed password was made before the ZIP was encrypted: its object is readable by anyone who holds the bucket, so it is
     // not handed over (it expires with its date, and a reviewer asks for the export again)
     if (before?.resultKey == null || before.resultPasswordSealed == null) throw invalidLink()
-    if ((await this.storage.head(before.resultKey).catch(() => null)) === null) throw invalidLink()
+    if ((await this.storage.head(before.resultKey)) === null) throw invalidLink()
 
     const answer = await this.prisma.tenantTransaction(context, async () => {
       // One caller at a time per request: the claim below spends EVERY live link of the request, and two callers that each held one row and

@@ -10,7 +10,8 @@ import {
   ErrorCodes,
   HttpCacheDirectives,
   HttpHeaders,
-  PlatformException
+  PlatformException,
+  StorageUnavailableError
 } from '@platform/core/errors'
 
 import { BodyParserErrorTypes } from './body-parser-error-types'
@@ -499,6 +500,25 @@ describe('GlobalExceptionFilter, a database lock that was waited for too long', 
         'a request could not reach the database'
       )
     }
+    expect(Sentry.captureException).not.toHaveBeenCalled()
+  })
+
+  it('answers 503 DEPENDENCY_UNAVAILABLE when the storage does not answer, as a warning', () => {
+    const { response, warn } = run(new StorageUnavailableError('ECONNRESET'))
+
+    expect(response.status).toHaveBeenCalledWith(503)
+    expect(response.json).toHaveBeenCalledWith({
+      error: {
+        code: ErrorCodes.DEPENDENCY_UNAVAILABLE,
+        message: 'The service is not available right now, try again in a moment',
+        metadata: { retryAfterSeconds: 5 }
+      },
+      correlationId: 'c-9'
+    })
+    expect(warn).toHaveBeenCalledWith(
+      { route: 'unknown', reason: 'ECONNRESET' },
+      'a request could not reach the storage'
+    )
     expect(Sentry.captureException).not.toHaveBeenCalled()
   })
 

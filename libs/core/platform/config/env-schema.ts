@@ -11,6 +11,7 @@ import {
 } from '@platform/core/env-rules'
 import { ApiPoolConnectTimeout, JobLockTimeout } from '@platform/core/errors'
 import { isBase64UrlOfBytes, PushLimits } from '@platform/core/notifications'
+import { StorageRequestTimeouts } from '@platform/core/storage'
 
 import { dsrPublicFlowReady } from '../compliance/compliance-constants'
 
@@ -76,6 +77,13 @@ const duration = (
 
 // The processes of the platform: the api holds the sockets, the worker runs the jobs
 export const AppRoles = { API: 'api', WORKER: 'worker' } as const
+
+// A limit of the storage in ms. A blank variable is the same as none
+const storageTimeoutMs = (fallback: number, min: number = StorageRequestTimeouts.MIN_MS) =>
+  z.preprocess(
+    value => (value === '' ? undefined : value),
+    z.coerce.number().int().min(min).max(StorageRequestTimeouts.MAX_MS).default(fallback)
+  )
 
 export const envSchema = z
   .object({
@@ -216,6 +224,14 @@ export const envSchema = z
     S3_BUCKET: z.string().trim().min(1),
     S3_ENDPOINT: z.url().optional(), // Local / non-AWS endpoint
     S3_FORCE_PATH_STYLE: z.stringbool().default(false), // true for SeaweedFS
+    // How long the storage is waited for, in ms (StorageTimeouts says what each one covers). A blank variable is the same as none
+    S3_CONNECTION_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.connectionMs),
+    S3_IDLE_TIMEOUT_MS: storageTimeoutMs(
+      StorageRequestTimeouts.DEFAULTS.idleMs,
+      StorageRequestTimeouts.IDLE_MIN_MS
+    ),
+    S3_OPERATION_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.operationMs),
+    S3_COPY_TIMEOUT_MS: storageTimeoutMs(StorageRequestTimeouts.DEFAULTS.copyMs),
 
     // Email
     // Resend when RESEND_API_KEY is set, otherwise SMTP (Mailpit) when SMTP_URL is: the key wins, so

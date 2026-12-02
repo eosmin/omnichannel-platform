@@ -91,6 +91,9 @@ importers:
       '@serwist/turbopack':
         specifier: 9.5.15
         version: 9.5.15(@swc/helpers@0.5.23)(esbuild@0.28.2)(next@16.4.5(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.10.0)(@playwright/test@1.63.0)(@types/node@24.19.2)(babel-plugin-macros@3.1.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.106.1))(react@19.2.8)(typescript@5.9.3)
+      '@smithy/node-http-handler':
+        specifier: 4.14.1
+        version: 4.14.1
       '@socket.io/redis-adapter':
         specifier: 8.3.0
         version: 8.3.0(socket.io-adapter@2.5.8(supports-color@8.1.1))(supports-color@8.1.1)
