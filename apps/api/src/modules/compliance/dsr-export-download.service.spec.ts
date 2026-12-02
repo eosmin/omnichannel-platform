@@ -98,6 +98,13 @@ function build(options: {
 const invalid = { code: ErrorCodes.DSR_EXPORT_LINK_INVALID }
 
 describe('DsrExportDownloadService', () => {
+  it('lets any failure of the bucket through: only a file that is not there makes the link not valid', async () => {
+    const { service, head } = build({})
+    const failure = new Error('access denied')
+    head.mockRejectedValue(failure)
+    await expect(service.download({ token: TOKEN })).rejects.toBe(failure)
+  })
+
   it('says the storage did not answer, not that the link is not valid, and spends nothing', async () => {
     const { service, head, tenantTransaction } = build({})
     head.mockRejectedValue(new StorageUnavailableError('AbortError'))

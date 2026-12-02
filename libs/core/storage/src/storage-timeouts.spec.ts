@@ -290,6 +290,139 @@ describe('the reason kept for the log', () => {
   })
 })
 
+// The SDK asks before it sends a big body (`Expect: 100-continue`) only with an agent of its own
+describe('a big upload the store refuses before taking it', () => {
+  it('does not send the body', async () => {
+    let asked = 0
+    let received = 0
+    const server = createHttpServer()
+    server.on('checkContinue', (request, response) => {
+      asked += 1
+      request.on('data', (chunk: Buffer) => (received += chunk.length))
+      response.writeHead(403, { connection: 'close' }).end()
+    })
+    const storage = storageAt(await listen(server), {})
+    const { error } = await refusal(storage.put('k', Buffer.alloc(3 * 1024 * 1024), 'text/plain'))
+    await sleep(IDLE_MS)
+    expect(asked).toBeGreaterThan(0)
+    expect(received).toBe(0)
+    expect(error).not.toBeInstanceOf(StorageUnavailableError)
+  })
+})
+
+describe('a store that answers it can not (a full disk, an error of its own, too many requests)', () => {
+  const answering = (status: number): Promise<number> =>
+    http((request, response) => {
+      request.resume()
+      response.writeHead(status, { 'content-type': 'application/xml' })
+      response.end(
+        '<Error><Code>SecretCode</Code><Message>disk of bucket at 10.0.0.1 is full</Message></Error>'
+      )
+    })
+  const operations: [string, (storage: StorageService) => Promise<unknown>][] = [
+    ['put', storage => storage.put('k', Buffer.from('x'), 'text/plain')],
+    ['putStream', storage => storage.putStream('k', Readable.from([Buffer.from('x')]), 'a/b')],
+    ['copy', storage => storage.copy('a', 'b')],
+    ['delete', storage => storage.delete('k')],
+    ['head', storage => storage.head('k')],
+    ['stream', storage => storage.stream('k')]
+  ]
+
+  describe.each([500, 503, 507])('with %i', status => {
+    it.each(operations)('%s says the storage is not available, by a code only', async (_n, run) => {
+      const { error } = await refusal(run(storageAt(await answering(status), {})))
+      expect(error).toBeInstanceOf(StorageUnavailableError)
+      expect((error as StorageUnavailableError).reason).toBe(`HTTP${status}`)
+      const said = `${(error as Error).message} ${(error as Error).stack} ${JSON.stringify(error)}`
+      expect(said).not.toMatch(/SecretCode|10\.0\.0\.1|is full/)
+      expect((error as Error).cause).toBeUndefined()
+    })
+  })
+
+  // A refusal is not an outage: it must keep surfacing as the failure it is
+  it.each([400, 403])('leaves a %i as it is', async status => {
+    const { error } = await refusal(storageAt(await answering(status), {}).delete('k'))
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(StorageUnavailableError)
+  })
+
+  it('still answers a missing object as missing', async () => {
+    const storage = storageAt(await answering(404), {})
+    await expect(storage.head('k')).resolves.toBeNull()
+    await expect(storage.stream('k')).resolves.toBeNull()
+  })
+})
+
+const BIG = 3 * 1024 * 1024
+
+// A big upload has its own handler, with no agent of ours: it keeps both limits
+describe('a big upload', () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it('is cut at the limit to connect', async () => {
+    jest
+      .spyOn(Agent.prototype, 'createConnection')
+      .mockImplementation(() => Object.assign(new Socket(), { connecting: true }))
+    const storage = storageAt(1, { connectionMs: IDLE_MS, idleMs: LONG_MS })
+    const { error, ms } = await refusal(storage.put('k', Buffer.alloc(BIG), 'text/plain'))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect(ms).toBeLessThan(BOUND_MS)
+  })
+
+  it('is cut when the store says nothing', async () => {
+    const storage = storageAt(await mute(), { idleMs: IDLE_MS })
+    const { error, ms } = await refusal(storage.put('k', Buffer.alloc(BIG), 'text/plain'))
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect(ms).toBeLessThan(BOUND_MS)
+  })
+
+  it('does not change how another request that runs with it behaves', async () => {
+    let bigBytes = 0
+    const server = createHttpServer((request, response) => {
+      request.resume()
+      request.on('end', () => response.writeHead(200).end())
+    })
+    server.on('checkContinue', (request, response) => {
+      request.on('data', (chunk: Buffer) => (bigBytes += chunk.length))
+      setTimeout(() => response.writeHead(403, { connection: 'close' }).end(), IDLE_MS)
+    })
+    const storage = storageAt(await listen(server), {})
+    const [big, small] = await Promise.all([
+      refusal(storage.put('big', Buffer.alloc(BIG), 'text/plain')),
+      refusal(storage.put('small', Buffer.from('x'), 'text/plain'))
+    ])
+    expect(small.error).toBe('answered')
+    expect(big.error).not.toBe('answered')
+    expect(bigBytes).toBe(0)
+  })
+})
+
+// The most common way to be down. Given by a double: under jest an error of Node itself is of another realm, and the SDK wraps it
+describe('a store that can not be reached', () => {
+  const failing = (error: Error): StorageService =>
+    new StorageService(
+      { send: jest.fn().mockRejectedValue(error), destroy: jest.fn() } as unknown as S3Client,
+      'bucket'
+    )
+
+  it.each(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET'])(
+    'is not available on %s, and the address is not said',
+    async code => {
+      const system = Object.assign(new Error(`connect ${code} secret-host:9000`), { code })
+      for (const run of [
+        (storage: StorageService) => storage.head('k'),
+        (storage: StorageService) => storage.put('k', Buffer.from('x'), 'text/plain'),
+        (storage: StorageService) => storage.delete('k')
+      ]) {
+        const { error } = await refusal(run(failing(system)))
+        expect(error).toBeInstanceOf(StorageUnavailableError)
+        expect((error as StorageUnavailableError).reason).toBe(code)
+        expect(`${(error as Error).stack} ${JSON.stringify(error)}`).not.toContain('secret-host')
+      }
+    }
+  )
+})
+
 describe('the module', () => {
   it('gives the service the limits it was given', () => {
     const timeouts = { connectionMs: 1, idleMs: 2, operationMs: 3, copyMs: 4 }

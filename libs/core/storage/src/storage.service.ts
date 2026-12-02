@@ -32,7 +32,8 @@ import {
   ENCRYPTION_NOT_CONFIGURED,
   S3_CLIENT,
   STORAGE_BUCKET,
-  STORAGE_TIMEOUTS
+  STORAGE_TIMEOUTS,
+  UNREACHABLE_CODES
 } from './storage.constants'
 
 export interface UploadUrlParams {
@@ -72,9 +73,17 @@ function statusOf(error: unknown): number | undefined {
   return (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
 }
 
-// What the handler of the SDK, or its abort, raises when a limit is reached
+// What the handler of the SDK, or its abort, raises when a limit is reached, what the system says when the store can not be reached (its
+// message names the host and port, so it goes no further), and what the store answers when it can not do its part (a
+// full disk, an error of its own, too many requests). Only a code goes with it: never the message or the body of the answer. A refusal
+// (4xx) is left as it is
 function unavailable(error: unknown, signal?: AbortSignal): unknown {
   const { name, code } = error as { name?: string; code?: string }
+  const status = statusOf(error)
+  if (status !== undefined && status >= HttpStatusCodes.INTERNAL_SERVER_ERROR) {
+    return new StorageUnavailableError(`HTTP${status}`)
+  }
+  if (code !== undefined && UNREACHABLE_CODES.has(code)) return new StorageUnavailableError(code)
   const timedOut = name === 'TimeoutError' || (signal?.aborted === true && name === 'AbortError')
   return timedOut ? new StorageUnavailableError(code ?? name) : error
 }

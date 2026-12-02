@@ -24,7 +24,6 @@ import { StorageService } from '@platform/core/storage-module'
 
 import type { Actor } from '../tenancy'
 
-import { exportHead } from './dsr-export-head'
 import { inOrganizationTransaction } from './dsr-seller-context'
 
 const TYPE = DsrType.EXCLUDED_SUBJECT_SELLER
@@ -87,8 +86,9 @@ export class DsrSellerExportService {
     ) {
       throw notReady()
     }
-    // A file the bucket no longer holds (a lifecycle rule, a purge race) hands over nothing
-    if ((await exportHead(this.storage, row.resultKey)) === null) throw notReady()
+    // A file the bucket no longer holds (a lifecycle rule, a purge race) hands over nothing. Any other failure of the bucket is thrown:
+    // a store that is down is not a file that is gone
+    if ((await this.storage.head(row.resultKey)) === null) throw notReady()
     let password: string
     try {
       password = openDsrExportPassword(this.cipher, id, row.resultPasswordSealed)
