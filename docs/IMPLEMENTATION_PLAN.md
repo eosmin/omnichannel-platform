@@ -3696,6 +3696,24 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
   it reads (a `beforeEach`, or a `describe` that builds its own case), then add a weekly job that runs the integration suites with `--randomize`
   and reports, without gating a merge. Do it per file as each one is touched, and add the job when the first files are clean.
 - Storage variables read without a trim (owner 7.3; left by the PR that made `S3_BUCKET`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` refuse blank values; open): (a) `AWS_SESSION_TOKEN` is read raw, with no trim, in `scripts/bucket-protection.ts`, so a temporary credential that ends in a newline or is only blanks reaches the signer; (b) `AWS_REGION` and `S3_ENDPOINT` have no `.trim()` and no `.min(1)` in `libs/core/platform/config/env-schema.ts` and in `scripts/bucket-env.ts`. To close it: apply `.trim().min(1)` (optional for the token and the endpoint, empty read as absent) with a failing spec per variable, in both schemas, ideally from one shared fragment so the two cannot drift.
+- [ ] **The nightly jobs of the sealed values reach the fiscal columns of every organization (owner 7.3; a PR of its own, after the one that adds
+  `pnpm sealed:sweep`).** `FiscalResealService` runs only inside `RECONCILE_FINANCE`, queued for organizations with books, and an organization without
+  books can hold issuer credentials and customer tax data. Neither the 05:15 UTC binding nor the 04:45 UTC re-seal calls it. To close: both call it for
+  every organization.
+- Limits of `pnpm sealed:sweep` (open, owner 7.3): (a) with a previous key it trusts the fingerprint that the start check keeps in Redis, so a Redis
+  that was emptied and filled again by a process with a wrong key would pass; (b) through a pooler that refuses the `options` startup parameter it does
+  not start; (c) it does not run the blind index of the sellers (reasons in the runbook); (d) its exit 0 checks the format and the failures of its run,
+  not that nothing is left under the previous key.
+- Fiscal re-seal: one cap flag for every kind (open, owner 7.3; found while adding `pnpm sealed:sweep`). Once one kind reaches its cap,
+  `FiscalResealService` reads only the first page of each later kind (`report.truncated` is shared). With enough rows that never open to fill a cap,
+  the values past that page are never bound or sealed again, and every run answers truncated. To close: a flag per kind, as the credentials job has.
+- Credentials re-seal: values already current count against the cap of reads (open, owner 7.3; found while adding `pnpm sealed:sweep`). In a
+  rotation each run starts at the first id, so a column of one organization with more than `MAX_SCANNED_PER_TARGET` values is never sealed again
+  past that point. To close: do not count current values against the cap, or keep the cursor between runs.
+- Limit of the count of organizations of `pnpm sealed:sweep` (open, owner 7.3): after a run over all of them it compares how many were swept with
+  `count(organizations)`, read over the connection of the sweep and not in the transaction of the count of formats (that one is the owner's, shared
+  with `sealed:count-format1`). It compares numbers, not ids: an organization created during the run makes it answer 1 (run again), but one deleted
+  after being swept could hide another one that was missed. Do not delete organizations while a rotation is swept.
 
 ### Step 7.4 — Visual polish
 

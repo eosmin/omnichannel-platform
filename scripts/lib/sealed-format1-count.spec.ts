@@ -7,7 +7,7 @@ import {
   exitCodeOf,
   reportLines,
   SEALED_FORMAT1_COLUMNS
-} from './sealed-format1-count'
+} from '@platform/core/database/sealed-format1-count'
 
 const MIGRATION = join(
   __dirname,

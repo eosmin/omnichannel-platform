@@ -2,8 +2,6 @@ import { join } from 'node:path'
 
 import pg from 'pg'
 
-import { connectionUrls } from '@platform/core/database-testing'
-
 import {
   countFormat1,
   countSeeingEveryRow,
@@ -12,7 +10,9 @@ import {
   runFormat1Count,
   SEALED_FORMAT1_COLUMNS,
   withReadOnlyTransaction
-} from '../../scripts/lib/sealed-format1-count'
+} from '@platform/core/database/sealed-format1-count'
+import { connectionUrls } from '@platform/core/database-testing'
+
 import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-sealed-row'
 
 const ROLLBACK = join(

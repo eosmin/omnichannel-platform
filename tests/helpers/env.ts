@@ -45,3 +45,12 @@ export async function withToyChannel<T>(build: () => Promise<T>): Promise<T> {
     else process.env['E2E_TOY_PLUGIN'] = before
   }
 }
+
+// For a suite that runs a command as its process would: the variables it reads, set before the command is imported
+export function setEnvOfSuite(variables: Record<string, string>): void {
+  Object.assign(process.env, variables)
+}
+
+export function unsetEnvOfSuite(name: string): void {
+  delete process.env[name]
+}
