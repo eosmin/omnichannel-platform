@@ -238,11 +238,81 @@ jobs:
         run: pnpm validate:rollbacks
       - uses: ./.github/actions/clamav-wait
       # The cleaner of video and audio metadata is run against a real ffmpeg (ffmpeg-av-cleaner.integration.spec.ts, which
-      # reads /usr/bin; the step stops the job if the tools are not there). The image of the worker ships its own LGPL build: the security-scan job runs that one on the same clips
-      - name: ffmpeg for the cleaner of video and audio
+      # reads /usr/bin; the step stops the job if the tools are not there). The image of the worker ships its own LGPL build: the security-scan job runs that one on the same clips.
+      # Its 66 MB of packages come from the apt mirror of the runner, which some runs reach at 85 kB/s (13 minutes, past the
+      # timeout of the job), so they are cached. apt still reads the signed indexes, each cached package is checked against
+      # them (apt itself only compares the size) and only what the cache lacks is downloaded. Only a push to main writes the
+      # cache. With no cache the step gives up at 7 minutes and fails by its name (what it did download is saved on main), which
+      # leaves room for the rest of the job (under 7 minutes) inside its 15
+      - name: Image of the runner
+        id: runner-image
+        run: echo "os=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+      - name: Restore the packages of ffmpeg
+        id: ffmpeg-cache
+        timeout-minutes: 3
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 2 # a download that hangs is a miss, not a failure
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.apt-ffmpeg/*.deb
+          # Never an exact hit: the newest cache of this image is taken by the prefix
+          key: apt-ffmpeg-${{ steps.runner-image.outputs.os }}-newest
+          restore-keys: apt-ffmpeg-${{ steps.runner-image.outputs.os }}-
+      - name: Download what the cache of ffmpeg lacks
+        timeout-minutes: 7
+        env:
+          RESTORED_KEY: ${{ steps.ffmpeg-cache.outputs.cache-matched-key }}
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends ffmpeg
+          archives="$HOME/.apt-ffmpeg"
+          mkdir -p "$archives/partial"
+          # What was restored, so that the log of main answers whether the cache works
+          echo "apt cache restored: ${RESTORED_KEY:-none (miss)}"
+          empty=$(mktemp -d)
+          mkdir "$empty/partial"
+          net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          want=(install --yes --no-install-recommends ffmpeg)
+          sudo apt-get "${net[@]}" update
+          # With an empty folder apt lists every package the install needs, with its hash
+          # shellcheck disable=SC2024 # the file is of the user of the job, on purpose
+          sudo apt-get "${want[@]}" -qq --print-uris -o Dir::Cache::Archives="$empty" > "$RUNNER_TEMP/ffmpeg-uris.txt" ||
+            : > "$RUNNER_TEMP/ffmpeg-uris.txt" # no index: the check below discards the whole cache
+          set -o pipefail # a check that fails must fail the step, through the pipe too
+          sudo bash scripts/ci-verify-apt-archives.sh "$RUNNER_TEMP/ffmpeg-uris.txt" "$archives" |
+            tee "$RUNNER_TEMP/ffmpeg-check.txt"
+          sudo apt-get "${net[@]}" "${want[@]}" --download-only -o Dir::Cache::Archives="$archives"
+      # A download that ran out of time still keeps its complete packages, so the next run starts from them
+      - name: Name the packages of ffmpeg
+        id: ffmpeg-packages
+        if: '!cancelled()'
+        run: |
+          # A cached package that was discarded is replaced in the cache, even if the names did not change
+          check="$RUNNER_TEMP/ffmpeg-check.txt"
+          if [ -f "$check" ] && ! grep -q ', 0 discarded' "$check"; then
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          fi
+          # Without the summary of the check, what was restored was never checked: nothing is saved
+          grep -q '^apt archives: ' "$check" 2>/dev/null || exit 0
+          list=$(find "$HOME/.apt-ffmpeg" -maxdepth 1 -name '*.deb' -printf '%f\n' | LC_ALL=C sort)
+          if [ -n "$list" ]; then
+            digest=$(sha256sum <<< "$list" | cut -c1-16)
+            echo "prefix=apt-ffmpeg-${{ steps.runner-image.outputs.os }}-$digest-" >> "$GITHUB_OUTPUT"
+          fi
+      # Saved here, and not by the post step of a cache action, so a job that fails later still keeps it
+      # Only when the set changed or a cached package was bad. The run id makes the key new, so that a set seen before can be the newest again
+      - name: Save the packages of ffmpeg
+        if: >-
+          !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.ffmpeg-packages.outputs.prefix != '' &&
+          (steps.ffmpeg-packages.outputs.stale == 'true' ||
+          !startsWith(steps.ffmpeg-cache.outputs.cache-matched-key, steps.ffmpeg-packages.outputs.prefix))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.apt-ffmpeg/*.deb
+          key: ${{ steps.ffmpeg-packages.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+      - name: ffmpeg for the cleaner of video and audio
+        timeout-minutes: 3
+        run: |
+          sudo apt-get install --yes --no-install-recommends -o Dir::Cache::Archives="$HOME/.apt-ffmpeg" ffmpeg
           test -x /usr/bin/ffmpeg && test -x /usr/bin/ffprobe
       # The api suite holds the coverage gates of the auth (95%) and tenancy (100%) folders (apps/api/jest.integration.config.cts), core-redis and core-audit their own
       - name: Integration suites
