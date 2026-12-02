@@ -3707,6 +3707,9 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
 - Fiscal re-seal: one cap flag for every kind (open, owner 7.3; found while adding `pnpm sealed:sweep`). Once one kind reaches its cap,
   `FiscalResealService` reads only the first page of each later kind (`report.truncated` is shared). With enough rows that never open to fill a cap,
   the values past that page are never bound or sealed again, and every run answers truncated. To close: a flag per kind, as the credentials job has.
+- Credentials re-seal: values already current count against the cap of reads (open, owner 7.3; found while adding `pnpm sealed:sweep`). In a
+  rotation each run starts at the first id, so a column of one organization with more than `MAX_SCANNED_PER_TARGET` values is never sealed again
+  past that point. To close: do not count current values against the cap, or keep the cursor between runs.
 
 ### Step 7.4 — Visual polish
 

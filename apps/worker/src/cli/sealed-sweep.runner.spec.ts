@@ -3,6 +3,7 @@ import { runSealedSweep, type SweepPass, type SweepPorts } from './sealed-sweep.
 
 const pass = (over: Partial<SweepPass> = {}): SweepPass => ({
   scanned: 1,
+  current: 0,
   resealed: 0,
   masked: 0,
   maskFailed: {},
@@ -100,6 +101,18 @@ describe('The run of the sealed sweep', () => {
     expect(await runSealedSweep(APPLY, p)).toBe(1)
 
     expect(p.lines.join('\n')).toContain('2 audit entries could not be written')
+  })
+
+  it('says how many were current already and, by column, what is still without its binding', async () => {
+    const p = ports({
+      credentials: () =>
+        Promise.resolve(pass({ current: 3, pendingBinding: { 'webhooks.secret': 1 } }))
+    })
+
+    await runSealedSweep(APPLY, p)
+
+    expect(p.lines.join('\n')).toContain('current=3')
+    expect(p.lines.join('\n')).toContain('pendingBinding={"webhooks.secret":1}')
   })
 
   it('sweeps only the organizations it was given', async () => {

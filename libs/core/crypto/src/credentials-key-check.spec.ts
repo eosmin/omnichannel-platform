@@ -6,8 +6,6 @@ import {
   CREDENTIALS_KEY_CHECK_TEXT,
   credentialsKeyDecision,
   CredentialsKeyVerdicts,
-  CREDENTIALS_KEY_CHECK_LABEL,
-  CREDENTIALS_KEY_CHECK_TEXT,
   rememberedKeyState
 } from './credentials-key-check'
 

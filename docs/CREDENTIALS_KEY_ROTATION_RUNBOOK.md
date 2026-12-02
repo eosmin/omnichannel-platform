@@ -99,6 +99,8 @@ kept in the environment.
    A `conflict` means a person changed the row while the job ran: the row was left alone and is picked up the next night, so keep waiting.
    **`truncated: true` means the run stopped at a cap with rows left: the previous key is NOT retired** (it is only in the info log, the job does not
    fail for it).
+   For an organization with no books set up, which the fiscal job never visits, the evidence is its `fiscal` line of
+   `pnpm sealed:sweep -- --all --apply --rotate`, with those same four fields (and `maskFailed={}`). The command does not replace the two nights.
    `resealed: 0` means every value already opens with the new key. Also look at the audit trail: `fiscal.value_resealed` and
    `credentials.value_resealed` have one entry per value sealed again (kind or column, and row id, never content).
    **Condition, a risk of LOSING DATA:** every organization that holds a sealed value must appear in the log of the last run of the job that
@@ -320,7 +322,7 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
 - **Where:** with the environment of the DEPLOYED worker: its `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX`, `CREDENTIALS_ENCRYPTION_KEY` (and
   `..._PREVIOUS` during a rotation), plus `SEALED_BINDING_ENABLED=true` and `DIRECT_DATABASE_URL` (the owner of the same database, as for the count).
   In the image of the worker: `node sealed-sweep.js` next to `main.js`, as a one-off task. From a checkout: `pnpm sealed:sweep -- <arguments>`
-  (it builds the worker first). The image of the new build may run it before its migrations: it opens its own sessions in UTC. A pooler that refuses
+  (it builds the worker first; a build that fails also exits 1, before anything runs). The image of the new build may run it before its migrations: it opens its own sessions in UTC. A pooler that refuses
   the `options` startup parameter stops it from starting: give it the URL of Postgres itself in `DATABASE_URL`.
 - **Arguments:** `--all` or `--org <id>` (repeatable). Without `--apply` it only counts and writes nothing. The counts are always of the whole database, also with `--org`. `--apply` binds the values stored without
   their data. `--apply --rotate` also seals again, with the current key, the credentials that open only with the previous one. While a previous key is

@@ -256,6 +256,8 @@ jobs:
           # Each service connects with its own role, as it does where it is deployed
           api_url=postgresql://platform_app:$DB_APP_PASSWORD@localhost:5432/platform_ci
           worker_url=postgresql://platform_worker:$DB_WORKER_PASSWORD@localhost:5432/platform_ci
+          # Kept before .env.example, which names the database of development
+          owner_url=$DIRECT_DATABASE_URL
           # The rest of the env is the one of .env.example
           set -a; . ./.env.example; set +a
           export NODE_ENV=test
@@ -271,6 +273,8 @@ jobs:
           pnpm exec tsx scripts/smoke-email.ts
           # The thread that parses a document is a file of the bundle (document-thread.js): it must be there and answer
           pnpm exec tsx scripts/smoke-document-thread.ts
+          # The command that sweeps the sealed values is a file of the bundle too: a dry run boots its module and counts (exit 0: nothing is left)
+          DATABASE_URL=$worker_url DIRECT_DATABASE_URL=$owner_url APP_ROLE=worker node dist/apps/worker/sealed-sweep.js --all
       - name: Service logs
         if: failure()
         run: |

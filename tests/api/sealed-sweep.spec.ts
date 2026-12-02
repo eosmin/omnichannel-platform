@@ -209,63 +209,70 @@ describe('The sweep of the sealed values on demand', () => {
     await unchecked(async () => {
       const a = await plant(ctx.orgA.id, ctx.storeA.id)
       const b = await plant(ctx.orgB.id, ctx.storeB.id)
-      const beforeA = await stored(ctx.orgA.id, a)
-      const beforeB = await stored(ctx.orgB.id, b)
+      try {
+        const beforeA = await stored(ctx.orgA.id, a)
+        const beforeB = await stored(ctx.orgB.id, b)
 
-      // A dry run and a refused run leave every byte
-      await run({ apply: false })
-      expect(await run({}, false)).toBe(2)
-      expect(await stored(ctx.orgA.id, a)).toEqual(beforeA)
+        // A dry run and a refused run leave every byte
+        expect(await run({ apply: false })).toBe(0)
+        expect(await run({}, false)).toBe(2)
+        expect(await stored(ctx.orgA.id, a)).toEqual(beforeA)
 
-      expect(await run({})).toBe(0)
+        expect(await run({})).toBe(0)
 
-      const [webhook, data, issuer] = await stored(ctx.orgA.id, a)
-      if (webhook === undefined || data === undefined || issuer === undefined)
-        throw new Error('three values')
-      expect([webhook, data, issuer].every(value => isBoundSealed(value))).toBe(true)
-      expect(
-        cipher.open(webhook, sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeA.id, a.webhook))
-      ).toEqual({ secret: SECRET })
-      expect(cipher.open(data, customerFiscalDataAad(ctx.storeA.id, a.data))).toEqual({
-        taxId: SECRET
-      })
-      expect(cipher.open(issuer, fiscalIssuerCredentialsAad(ctx.orgA.id))).toEqual({
-        signingKey: SECRET
-      })
-      // The other organization was not asked for
-      expect(await stored(ctx.orgB.id, b)).toEqual(beforeB)
-      expect(lines.join('\n')).not.toContain(SECRET)
-      expect(
-        await waitForAuditEntries(
-          owner,
-          { organizationId: ctx.orgA.id, action: AuditAction.CREDENTIALS_VALUE_RESEALED },
-          1
-        )
-      ).toHaveLength(1)
+        const [webhook, data, issuer] = await stored(ctx.orgA.id, a)
+        if (webhook === undefined || data === undefined || issuer === undefined)
+          throw new Error('three values')
+        expect([webhook, data, issuer].every(value => isBoundSealed(value))).toBe(true)
+        expect(
+          cipher.open(webhook, sealedAad(SealedPurposes.WEBHOOK_SECRET, ctx.storeA.id, a.webhook))
+        ).toEqual({ secret: SECRET })
+        expect(cipher.open(data, customerFiscalDataAad(ctx.storeA.id, a.data))).toEqual({
+          taxId: SECRET
+        })
+        expect(cipher.open(issuer, fiscalIssuerCredentialsAad(ctx.orgA.id))).toEqual({
+          signingKey: SECRET
+        })
+        // The other organization was not asked for
+        expect(await stored(ctx.orgB.id, b)).toEqual(beforeB)
+        expect(lines.join('\n')).not.toContain(SECRET)
+        expect(
+          await waitForAuditEntries(
+            owner,
+            { organizationId: ctx.orgA.id, action: AuditAction.CREDENTIALS_VALUE_RESEALED },
+            1
+          )
+        ).toHaveLength(1)
 
-      // A second run writes nothing
-      const after = await stored(ctx.orgA.id, a)
-      expect(await run({})).toBe(0)
-      expect(await stored(ctx.orgA.id, a)).toEqual(after)
+        // A second run writes nothing
+        const after = await stored(ctx.orgA.id, a)
+        expect(await run({})).toBe(0)
+        expect(await stored(ctx.orgA.id, a)).toEqual(after)
 
-      // Every organization: the other one is reached too, across pages
-      await run({ organizations: 'all' })
-      expect((await stored(ctx.orgB.id, b)).every(value => isBoundSealed(value))).toBe(true)
-      await remove([a, b])
+        // Every organization: the other one is reached too, across pages
+        // 1 is allowed: the database is shared and another suite may have left a value nothing opens
+        expect(await run({ organizations: 'all' })).not.toBe(2)
+        expect((await stored(ctx.orgB.id, b)).every(value => isBoundSealed(value))).toBe(true)
+      } finally {
+        await remove([a, b])
+      }
     })
   })
 
   it('answers 1 for a value no key opens, leaves it byte for byte and prints no value', async () => {
     await unchecked(async () => {
       const a = await plant(ctx.orgA.id, ctx.storeA.id, new CredentialCipher(randomBytes(32)))
-      const before = await stored(ctx.orgA.id, a)
+      try {
+        const before = await stored(ctx.orgA.id, a)
 
-      expect(await run({})).toBe(1)
+        expect(await run({})).toBe(1)
 
-      expect(await stored(ctx.orgA.id, a)).toEqual(before)
-      expect(lines.join('\n')).toContain('key_mismatch')
-      expect(lines.join('\n')).not.toContain(SECRET)
-      await remove([a])
+        expect(await stored(ctx.orgA.id, a)).toEqual(before)
+        expect(lines.join('\n')).toContain('key_mismatch')
+        expect(lines.join('\n')).not.toContain(SECRET)
+      } finally {
+        await remove([a])
+      }
     })
   })
 
@@ -352,12 +359,15 @@ describe('The sweep of the sealed values on demand', () => {
 
     await unchecked(async () => {
       const a = await plant(ctx.orgA.id, ctx.storeA.id)
-      expect(await verdictOf(owners)).toBe(1)
-      expect(lines).toContain('webhooks.secret=1')
-      expect(await verdictOf(another.toString())).toBe(2)
-      expect(await run({})).toBe(0)
-      expect(await verdictOf(owners)).toBe(0)
-      await remove([a])
+      try {
+        expect(await verdictOf(owners)).toBe(1)
+        expect(lines).toContain('webhooks.secret=1')
+        expect(await verdictOf(another.toString())).toBe(2)
+        expect(await run({})).toBe(0)
+        expect(await verdictOf(owners)).toBe(0)
+      } finally {
+        await remove([a])
+      }
     })
   })
 

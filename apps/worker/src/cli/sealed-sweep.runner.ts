@@ -6,6 +6,10 @@ import { describeFailure } from './sealed-sweep.failure'
 // What one pass of one of the two re-seal services did for one organization. Counts only.
 export interface SweepPass {
   scanned: number
+  // Values that opened with the current key already
+  current: number
+  // By column, what is still stored without its binding (the credentials only)
+  pendingBinding?: Record<string, number>
   resealed: number
   masked: number
   // Receivers whose masked copy could not be calculated, by code
@@ -60,9 +64,9 @@ async function drain(
 ): Promise<SweepExit> {
   for (;;) {
     const report = await pass()
-    const { scanned, resealed, masked, maskFailed, conflicts, failed, truncated } = report
+    const { scanned, current, resealed, masked, maskFailed, conflicts, failed, truncated } = report
     write(
-      `${organizationId} ${label} scanned=${scanned} resealed=${resealed} masked=${masked} conflicts=${conflicts} failed=${JSON.stringify(failed)} maskFailed=${JSON.stringify(maskFailed)} truncated=${String(truncated)}`
+      `${organizationId} ${label} scanned=${scanned} current=${current} resealed=${resealed} masked=${masked} conflicts=${conflicts} failed=${JSON.stringify(failed)} maskFailed=${JSON.stringify(maskFailed)} truncated=${String(truncated)}${report.pendingBinding === undefined ? '' : ` pendingBinding=${JSON.stringify(report.pendingBinding)}`}`
     )
     if (truncated && resealed + masked > 0) continue
     // A conflict is a row somebody changed meanwhile: it was left as it was, and a rotation is not over until another run takes it

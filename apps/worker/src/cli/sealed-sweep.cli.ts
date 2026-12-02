@@ -1,3 +1,4 @@
+// rls-context: the only query of this file reads pg_catalog (which database this is), no table of a tenant
 // The command itself, loaded by sealed-sweep.main.ts: importing it validates the environment
 import { NestFactory } from '@nestjs/core'
 
