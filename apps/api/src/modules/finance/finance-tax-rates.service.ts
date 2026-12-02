@@ -23,7 +23,8 @@ import {
 } from './finance.support'
 import { TAX_RATE_SELECT, type TaxRateView, taxRateView } from './finance.views'
 
-const conflict = (message: string, kind: string) => resourceConflict(message, { conflict: kind })
+type Kind = (typeof FinanceConflicts)[keyof typeof FinanceConflicts]
+const conflict = (message: string, kind: Kind) => resourceConflict(message, { conflict: kind })
 
 // The unique index of the code is what holds when two requests ask for the same code at the same moment
 async function codeTransaction<T>(work: () => Promise<T>): Promise<T> {

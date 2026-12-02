@@ -32,6 +32,10 @@ const blank = (text: string): string =>
 const CONFLICT_CALL =
   /\bresourceConflict\(|\bnew PlatformException\(\s*(?=ErrorCodes\.RESOURCE_CONFLICT\b)/g
 
+// Comments only: here the strings are what is looked for
+const uncomment = (text: string): string =>
+  text.replace(NOISE, found => (found.startsWith('/') ? '' : found))
+
 // The arguments of a call, from the character after its opening parenthesis to the one that closes it
 function argumentsAt(text: string, start: number): string {
   let depth = 1
@@ -48,14 +52,15 @@ export function countBareConflicts(source: string): number {
   let bare = 0
   for (const call of text.matchAll(CONFLICT_CALL)) {
     const args = argumentsAt(text, call.index + call[0].length)
-    if (!/\bconflict\b/.test(args)) bare++
+    // the property, written out or shorthand: the word alone is not a kind
+    if (!/[{,]\s*conflict\s*[:,}]/.test(args)) bare++
   }
   return bare
 }
 
 export function findUnlistedKindSenders(sources: readonly SourceFile[]): string[] {
   return sources
-    .filter(({ text }) => /\bconflict:\s*(?:ErrorCodes\.|['"`])/.test(text))
+    .filter(({ text }) => /[{,]\s*conflict:\s*(?:ErrorCodes\.|['"`])/.test(uncomment(text)))
     .map(
       ({ file }) =>
         `${file}: a conflict kind must come from a *Conflicts constant (an error code goes as the code)`

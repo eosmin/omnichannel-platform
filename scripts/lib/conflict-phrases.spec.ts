@@ -99,6 +99,9 @@ describe('countBareConflicts', () => {
     'resourceConflict(\n  message,\n  { from, to }\n)',
     'new PlatformException(ErrorCodes.RESOURCE_CONFLICT, m, 409)',
     'resourceConflict(`the ) ${name} conflict:`)',
+    // the word alone is not a property: a variable named after what it holds
+    "resourceConflict('x', { reason: conflict.reason })",
+    "resourceConflict('x', { reason: conflict })",
     "new PlatformException(\n  ErrorCodes.RESOURCE_CONFLICT,\n  'x'\n)"
   ])('counts %j', text => {
     expect(countBareConflicts(text)).toBe(1)
@@ -128,6 +131,14 @@ describe('findUnlistedKindSenders', () => {
     expect(findUnlistedKindSenders([{ file: 'a.ts', text }])).toEqual([
       'a.ts: a conflict kind must come from a *Conflicts constant (an error code goes as the code)'
     ])
+  })
+
+  it.each([
+    "// resourceConflict(m, { conflict: 'an example' })",
+    "/* x({ conflict: 'an example' }) */",
+    "log.warn('version conflict:')"
+  ])('says nothing of text that sends no kind: %j', text => {
+    expect(findUnlistedKindSenders([{ file: 'a.ts', text }])).toEqual([])
   })
 
   it('accepts a constant of kinds and a variable', () => {
