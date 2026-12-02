@@ -4,6 +4,11 @@
 -- slots of the heavy queue. The function now carries `SET lock_timeout = '5s'` and answers -1 (could not look; the worker stops that organization's run and the
 -- sweep of tomorrow decides again) when any lock of its body cannot be taken. Same signature, owner, SECURITY DEFINER and search_path; CREATE OR REPLACE keeps
 -- the ACL (the worker only), which is stated again below so a reader does not have to trust that.
+-- CONTRACT of the answer: n > 0 = the rows of the seller erased; 0 = a decision, "not now" (an open request, a seal, a document that is not final, the
+-- clock, nothing left to erase); -1 = "I could not look": a lock was not taken in 5 s and nothing was written. The block of the handler is a subtransaction,
+-- and the only write of the body is the single UPDATE (plus the local flag `app.fiscal_seller_erase`): a lock that times out inside the UPDATE (a trigger
+-- waiting on another table) undoes that statement and the flag together, and after the UPDATE ends nothing that follows takes a lock, so an erasure that
+-- completed is never undone by a later -1.
 CREATE OR REPLACE FUNCTION fiscal_erase_seller_after_retention(p_organization_id text, p_hash text) RETURNS integer
   LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp SET lock_timeout = '5s'
   AS $$
