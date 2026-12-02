@@ -370,3 +370,46 @@ describe('AuditService', () => {
     )
   })
 })
+
+describe('AuditService.logInTransaction', () => {
+  const entry = {
+    action: AuditAction.DSR_SELLER_ERASED,
+    actor: { system: true as const },
+    organizationId: 'org-1'
+  }
+  const inside = { storeIds: [], organizationIds: ['org-1'] }
+
+  afterEach(() => {
+    current = undefined
+  })
+
+  it('writes the row on the open transaction, with nothing queued or detached', async () => {
+    current = inside
+    contexts.length = 0
+    queued.length = 0
+    const { service, create } = build()
+
+    await service.logInTransaction(entry)
+
+    expect(create).toHaveBeenCalledWith({ data: toRow(entry) })
+    expect(contexts).toEqual([])
+    expect(queued).toEqual([])
+  })
+
+  it('fails the caller when the write fails, and counts it', async () => {
+    current = inside
+    const { service, inc } = build(createMock(() => Promise.reject(new Error('db down'))))
+
+    await expect(service.logInTransaction(entry)).rejects.toThrow('db down')
+
+    expect(inc).toHaveBeenCalledWith({ reason: 'write_failed' })
+  })
+
+  it('refuses to write with no open transaction: the entry would commit on its own', async () => {
+    const { service, create } = build()
+
+    await expect(service.logInTransaction(entry)).rejects.toThrow('open transaction')
+
+    expect(create).not.toHaveBeenCalled()
+  })
+})
