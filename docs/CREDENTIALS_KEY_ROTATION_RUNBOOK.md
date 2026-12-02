@@ -81,7 +81,7 @@ kept in the environment.
    everything that is written is sealed with the new one.
 3. **Keep the logs.** Keep the worker logs (level info) of both jobs, by organization, until step 6 is done: they are the evidence of the
    comparison of ids in step 5. Do not let them rotate away before that.
-3b. **Wait for the nightly runs:** the fiscal one (04:30 UTC, `RECONCILE_FINANCE`, organizations with books) and the credentials one (04:45 UTC,
+3b. **Wait for the nightly runs** (or run them now: `pnpm sealed:sweep -- --all --apply --rotate`, see "Running the sweeps now"; run it too for the organizations with no books): the fiscal one (04:30 UTC, `RECONCILE_FINANCE`, organizations with books) and the credentials one (04:45 UTC,
    `RESEAL_CREDENTIALS`, every organization). Check in the worker log, per organization, with `resealed`, `failed` and `truncated`:
    `the fiscal values were checked for the previous key` and `the sealed credentials were checked for the previous key`.
 4. **Read the failures.** A job that fails with `sealed fiscal values were not sealed again` or `sealed values were not sealed again` names its cause by code in the log
@@ -140,9 +140,10 @@ except the backup.
 - The owner of the function `fiscal_reseal_document` (the role of the migrations) also passes the door if it sets the setting by hand: the
   same level of power as being able to disable the trigger. The door is closed to `platform_app` and `platform_worker`.
 
-- The fiscal values of an organization with no books set up are NOT reached by the fiscal job (it rides on the books). Today an organization
-  without books holds no fiscal value, since a document needs them; the query in step 5 lists the organizations that do hold one, so a
-  difference blocks step 6 (debt in the plan: close it with a fiscal sweep over every organization, Step 7.3).
+- The fiscal values of an organization with no books set up are NOT reached by the fiscal job (it rides on the books), and such an organization CAN
+  hold some: the credentials of its issuer and the tax data of its customers are saved without books. Until a nightly job reaches every organization
+  (debt in the plan, Step 7.3), run `pnpm sealed:sweep -- --all --apply` during a rotation; the query in step 5 lists the organizations that hold a
+  value, and a difference blocks step 6.
 - The credentials job seals again at most `CredentialsReseal.MAX_VALUES_PER_TARGET` values of each column per organization and night, the fiscal
   one at most `FiscalReseal.MAX_VALUES_PER_KIND` values of each kind (the values already
   current are only skipped and do not count): a larger organization takes more than one night, and `truncated: true` says the run stopped
@@ -206,14 +207,11 @@ REFUSES TO RUN while one value of those columns is not format 2, so:
    let the sweep run until the count is zero. Read it with the `pendingBinding` of the sweep log line, or with
    `pnpm sealed:count-format1` (step 0; do not write the `SELECT` by hand: `get_byte(<column>, 0)` fails on an empty value, and the script counts an
    empty value as not format 2, as the `CHECK` does) (the owner's task, on real data: `platform_dev` of the owner too, before the migration runs on it).
-   **There is no command that runs a sweep now, and there are two sweeps, each queued only by the scheduler of the worker; count after BOTH ran:**
-   - 05:15 UTC, the 9 columns that are not fiscal (`carrier_connections`, `channel_connections`, `data_subject_requests`, `plugin_installations`,
-     `webhooks`): one line per organization, with `pendingBinding` (see "Read the report" below).
-   - 04:30 UTC, inside the nightly check of the books, the 7 fiscal columns (`customer_fiscal_data`, `excluded_subject_purchases`,
-     `fiscal_contingencies`, `fiscal_documents`, `fiscal_issuers`): the line is `the fiscal values were checked for the previous key and the masks`
-     (`failed`, `truncated`; it has no `pendingBinding`). It is queued only for an organization that has set up its books. If a fiscal column stays above
-     zero after that run with `failed` empty, waiting does not help: do not deploy and ask for a fix.
-
+   **Run the sweep now** instead of waiting for the night: `pnpm sealed:sweep -- --all --apply` (see "Running the sweeps now" below), then count.
+   The nightly sweeps stay as they are, and they do NOT cover everything: the 05:15 UTC one binds the 9 columns that are not fiscal
+   (`carrier_connections`, `channel_connections`, `data_subject_requests`, `plugin_installations`, `webhooks`), and the 7 fiscal ones
+   (`customer_fiscal_data`, `excluded_subject_purchases`, `fiscal_contingencies`, `fiscal_documents`, `fiscal_issuers`) are bound only inside the 04:30
+   UTC check of the books, which is queued for an organization that has set up its books and for no other. The command covers every organization.
 2. Count zero in EVERY environment. Only then deploy the build of PR 4 (code and migration in the SAME build), **in a maintenance window** (see
    "Maintenance window" below), in this order: stop the traffic of the api and the worker, count once more (step 0, exit 0), run
    `prisma migrate deploy`, check the constraints (below), recycle the pooler and every open session if `20270328130000_session_utc_dsr_lookups` was among
@@ -313,6 +311,36 @@ another row still opens in any column: the window stays open, and it is the cons
 
 The last step of the binding (the columns that refuse a value stored without the data, with a constraint in the database) is PR 4 of the step,
 described above ("PR 4 of the step"); it needs a count of zero unbound values in every environment first.
+
+## Running the sweeps now (`pnpm sealed:sweep`)
+
+The command runs the re-seal services of the worker over one organization or all of them, with books or without, and then counts what is left. It
+starts no queue, no cron and no processor, and it changes nothing of the Redis of the platform.
+
+- **Where:** with the environment of the DEPLOYED worker: its `DATABASE_URL`, `REDIS_URL`, `QUEUE_PREFIX`, `CREDENTIALS_ENCRYPTION_KEY` (and
+  `..._PREVIOUS` during a rotation), plus `SEALED_BINDING_ENABLED=true` and `DIRECT_DATABASE_URL` (the owner of the same database, as for the count).
+  In the image of the worker: `node sealed-sweep.js` next to `main.js`, as a one-off task. From a checkout: `pnpm sealed:sweep -- <arguments>`
+  (it builds the worker first). The image of the new build may run it before its migrations: it opens its own sessions in UTC. A pooler that refuses
+  the `options` startup parameter stops it from starting: give it the URL of Postgres itself in `DATABASE_URL`.
+- **Arguments:** `--all` or `--org <id>` (repeatable). Without `--apply` it only counts and writes nothing. `--apply` binds the values stored without
+  their data. `--apply --rotate` also seals again, with the current key, the credentials that open only with the previous one. While a previous key is
+  set the fiscal values are sealed again with `--apply` alone, as the nightly job does.
+- **The switch:** `--apply` needs `SEALED_BINDING_ENABLED=true` in the environment of the command. It turns nothing on in the api or the worker. It is
+  your statement that no replica from before the binding is left: the command never assumes it.
+- **Exit 0:** the 16 counts are zero and no value failed. **Exit 1:** a count is above zero, a value failed (the line of its organization names the
+  code, see "Read the failures"), a row changed meanwhile (`conflicts`: run it again) or a run stopped at a cap without progress. Do not deploy and do
+  not retire a key. A rotation is checked by step 5, not by the count, which only sees the format.
+- **Exit 2, it could not do its work:**
+  - `refused: ... SEALED_BINDING_ENABLED`: see above. `--rotate` without a previous key, or an organization that does not exist: fix the arguments.
+  - With a previous key set, the command writes only if `CREDENTIALS_ENCRYPTION_KEY` is the key the platform remembers (see "The check of the key
+    at start"), because a mistyped key would seal the data under a key nobody else holds. `the platform remembers CREDENTIALS_ENCRYPTION_KEY_PREVIOUS`:
+    no api or worker has started with the new key yet (deploy first), or the new key is mistyped. `neither`: this is not the environment of the
+    deployed worker. `no memory of the key under this prefix`: check `REDIS_URL` and `QUEUE_PREFIX`. `Redis could not be read`: Redis. Without a
+    previous key Redis is not read.
+  - `could not count what is left`: no `DIRECT_DATABASE_URL`, it is not the database that was swept, or its role does not see every row (as in step 0).
+  - `could not run`: the environment is invalid (the variables are named, never their values) or the database cannot be reached.
+- **What it leaves out:** the blind index of the sellers. It seals nothing again, its nightly job also erases sellers whose retention ended, and a
+  run over a value of format 1 would mark the seller as unreadable. It stays a nightly job.
 
 ## The check of the key at start (Step 7.3, owner only)
 
