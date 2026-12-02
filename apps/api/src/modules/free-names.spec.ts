@@ -4,7 +4,7 @@ import { acceptInvitationSchema } from './invitations/invitations.schemas'
 import { requestAvatarUploadSchema } from './media/avatar.schemas'
 import { updateOrganizationSchema } from './organizations/organizations.schemas'
 
-// The names a person types or a provider reports are one visible line (QA round 2, TRX-04 and the rest of the free names)
+// The names a person types or a provider reports are one visible line
 const BREAK = 'Ana\nSmith'
 const SEPARATOR = 'Ana Smith'
 const DIRECTION = 'Ana‮smith'
