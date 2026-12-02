@@ -4,7 +4,7 @@ import { type Job, UnrecoverableError } from 'bullmq'
 import { PinoLogger } from 'nestjs-pino'
 
 import { EmailDeliveryError } from '@platform/core/email'
-import { errorName } from '@platform/core/errors'
+import { isLockTimeoutError, errorName } from '@platform/core/errors'
 import { scrubRowText } from '@platform/core/logger'
 import { MetricNames } from '@platform/core/metrics'
 import { InjectMetric } from '@platform/core/metrics-module'
@@ -54,6 +54,8 @@ export class ProcessorSupport {
     @InjectMetric(MetricNames.QUEUE_FAILED) private readonly failed: Counter<string>,
     @InjectMetric(MetricNames.QUEUE_PROCESSING_DURATION)
     private readonly duration: Histogram<string>,
+    @InjectMetric(MetricNames.WORKER_JOB_LOCK_TIMEOUT)
+    private readonly lockTimeouts: Counter<string>,
     private readonly logger: PinoLogger
   ) {
     // Not @InjectPinoLogger(name): that decorator only gets a provider when the class is imported
@@ -95,6 +97,9 @@ export class ProcessorSupport {
 
   async failedAttempt(queue: QueueName, job: Job | undefined, error: Error): Promise<void> {
     this.failed.inc({ queue, job: job?.name ?? 'unknown' })
+    // The database ended the wait for a lock (JobLockTimeout) and the queue will try again: counted by queue and job only, never by the
+    // store or the organization, so the number says where the waits are without naming a customer
+    if (isLockTimeoutError(error)) this.lockTimeouts.inc({ queue, job: job?.name ?? 'unknown' })
     // A job that sends mail holds an address, and what a provider says about a refusal can hold it too: its failure is the name and what is
     // safe to say about it, never the error itself (its message, stack and properties would reach the log and the dead-letter queue)
     const carriesAddress =

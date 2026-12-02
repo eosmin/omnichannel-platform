@@ -20,6 +20,7 @@ interface Harness {
   failed: jest.Mock
   processed: jest.Mock
   observe: jest.Mock
+  lockTimeout: jest.Mock
   logError: jest.Mock
   logInfo: jest.Mock
 }
@@ -29,6 +30,7 @@ function build(): Harness {
   const failed = jest.fn()
   const processed = jest.fn()
   const observe = jest.fn()
+  const lockTimeout = jest.fn()
   const logError = jest.fn()
   const logInfo = jest.fn()
   const support = new ProcessorSupport(
@@ -36,9 +38,10 @@ function build(): Harness {
     { inc: processed } as unknown as Counter<string>,
     { inc: failed } as unknown as Counter<string>,
     { observe } as unknown as Histogram<string>,
+    { inc: lockTimeout } as unknown as Counter<string>,
     { setContext: jest.fn(), info: logInfo, error: logError } as unknown as PinoLogger
   )
-  return { support, deadLetterAdd, failed, processed, observe, logError, logInfo }
+  return { support, deadLetterAdd, failed, processed, observe, lockTimeout, logError, logInfo }
 }
 
 // The part of a BullMQ job that the support reads
@@ -75,6 +78,29 @@ describe('ProcessorSupport', () => {
   })
 
   describe('failedAttempt', () => {
+    it('counts an attempt that the database ended for a lock by queue and job only, also when the error is wrapped', async () => {
+      const { support, lockTimeout } = build()
+      const wrapped = Object.assign(new Error('transaction failed'), {
+        meta: { driverAdapterError: { cause: { originalCode: '55P03' } } }
+      })
+
+      await support.failedAttempt(QueueNames.HEAVY_PROCESSING, jobOf(0, 2), wrapped)
+
+      expect(lockTimeout).toHaveBeenCalledTimes(1)
+      expect(lockTimeout).toHaveBeenCalledWith({
+        queue: QueueNames.HEAVY_PROCESSING,
+        job: JobNames.SEND_EMAIL
+      })
+    })
+
+    it('does not count a failure that is not a lock timeout', async () => {
+      const { support, lockTimeout } = build()
+
+      await support.failedAttempt(QueueNames.HEAVY_PROCESSING, jobOf(0, 2), new Error('boom'))
+
+      expect(lockTimeout).not.toHaveBeenCalled()
+    })
+
     it('counts the failed attempt and keeps the job out of the dead-letter queue while it will be retried', async () => {
       const { support, deadLetterAdd, failed } = build()
 
@@ -321,6 +347,7 @@ describe('ProcessorSupport', () => {
         { inc: jest.fn() } as unknown as Counter<string>,
         { inc: jest.fn() } as unknown as Counter<string>,
         { observe: jest.fn() } as unknown as Histogram<string>,
+        { inc: jest.fn() } as unknown as Counter<string>,
         {
           setContext: jest.fn(),
           info: (data: object, message: string) => real.info(data, message),
