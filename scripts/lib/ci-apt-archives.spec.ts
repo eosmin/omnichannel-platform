@@ -70,10 +70,36 @@ describe('ci-verify-apt-archives.sh', () => {
     expect(existsSync(file)).toBe(false)
   })
 
-  it('fails with an index that lists nothing, so that an apt change is not silent', () => {
-    put(NAME, BYTES)
+  // Fails closed: whatever stops the check, nothing that was not checked is left for apt to install
+  it.each([
+    ['lists nothing', ''],
+    ['is an apt error', 'E: Unable to locate package ffmpeg\n'],
+    ['is missing', null]
+  ])('empties the folder, and succeeds, when the index %s', (_, content) => {
+    const files = [put(NAME, BYTES), put('lib_1_amd64.deb', BYTES)]
+    const index = join(dir, 'uris.txt')
+    if (content !== null) writeFileSync(index, content)
 
-    expect(() => run([])).toThrow()
+    const out = execFileSync('bash', [SCRIPT, index, dir], { encoding: 'utf8' })
+
+    expect(files.filter(file => existsSync(file))).toEqual([])
+    expect(out).toContain('0 reused, 2 discarded')
+  })
+
+  it('empties the folder, and succeeds, when a package cannot be hashed', () => {
+    const good = put(NAME, BYTES)
+    // A sha256sum that fails, ahead of the real one
+    writeFileSync(join(dir, 'sha256sum'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    const index = join(dir, 'uris.txt')
+    writeFileSync(index, `${line(NAME, `SHA256:${digest('sha256', BYTES)}`)}\n`)
+
+    const withFakeFirst = 'PATH="$1:$PATH" exec bash "$2" "$3" "$1"'
+    const out = execFileSync('bash', ['-c', withFakeFirst, 'bash', dir, SCRIPT, index], {
+      encoding: 'utf8'
+    })
+
+    expect(existsSync(good)).toBe(false)
+    expect(out).toContain('0 reused, 1 discarded')
   })
 
   it('does nothing with an empty folder', () => {

@@ -8,18 +8,31 @@ set -euo pipefail
 index=$1
 folder=$2
 
+# Fails closed: whatever stops the check (no index, a tool that fails), every package is removed, to be
+# downloaded again, and apt checks what it downloads. Only a package that cannot be removed fails the step
+discard_all() {
+  trap - EXIT
+  echo "::warning::the cached apt packages could not be checked: all of them are discarded"
+  count=0
+  for file in "$folder"/*.deb; do
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    rm -f -- "$file"
+    count=$((count + 1))
+  done
+  echo "apt archives: 0 reused, $count discarded"
+  exit 0
+}
+trap discard_all EXIT
+
 # A line is: 'URI' file size ALGORITHM:hash
-if ! grep -q "^'" "$index"; then
-  echo "::error::apt listed no package in $index" >&2
-  exit 1
-fi
+grep -q "^'" "$index" || exit 1
 
 reused=0
 discarded=0
 for file in "$folder"/*.deb; do
   [ -e "$file" ] || continue
   name=${file##*/}
-  expected=$(awk -v name="$name" '$2 == name { print $4; exit }' "$index")
+  expected=$(awk -v name="$name" '/^\047/ && $2 == name { print $4; exit }' "$index")
   case "$expected" in
     SHA256:*) actual="SHA256:$(sha256sum <"$file" | cut -d' ' -f1)" ;;
     SHA512:*) actual="SHA512:$(sha512sum <"$file" | cut -d' ' -f1)" ;;
@@ -34,4 +47,5 @@ for file in "$folder"/*.deb; do
     discarded=$((discarded + 1))
   fi
 done
+trap - EXIT
 echo "apt archives: $reused reused, $discarded discarded"

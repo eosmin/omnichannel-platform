@@ -29,6 +29,7 @@
       "inputs": [
         "{workspaceRoot}/scripts/lib/**/*",
         "{workspaceRoot}/scripts/bucket-env.ts",
+        "{workspaceRoot}/scripts/ci-verify-apt-archives.sh",
         "{workspaceRoot}/scripts/jest.config.cts",
         "{workspaceRoot}/jest.preset.cjs",
         "{workspaceRoot}/tsconfig.spec.json",
