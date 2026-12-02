@@ -40,6 +40,7 @@ describe('the cached apt packages of integration-tests', () => {
     ['any branch can write', " && github.ref == 'refs/heads/main'", ''],
     ['an or opens the save', "steps.ffmpeg-packages.outputs.prefix != '' &&", 'true ||'],
     ['the cache saves by itself', 'actions/cache/restore@', 'actions/cache@'],
+    ['apt lists the packages with MD5', ' -o Acquire::ForceHash=sha256', ''],
     ['the restore has no limit', /(id: ffmpeg-cache\n) +timeout-minutes: 3\n/, '$1']
   ])('is a problem when %s', (_, from, to) => {
     expect(findAptCacheProblems(mutate(from, to))).not.toEqual([])

@@ -272,9 +272,10 @@ jobs:
           net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
           want=(install --yes --no-install-recommends ffmpeg)
           sudo apt-get "${net[@]}" update
-          # With an empty folder apt lists every package the install needs, with its hash
+          # With an empty folder apt lists every package the install needs, with its hash. Without ForceHash it prints MD5
+          # here, which the check refuses: every package was discarded on every run
           # shellcheck disable=SC2024 # the file is of the user of the job, on purpose
-          sudo apt-get "${want[@]}" -qq --print-uris -o Dir::Cache::Archives="$empty" > "$RUNNER_TEMP/ffmpeg-uris.txt" ||
+          sudo apt-get "${want[@]}" -qq --print-uris -o Acquire::ForceHash=sha256 -o Dir::Cache::Archives="$empty" > "$RUNNER_TEMP/ffmpeg-uris.txt" ||
             : > "$RUNNER_TEMP/ffmpeg-uris.txt" # no index: the check below discards the whole cache
           set -o pipefail # a check that fails must fail the step, through the pipe too
           sudo bash scripts/ci-verify-apt-archives.sh "$RUNNER_TEMP/ffmpeg-uris.txt" "$archives" |

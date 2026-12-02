@@ -161,6 +161,20 @@ describe('ci-verify-apt-archives.sh', () => {
     expect(out).toContain('0 reused, 2 discarded')
   })
 
+  // What `apt-get install --print-uris` prints: it forces md5sum unless a hash is asked for
+  // (apt-private/private-install.cc), so the workflow asks for sha256
+  it.each([
+    ['MD5Sum', 'md5', '0 reused, 1 discarded'],
+    ['SHA256', 'sha256', '1 reused, 0 discarded']
+  ])('reads a line as apt prints it with %s', (kind, algorithm, expected) => {
+    put(NAME, BYTES)
+    const printed =
+      `'http://azure.archive.ubuntu.com/ubuntu/pool/universe/f/ffmpeg/ffmpeg_8.0.1-3ubuntu2_amd64.deb' ` +
+      `${NAME} ${BYTES.length} ${kind}:${digest(algorithm, BYTES)}`
+
+    expect(run([printed])).toContain(expected)
+  })
+
   it('does nothing with an empty folder', () => {
     expect(run([line(NAME, `SHA256:${digest('sha256', BYTES)}`)])).toContain(
       '0 reused, 0 discarded'
