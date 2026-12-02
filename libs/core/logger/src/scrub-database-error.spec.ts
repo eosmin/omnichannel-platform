@@ -474,3 +474,36 @@ describe('scrubRowText, a value that is not closed', () => {
     expect(Number(process.hrtime.bigint() - start) / 1e6).toBeLessThan(250)
   })
 })
+
+describe('scrubRowText, an anchor with an ending', () => {
+  it.each([8, 14, 25])(
+    'keeps the start of a value out of the line when the limit cuts it at %s',
+    offset => {
+      const anchor = 'value "'
+      const pad = 'a'.repeat(65_536 - anchor.length - offset)
+      const text = `${pad}${anchor}${EMAIL}" is out of range for type integer`
+
+      const scrubbed = scrubRowText(text)
+
+      expect(scrubbed).not.toContain('ana.p')
+      expect(scrubbed.endsWith('[truncated]')).toBe(true)
+    }
+  )
+
+  it('cuts a value with a line break inside, up to its ending', () => {
+    for (const text of [
+      `time zone "l1\n${EMAIL}" not recognized`,
+      `value "l1\n${EMAIL}" is out of range for type integer`
+    ]) {
+      const scrubbed = scrubRowText(text)
+
+      expect(scrubbed).not.toContain(EMAIL)
+    }
+  })
+
+  it('leaves a plain text with the same words and no ending alone', () => {
+    expect(scrubRowText('the time zone "UTC" was set, the value "x" is kept')).toBe(
+      'the time zone "UTC" was set, the value "x" is kept'
+    )
+  })
+})

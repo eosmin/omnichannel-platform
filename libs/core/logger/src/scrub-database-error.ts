@@ -73,6 +73,18 @@ function positionsOf(text: string, needle: string): number[] {
   return found
 }
 
+// The first position of `positions` that is `from` or later (the positions are in order)
+function firstFrom(positions: number[], from: number): number {
+  let low = 0
+  let high = positions.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if ((positions[middle] ?? 0) < from) low = middle + 1
+    else high = middle
+  }
+  return positions[low] ?? -1
+}
+
 // The last position of `positions` that starts before `limit`; the lines come in order, so the cursor only advances
 function lastBefore(positions: number[], cursor: { at: number }, limit: number): number {
   while (cursor.at + 1 < positions.length && (positions[cursor.at + 1] ?? limit) < limit)
@@ -110,9 +122,13 @@ function scrubQuotedValues(text: string, cut: boolean): string {
     let close =
       anchor[1] !== undefined ? lastZoneEnd : anchor[2] !== undefined ? lastRangeEnd : lastQuote
     if (close < open) {
-      // An anchor that needs its ending and has none is plain text, unless the cut took the ending away
-      if (withEnding && !(cut && lineEnd === text.length)) continue
-      const next = withEnding ? -1 : text.indexOf('"', lineEnd)
+      // The ending is not on the line: it is the next one of the text (a line break inside the value). An anchor
+      // with no ending at all is plain text, unless the cut took the ending away
+      const ending = withEnding
+        ? firstFrom(anchor[1] !== undefined ? zoneEnds : rangeEnds, lineEnd)
+        : -1
+      if (withEnding && ending === -1 && !(cut && lineEnd === text.length)) continue
+      const next = withEnding ? ending : text.indexOf('"', lineEnd)
       close = next === -1 ? text.length : next
     }
     out += `${text.slice(copied, open)}${REDACTED}`
@@ -132,7 +148,8 @@ export function scrubRowText(text: string): string {
 }
 
 function scrubText(text: string, cut: boolean): string {
-  if (!text.includes('Failing row contains (') && !TEXT_WITH_VALUE.test(text)) return text
+  // A text the limit cut always passes: the cut can take away the words that tell a value from plain text
+  if (!cut && !text.includes('Failing row contains (') && !TEXT_WITH_VALUE.test(text)) return text
   const row = text.replace(FAILING_ROW, `Failing row contains (${REDACTED})`)
   return scrubQuotedValues(scrubKeyValues(row), cut)
 }
