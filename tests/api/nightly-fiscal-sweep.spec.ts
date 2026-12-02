@@ -13,12 +13,13 @@ import { FiscalResealService } from '@platform/fiscal/runtime'
 import { CredentialsResealService } from '../../apps/worker/src/credentials/credentials-reseal.service'
 import { CredentialsResealer } from '../../apps/worker/src/credentials/credentials-resealer.service'
 import { FiscalResealer } from '../../apps/worker/src/finance/fiscal-resealer.service'
-import { HeavyProcessingProcessor } from '../../apps/worker/src/processors/heavy-processing.processor'
+import type { HeavyProcessingProcessor } from '../../apps/worker/src/processors/heavy-processing.processor'
 import { CredentialsResealScheduler } from '../../apps/worker/src/schedulers/credentials-reseal.scheduler'
 import { SealedBindingScheduler } from '../../apps/worker/src/schedulers/sealed-binding.scheduler'
 import { createTestApp } from '../helpers/app'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
+import { heavyProcessor } from '../helpers/heavy-processor'
 import { withoutBoundCheck } from '../helpers/sealed-fixture'
 import { createGuardedWorkerPrisma, onWorkerDatabase } from '../helpers/worker-db'
 
@@ -143,16 +144,14 @@ describe('The nightly jobs of the sealed values and the fiscal columns', () => {
     await new SealedBindingScheduler({} as never, queue, prisma, logger, switchOn).enqueueAll(now)
 
     // Only the two resealers are real: the nightly jobs of the sealed values hand their organization to nothing else
-    const parts: unknown[] = Array.from({ length: 27 }, () => ({}))
-    parts[0] = {
-      run: (_queue: string, job: ProcessorJob, work: (job: ProcessorJob) => Promise<void>) =>
-        work(job)
-    }
-    parts[20] = new FiscalResealer(fiscal, prisma, jobContext, logger)
-    parts[24] = credentials
-    const processor = new (
-      HeavyProcessingProcessor as unknown as new (...args: unknown[]) => HeavyProcessingProcessor
-    )(...parts)
+    const processor = heavyProcessor({
+      ProcessorSupport: {
+        run: (_queue: string, job: ProcessorJob, work: (job: ProcessorJob) => Promise<void>) =>
+          work(job)
+      },
+      FiscalResealer: new FiscalResealer(fiscal, prisma, jobContext, logger),
+      CredentialsResealer: credentials
+    })
 
     const ours = queued.filter(job => [ctx.orgA.id, ctx.orgB.id].includes(job.data.organizationId))
     for (const job of ours) {

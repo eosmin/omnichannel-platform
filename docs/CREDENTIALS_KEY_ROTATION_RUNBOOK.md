@@ -358,6 +358,10 @@ starts no queue, no cron and no processor, and it changes nothing of the Redis o
     the run says `Nothing was written`), or its role does not see every row (as in step 0).
   - `<organization id> not swept: <error and code>`: that organization stopped part way. Values of it, and of organizations before it, may already be
     sealed: fix the cause and run again (what is done is skipped).
+  - `the organizations could not be listed: <error and code>` (`--all` only): a page of organizations could not be read part way. Values of the
+    organizations before it may already be sealed: fix the cause and run again.
+  - `the organizations could not be counted: <error and code>` (`--all` only): the passes ran, but how many organizations the table holds could
+    not be read, so a missed one cannot be ruled out: fix the cause and run again.
   - `could not run`: the environment is invalid (the variables are named, never their values) or the database cannot be reached.
 - **What it leaves out:** the blind index of the sellers. It seals nothing again, its nightly job also erases sellers whose retention ended, and a
   run over a value of format 1 would mark the seller as unreadable. It stays a nightly job.
