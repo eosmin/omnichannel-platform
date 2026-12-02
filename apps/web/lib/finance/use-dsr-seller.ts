@@ -151,10 +151,15 @@ export function useSettleDsrSellerIndexMark(
 // to its own state and calls `reset`. Nothing here reads or writes the cache of the queries.
 export function useDsrSellerExportDownload(
   storeId: string
-): UseMutationResult<DsrSellerExportDownloadView, Error, string> {
+): UseMutationResult<
+  DsrSellerExportDownloadView,
+  Error,
+  { requestId: string; signal: AbortSignal }
+> {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (requestId: string) => downloadDsrSellerExport(apiClient, storeId, requestId),
+    mutationFn: ({ requestId, signal }: { requestId: string; signal: AbortSignal }) =>
+      downloadDsrSellerExport(apiClient, storeId, requestId, signal),
     gcTime: 0,
     retry: false,
     onError: error => {

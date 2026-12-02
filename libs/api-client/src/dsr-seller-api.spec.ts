@@ -42,6 +42,15 @@ describe('the file of a seller request', () => {
     expect(view).toEqual(answer)
   })
 
+  it('hands the signal of the caller to the request, so that leaving cancels it', async () => {
+    const { client, fetchImpl } = setup(json(200, answer))
+    const controller = new AbortController()
+
+    await downloadDsrSellerExport(client, 's1', 'r1', controller.signal)
+
+    expect(fetchImpl.mock.calls[0]?.[1].signal).toBe(controller.signal)
+  })
+
   it.each(['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd'])(
     'refuses a link that is not http(s): %s',
     async url => {

@@ -3883,6 +3883,8 @@ Owner decision (2026-10-30): the interface of Steps 3.1 to 5.x stays functional 
 
 - [ ] **Checkbox and radio labels across the app without a finger-sized height (rule 12; owner: its own PR of this step, a shared class or a `CheckboxLabel` component used by all of them):** many `<label>` elements that wrap a checkbox or a radio (`items-start` or `items-center`) have no `pointer-coarse:min-h-11`; found by reading the source, not measured on a phone. Examples: `components/inbox/resolve-form.tsx`, `template-dialog.tsx`; `components/finance/account-dialog.tsx`, `tax-rate-dialog.tsx`, `supplier-dialog.tsx`, `transaction-form-dialog.tsx`; `components/orders/order-flows.tsx`; `components/settings/carrier-rules-dialog.tsx`, `retention-panel.tsx`, `routing-rule-dialog.tsx`, `safety-panel.tsx`, `webhook-dialog.tsx`; `app/account/notification-preferences-page.tsx`; `app/s/store-inbox-page.tsx`, `store-preferences-page.tsx`. Sweep every label, not only these.
 
+- [ ] **Left by the focus and description fixes of the seller data screens (rule 12):** (a) after the api refuses a new request or answers with a failure the focus falls to the page (a refusal found by the form itself does move it to the first field); (b) the form that opens a request has no time limit while the api does not answer.
+
 **TDD:** `TDD_09 §16`, `§17`, `TDD_08 §4.4`
 **Done when:** every page of the app is checked in light and dark mode, on desktop and on a phone, with no hardcoded colors outside the tokens, the Lighthouse budgets pass, and the README shows the screenshots.
 

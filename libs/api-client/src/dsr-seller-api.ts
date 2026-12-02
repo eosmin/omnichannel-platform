@@ -202,11 +202,13 @@ export type DsrSellerExportDownloadView = z.output<typeof exportDownloadSchema>
 export function downloadDsrSellerExport(
   client: ApiClient,
   storeId: string,
-  id: string
+  id: string,
+  signal?: AbortSignal
 ): Promise<DsrSellerExportDownloadView> {
   return client.request(ApiRoutes.compliance.dsrSellerExportDownload(encodeURIComponent(id)), {
     method: 'POST',
     schema: exportDownloadSchema,
-    storeId
+    storeId,
+    signal
   })
 }

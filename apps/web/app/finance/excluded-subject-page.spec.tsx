@@ -184,6 +184,30 @@ describe('the purchases from an excluded subject page', () => {
     expect(document.activeElement).toBe(name)
   })
 
+  // Nine fields with a problem must not be nine announcements at once: the summary speaks, each field is read with its own
+  it('announces an empty form once, and keeps each problem joined to its field', () => {
+    renderPage()
+    save()
+    expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual([
+      expect.stringContaining('form.fixProblems')
+    ])
+    const name = screen.getByLabelText('fields.sellerName')
+    const id = name.getAttribute('aria-describedby') ?? ''
+    expect(document.getElementById(id.split(' ').at(-1) ?? '')?.textContent).toContain('problems.')
+  })
+
+  it('keeps the focus in the form after a record is saved', async () => {
+    renderPage()
+    fillValid()
+    save()
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>('fields.sellerName').value).toBe('')
+    )
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'form.save' }))
+    )
+  })
+
   it('sends the amounts in cents with no income tax, then empties the form', async () => {
     renderPage()
     fillValid()

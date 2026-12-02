@@ -92,6 +92,34 @@ describe('the form that opens a request of a seller', () => {
     expect(screen.getByLabelText('identityProof.label').getAttribute('aria-invalid')).toBe('true')
   })
 
+  it('reads the hint and the counter with the control they speak about', () => {
+    renderForm()
+    const describedBy = (label: string): string =>
+      (screen.getByLabelText(label).getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .map(id => document.getElementById(id)?.textContent ?? '')
+        .join(' | ')
+    expect(describedBy('documentType.label')).toBe('documentType.hint')
+    expect(describedBy('identityProof.label')).toMatch(
+      /^identityProof\.hint:.* \| identityProof\.count:/
+    )
+    type('identityProof.label', 'short')
+    open()
+    expect(describedBy('identityProof.label')).toMatch(
+      /identityProof\.hint:.*identityProof\.invalid:.*identityProof\.count:/
+    )
+  })
+
+  it('drops the old refusal when the form is sent again and found incomplete', async () => {
+    mockCreate.mockRejectedValueOnce(new ApiError(429, 'RATE_LIMITED', 'x', null, {}))
+    renderForm()
+    fill()
+    open()
+    expect((await screen.findByText('tooMany')).getAttribute('role')).toBe('alert')
+    open()
+    expect(screen.queryByText('tooMany')).toBeNull()
+  })
+
   it('sends exactly the three fields, trimmed, and nothing else', async () => {
     mockCreate.mockResolvedValueOnce({ id: 'r1' })
     renderForm()

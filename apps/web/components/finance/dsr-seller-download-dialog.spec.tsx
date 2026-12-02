@@ -41,9 +41,11 @@ const answer = {
 }
 
 let client = createQueryClient()
-function renderDialog(onOpenChange: (open: boolean) => void = () => undefined): void {
+function renderDialog(
+  onOpenChange: (open: boolean) => void = () => undefined
+): ReturnType<typeof render> {
   client = createQueryClient()
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <DsrSellerDownloadDialog
         storeId="s1"
@@ -131,21 +133,59 @@ describe('the dialog that hands over the file of a seller request and its passwo
     expect(cached()).toBe(0)
   })
 
-  it('does not close with Escape while the ask is still running, and closes when it is not', async () => {
+  // With the api stopped the ask never answers: the person must still be able to leave, and what was asked is cancelled
+  it('lets the person leave while the ask is running, with the focus in the dialog and on no button', async () => {
     const onOpenChange = jest.fn()
-    let release: (value: unknown) => void = () => undefined
-    mockDownload.mockImplementationOnce(() => new Promise(resolve => (release = resolve)))
+    mockDownload.mockImplementationOnce(() => new Promise(() => undefined))
     renderDialog(onOpenChange)
     ask()
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'submit' }).hasAttribute('disabled')).toBe(true)
     )
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
-    expect(onOpenChange).not.toHaveBeenCalled()
-    release(answer)
-    await screen.findByTestId('dsr-seller-password')
+    const cancel = screen.getByRole('button', { name: 'cancel' })
+    expect(cancel.hasAttribute('disabled')).toBe(false)
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    expect(document.activeElement?.tagName).toBe('DIV')
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('says nothing of an ask it stopped itself when the page was left, and can ask again', async () => {
+    mockDownload.mockImplementationOnce(
+      (...args) =>
+        new Promise((_resolve, reject) => {
+          ;(args[3] as AbortSignal).addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError'))
+          )
+        })
+    )
+    renderDialog()
+    ask()
+    await waitFor(() => expect(mockDownload).toHaveBeenCalled())
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'))
+    })
+    await waitFor(() => expect(cached()).toBe(0))
+    expect(screen.queryByRole('alert')).toBeNull()
+    mockDownload.mockResolvedValueOnce(answer)
+    ask()
+    expect(await screen.findByTestId('dsr-seller-password')).toBeTruthy()
+  })
+
+  it.each([
+    ['the dialog is removed', (unmount: () => void) => unmount()],
+    ['the page is left', () => window.dispatchEvent(new Event('pagehide'))]
+  ])('cancels a running ask when %s', async (_name, leave) => {
+    mockDownload.mockImplementationOnce(() => new Promise(() => undefined))
+    const view = renderDialog()
+    ask()
+    await waitFor(() => expect(mockDownload).toHaveBeenCalled())
+    const signal = mockDownload.mock.calls[0]?.[3] as AbortSignal
+    expect(signal.aborted).toBe(false)
+    act(() => {
+      leave(view.unmount)
+    })
+    expect(signal.aborted).toBe(true)
   })
 
   it('tells the owner to close when the person says done (the owner removes the dialog)', async () => {

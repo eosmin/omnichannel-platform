@@ -51,6 +51,8 @@ const readSession = (): boolean =>
 const readList = (): boolean =>
   invalidated.some(key => JSON.stringify(key) === JSON.stringify(LIST))
 
+const asked = { requestId: 'r1', signal: new AbortController().signal }
+
 describe('a refusal for lack of permission reads the permissions of the person again, in every action of the screen', () => {
   it.each([
     ['opening a request', () => useCreateDsrSellerRequest('s1'), mockCreate, {}],
@@ -60,7 +62,7 @@ describe('a refusal for lack of permission reads the permissions of the person a
       mockApprove,
       { kind: 'approve', id: 'r1', body: {} }
     ],
-    ['downloading the file', () => useDsrSellerExportDownload('s1'), mockDownload, 'r1'],
+    ['downloading the file', () => useDsrSellerExportDownload('s1'), mockDownload, asked],
     [
       'settling an unreadable seller',
       () => useSettleDsrSellerIndexMark('s1'),
@@ -83,7 +85,7 @@ describe('a refusal for lack of permission reads the permissions of the person a
     mockDownload.mockRejectedValue(new ApiError(409, 'RESOURCE_CONFLICT', 'x', null, {}))
     const { result } = renderHook(() => useDsrSellerExportDownload('s1'), { wrapper })
     await act(async () => {
-      await result.current.mutateAsync('r1').catch(() => undefined)
+      await result.current.mutateAsync(asked).catch(() => undefined)
     })
     expect(readSession()).toBe(false)
   })
@@ -94,7 +96,7 @@ describe('the file that is gone while the list said it stood', () => {
     mockDownload.mockRejectedValue(new ApiError(409, 'DSR_SELLER_EXPORT_NOT_READY', 'x', null, {}))
     const { result } = renderHook(() => useDsrSellerExportDownload('s1'), { wrapper })
     await act(async () => {
-      await result.current.mutateAsync('r1').catch(() => undefined)
+      await result.current.mutateAsync(asked).catch(() => undefined)
     })
     expect(readList()).toBe(true)
   })
@@ -103,7 +105,7 @@ describe('the file that is gone while the list said it stood', () => {
     mockDownload.mockRejectedValue(new ApiError(409, 'RESOURCE_CONFLICT', 'x', null, {}))
     const { result } = renderHook(() => useDsrSellerExportDownload('s1'), { wrapper })
     await act(async () => {
-      await result.current.mutateAsync('r1').catch(() => undefined)
+      await result.current.mutateAsync(asked).catch(() => undefined)
     })
     expect(readList()).toBe(false)
   })
