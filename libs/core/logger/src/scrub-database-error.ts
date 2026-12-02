@@ -39,6 +39,23 @@ export function scrubRowText(text: string): string {
     .replace(QUOTED_VALUE, (_match, lead: string) => `${lead}"${REDACTED}"`)
 }
 
+// A data exception (class 22) quotes the value that failed in its message in many shapes ("date/time field value
+// out of range: "99/99/2020"", "time zone "x" not recognized"): in such a node every quoted text of its message and
+// stack goes, to the end of the line, because a value can hold a quote itself
+const DATA_EXCEPTION_STATE = /^22[0-9A-Z]{3}$/
+const QUOTED_TEXT = /"[^\n]*"/g
+
+function scrubQuotedText(text: string): string {
+  return text.replace(QUOTED_TEXT, `"${REDACTED}"`)
+}
+
+function isDataException(node: Record<string, unknown>): boolean {
+  return STATE_FIELDS.some(field => {
+    const state = node[field]
+    return typeof state === 'string' && DATA_EXCEPTION_STATE.test(state)
+  })
+}
+
 function isDatabaseDataError(node: Record<string, unknown>): boolean {
   return STATE_FIELDS.some(field => {
     const state = node[field]
@@ -89,12 +106,15 @@ function visit(value: unknown, depth: number, scrub: Scrub): unknown {
     }
     const node = value instanceof Error ? plainOf(value) : (value as Record<string, unknown>)
     const fromDatabase = isDatabaseDataError(node)
+    const quoting = isDataException(node)
     let changed = false
     const entries = Object.entries(node).map(([name, item]) => {
       let next: unknown
       if (VALUE_FIELDS.has(name) && fromDatabase) next = REDACTED
-      else if (TEXT_FIELDS.has(name) && typeof item === 'string') next = scrubRowText(item)
-      else next = visit(item, depth + 1, scrub)
+      else if (TEXT_FIELDS.has(name) && typeof item === 'string') {
+        const text = scrubRowText(item)
+        next = quoting ? scrubQuotedText(text) : text
+      } else next = visit(item, depth + 1, scrub)
       if (next !== item) changed = true
       return [name, next] as const
     })

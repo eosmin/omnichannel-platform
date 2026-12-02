@@ -237,6 +237,49 @@ describe('scrubDatabaseErrors', () => {
   })
 })
 
+describe('log line of a data exception with a value in its message', () => {
+  it('takes the quoted value out of message and stack, in the shapes Postgres writes', () => {
+    const { lines, logger } = capture()
+    const shapes = [
+      `date/time field value out of range: "${EMAIL}"`,
+      `time zone "${EMAIL}" not recognized`,
+      `invalid input syntax for type uuid: "${EMAIL}"`
+    ]
+
+    for (const message of shapes) {
+      const error = Object.assign(new Error(message), {
+        code: '22008',
+        routine: 'DateTimeParseError'
+      })
+      error.stack = `error: ${message}\n    at query (file.js:1:1)`
+      logger.error({ err: error }, 'data exception')
+    }
+
+    expect(lines().join('')).not.toContain(EMAIL)
+    const [first] = lines().map(
+      line => JSON.parse(line) as { err: { message: string; routine: string } }
+    )
+    expect(first?.err).toMatchObject({
+      message: 'date/time field value out of range: "[redacted]"',
+      routine: 'DateTimeParseError'
+    })
+  })
+
+  it('leaves the quotes of an error that is not a data exception', () => {
+    const { lines, logger } = capture()
+    const other = Object.assign(new Error('relation "orders" does not exist'), { code: '42P01' })
+    const unique = Object.assign(new Error('violates unique constraint "customers_email_key"'), {
+      code: '23505'
+    })
+
+    logger.error({ err: other }, 'missing')
+    logger.error({ err: unique }, 'unique')
+
+    expect(lines().join('')).toContain('relation \\"orders\\" does not exist')
+    expect(lines().join('')).toContain('unique constraint \\"customers_email_key\\"')
+  })
+})
+
 describe('scrubRowText, values of a data exception', () => {
   it('takes the value out of an invalid input and of an out of range', () => {
     expect(scrubRowText(`invalid input syntax for type uuid: "${EMAIL}"`)).toBe(
