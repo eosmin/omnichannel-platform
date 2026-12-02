@@ -153,6 +153,37 @@ describe('The run of the sealed sweep', () => {
     expect(p.calls).toContain('verdict')
   })
 
+  it('answers 2, says what was lost and counts what is left when a later page of organizations cannot be read', async () => {
+    const p = ports({
+      organizationPages: async function* () {
+        yield ['org-a']
+        await Promise.resolve()
+        throw new Error('connection lost')
+      },
+      auditLost: () => 3
+    })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(2)
+
+    expect(p.calls).toEqual(['credentials:org-a:false', 'fiscal:org-a', 'verdict'])
+    const said = p.lines.join('\n')
+    expect(said).toContain('the organizations could not be listed: Error')
+    expect(said).toContain('1 of 2 organizations were swept: run again')
+    expect(said).toContain('3 audit entries could not be written')
+  })
+
+  it('keeps the 2 of the pages when everything swept before them was clean and the verdict is 0', async () => {
+    const p = ports({
+      organizationPages: async function* () {
+        yield ['org-a', 'org-b']
+        await Promise.resolve()
+        throw new Error('connection lost')
+      }
+    })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(2)
+  })
+
   it('sweeps only the organizations it was given', async () => {
     const p = ports()
 

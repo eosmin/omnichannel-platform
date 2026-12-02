@@ -4,8 +4,9 @@ import { JobContextGoneError } from '@platform/core/database'
 import { ChannelIds } from '@platform/core/domain'
 import { JobNames } from '@platform/core/queues'
 
-import { HeavyProcessingProcessor } from '../../apps/worker/src/processors/heavy-processing.processor'
+import type { HeavyProcessingProcessor } from '../../apps/worker/src/processors/heavy-processing.processor'
 import type { ProcessorSupport } from '../../apps/worker/src/processors/processor-support'
+import { heavyProcessor } from '../helpers/heavy-processor'
 
 type ProcessorJob = Parameters<HeavyProcessingProcessor['process']>[0]
 
@@ -50,49 +51,48 @@ describe('HeavyProcessingProcessor', () => {
     run: (_queue: string, current: ProcessorJob, work: (job: ProcessorJob) => Promise<void>) =>
       work(current)
   } as unknown as ProcessorSupport // test double: runs the work with no metrics
-  const processor = new HeavyProcessingProcessor(
-    support,
-    { scan, processImage } as never, // the pipeline: what it is handed (the file and its owner) is what is tested
-    { fetch } as never, // the inbound fetcher: what it is handed is what is tested
-    {} as never, // the origin fetcher is not what is tested
-    { reconcileStore } as never, // the reconciler of the stock: what it is handed is what is tested
-    { poll } as never, // the poller of the carriers: what it is handed is what is tested
-    { reprocess } as never, // the replay of carrier events: what it is handed is what is tested
-    { run: runBulk } as never, // the bulk labels: what it is handed is what is tested
-    { run: runVoid } as never, // the void of a guide: what it is handed is what is tested
-    { run: runPickup } as never, // the pickup sync: what it is handed is what is tested
-    { run: evaluatePickups } as never, // the pickup evaluation: what it is handed is what is tested
-    { enforce: enforceRetention } as never, // the nightly retention of a store: what it is handed is what is tested
-    { clear: clearErased } as never, // the clearing of the data of an erased customer: what it is handed is what is tested
-    { handle: handleDsrIntake } as never, // the intake of a public data request: what it is handed is what is tested
-    { post: postFinance } as never, // the automatic entries of the books: what it is handed is what is tested
-    { reconcile: reconcileFinance } as never, // the daily check of the books: what it is handed is what is tested
-    { reconcile: reconcileBooks } as never, // the read-only checks of the books: what it is handed is what is tested
-    { reconcile: reconcilePaidOrders } as never, // the check of the orders paid with no entry: what it is handed is what is tested
-    { check: checkChain } as never, // the weekly check of the chain: what it is handed is what is tested
-    { reconcile: reconcileFiscal } as never, // the daily check of the fiscal documents: what it is handed is what is tested
-    {
+  const processor = heavyProcessor({
+    ProcessorSupport: support,
+    MediaPipeline: { scan, processImage }, // the pipeline: what it is handed (the file and its owner) is what is tested
+    InboundMediaFetcher: { fetch }, // the inbound fetcher: what it is handed is what is tested
+    InventoryReconciler: { reconcileStore }, // the reconciler of the stock: what it is handed is what is tested
+    ShipmentPoller: { poll }, // the poller of the carriers: what it is handed is what is tested
+    CarrierEventReplay: { reprocess }, // the replay of carrier events: what it is handed is what is tested
+    BulkLabelsRunner: { run: runBulk }, // the bulk labels: what it is handed is what is tested
+    ShipmentCanceller: { run: runVoid }, // the void of a guide: what it is handed is what is tested
+    PickupSyncer: { run: runPickup }, // the pickup sync: what it is handed is what is tested
+    PickupEvaluator: { run: evaluatePickups }, // the pickup evaluation: what it is handed is what is tested
+    StoreRetentionEnforcer: { enforce: enforceRetention }, // the nightly retention of a store: what it is handed is what is tested
+    ErasedCustomerData: { clear: clearErased }, // the clearing of the data of an erased customer: what it is handed is what is tested
+    DsrIntakeWorker: { handle: handleDsrIntake }, // the intake of a public data request: what it is handed is what is tested
+    FinancePostingService: { post: postFinance }, // the automatic entries of the books: what it is handed is what is tested
+    FinanceReconciler: { reconcile: reconcileFinance }, // the daily check of the books: what it is handed is what is tested
+    BooksReconciler: { reconcile: reconcileBooks }, // the read-only checks of the books: what it is handed is what is tested
+    PaidOrdersReconciler: { reconcile: reconcilePaidOrders }, // the check of the orders paid with no entry: what it is handed is what is tested
+    FinanceChainChecker: { check: checkChain }, // the weekly check of the chain: what it is handed is what is tested
+    FiscalReconciler: { reconcile: reconcileFiscal }, // the daily check of the fiscal documents: what it is handed is what is tested
+    FiscalResealer: {
       reconcile: resealFiscal,
       reconcileWithoutBooks: resealFiscalWithoutBooks,
       bindWithoutBooks: bindFiscalWithoutBooks
-    } as never, // the re-seal of a rotation of the key: what it is handed is what is tested
-    { submit: submitFiscal, warnRejectionDeadlines: warnRejections } as never, // the fiscal documents: what it is handed is what is tested
-    {
+    }, // the re-seal of a rotation of the key: what it is handed is what is tested
+    FiscalDocumentsService: { submit: submitFiscal, warnRejectionDeadlines: warnRejections }, // the fiscal documents: what it is handed is what is tested
+    FiscalContingencyService: {
       report: reportContingency,
       reportExhausted: reportContingencyExhausted,
       warnWindows: warnContingencyWindows,
       probe: probeContingency
-    } as never, // the contingency of the issuer: what it is handed is what is tested
-    { process: processBatch } as never, // the lots of a reported contingency: what it is handed is what is tested
-    {
+    }, // the contingency of the issuer: what it is handed is what is tested
+    FiscalBatchService: { process: processBatch }, // the lots of a reported contingency: what it is handed is what is tested
+    CredentialsResealer: {
       reconcile: resealCredentials,
       bind: bindSealed,
       get enabled() {
         return rotating.previousKey
       }
-    } as never, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
-    { reconcile: indexSellers } as never // the blind index of the sellers of the purchases from an excluded subject: what it is handed is what is tested
-  )
+    }, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
+    SellerIndexSweeper: { reconcile: indexSellers } // the blind index of the sellers of the purchases from an excluded subject: what it is handed is what is tested
+  })
 
   const base = {
     messageId: '2d307c85-af40-4e6f-9c63-2c3d4e5f6071',

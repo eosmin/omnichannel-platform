@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { type OutgoingHttpHeaders, request as httpRequest } from 'node:http'
 
 import { Body, Controller, type INestApplication, Post } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
@@ -67,8 +68,6 @@ describe('the body parser of POST /plugin-api/channel/events', () => {
     })
   const events = (body: string, headers: Record<string, string> = { authorization: KEY }) =>
     post(PluginApiRoutes.channel.events, body, headers)
-  const codeOf = async (response: Response): Promise<string> =>
-    ((await response.json()) as { error: { code: string } }).error.code
 
   it('reads a body past 100 KB and up to 1 MiB from a caller that carries a plugin key', async () => {
     const response = await events(batchOf(300 * 1024))
@@ -77,36 +76,69 @@ describe('the body parser of POST /plugin-api/channel/events', () => {
     expect(await response.json()).toEqual({ count: 1 })
   })
 
-  it('refuses a body past 1 MiB with 413, by what it declares and by what it sends', async () => {
-    const response = await events(batchOf(RemoteChannelApiLimits.EVENTS_BODY_MAX_BYTES + 1))
+  // A call to the events route whose body never ends: only the bytes of `sent` go out. The parser answers a 413 and then destroys the
+  // request, so a client still writing gets `EPIPE` instead of the answer (it did with `fetch`). Here nothing is left to write when the
+  // answer arrives: the caller sends no byte more than the server reads before it refuses.
+  const refusalOf = (
+    headers: OutgoingHttpHeaders,
+    sent: Buffer
+  ): Promise<{ status: number | undefined; code: string }> =>
+    new Promise((resolve, reject) => {
+      const call = httpRequest(
+        `${url}${API_PREFIX}${PluginApiRoutes.channel.events}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: KEY, ...headers }
+        },
+        response => {
+          const chunks: Buffer[] = []
+          response.on('data', (chunk: Buffer) => chunks.push(chunk))
+          response.on('error', reject)
+          response.on('end', () => {
+            call.destroy()
+            const raw = Buffer.concat(chunks).toString('utf8')
+            try {
+              const body = JSON.parse(raw) as { error: { code: string } }
+              resolve({ status: response.statusCode, code: body.error.code })
+            } catch {
+              reject(new Error(`not an error of the api: ${response.statusCode} ${raw}`))
+            }
+          })
+        }
+      )
+      call.on('error', reject)
+      // A parser that never refuses would leave the call open, and the app could not close
+      call.setTimeout(3000, () => call.destroy(new Error('no answer to the call')))
+      call.flushHeaders()
+      if (sent.length === 0) return
+      // Written by hand, as a chunk that announces one byte more than it holds: `write` would add the end of the chunk after the byte
+      // that makes the parser refuse, and a byte left unread resets the connection
+      call.once('socket', socket => {
+        process.nextTick(() => {
+          socket.write(`${(sent.length + 1).toString(16)}\r\n`)
+          socket.write(sent)
+        })
+      })
+    })
+  const PAST_THE_LIMIT = RemoteChannelApiLimits.EVENTS_BODY_MAX_BYTES + 1
+  const tooLarge = {
+    status: HttpStatusCodes.PAYLOAD_TOO_LARGE,
+    code: ErrorCodes.PAYLOAD_TOO_LARGE
+  }
 
-    expect(response.status).toBe(HttpStatusCodes.PAYLOAD_TOO_LARGE)
-    expect(await codeOf(response)).toBe(ErrorCodes.PAYLOAD_TOO_LARGE)
+  it('refuses with 413 a body that declares more than 1 MiB, before a byte of it is sent', async () => {
+    const answer = await refusalOf({ 'content-length': PAST_THE_LIMIT }, Buffer.alloc(0))
+
+    expect(answer).toEqual(tooLarge)
   })
 
-  it('refuses a body past 1 MiB that is sent in chunks with no length declared', async () => {
-    const chunk = new TextEncoder().encode('x'.repeat(64 * 1024))
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller): void {
-        controller.enqueue(new TextEncoder().encode('{"events":[{"text":"'))
-        for (
-          let sent = 0;
-          sent < RemoteChannelApiLimits.EVENTS_BODY_MAX_BYTES;
-          sent += chunk.length
-        )
-          controller.enqueue(chunk)
-        controller.enqueue(new TextEncoder().encode('"}]}'))
-        controller.close()
-      }
-    })
-    const response = await fetch(`${url}${API_PREFIX}${PluginApiRoutes.channel.events}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: KEY },
-      body: stream,
-      duplex: 'half'
-    })
+  it('refuses with 413 a body past 1 MiB that is sent in chunks with no length declared', async () => {
+    const answer = await refusalOf(
+      { 'transfer-encoding': 'chunked' },
+      Buffer.alloc(PAST_THE_LIMIT, 'x')
+    )
 
-    expect(response.status).toBe(HttpStatusCodes.PAYLOAD_TOO_LARGE)
+    expect(answer).toEqual(tooLarge)
   })
 
   it('keeps the 100 KB for a caller with no key, or a header that is not a plugin key', async () => {

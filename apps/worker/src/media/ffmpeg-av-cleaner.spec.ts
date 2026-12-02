@@ -189,27 +189,61 @@ require('child_process').execFileSync(tool, rest, { stdio: ['ignore', 'inherit',
     })
   })
 
+  const alive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  // Real time, whatever the clock of `setTimeout` says
+  const until = async (what: string, done: () => boolean): Promise<void> => {
+    const end = Date.now() + 20_000
+    while (!done()) {
+      if (Date.now() > end) throw new Error(`never happened: ${what}`)
+      await new Promise(next => setImmediate(next))
+    }
+  }
+
+  // The deadline is a `setTimeout`, and only that clock is faked: a loaded machine can take longer to start the fake tool than any short
+  // deadline, which would kill it before it started anything. Here it passes once the tool and its `sleep` are running.
   it('kills the tool and everything it started at the deadline', async () => {
-    const started = Date.now()
-    const result = await make({ timeoutMs: 600 }).clean(
-      Buffer.from('HANG clip'),
-      'video/mp4',
-      'media-10'
-    )
-    expect(result).toEqual({ kind: 'untouched', why: 'timed_out' })
-    expect(Date.now() - started).toBeLessThan(4000)
-    // the child is gone, and so is the `sleep` it started (same group)
-    const [call] = calls()
-    expect(() => process.kill(call?.pid ?? 0, 0)).toThrow()
-    const grandchild = Number(readFileSync(join(work, 'grandchild.pid'), 'utf8'))
-    expect(grandchild).toBeGreaterThan(1)
-    await new Promise(done => setTimeout(done, 200))
-    expect(() => process.kill(grandchild, 0)).toThrow()
+    const timeoutMs = 600
+    const pidFile = join(work, 'grandchild.pid')
+    const grandchildPid = (): number =>
+      existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0
+    jest.useFakeTimers({
+      doNotFake: ['Date', 'nextTick', 'queueMicrotask', 'setImmediate', 'setInterval']
+    })
+    try {
+      const cleaning = make({ timeoutMs }).clean(Buffer.from('HANG clip'), 'video/mp4', 'media-10')
+      await until('the tool started its sleep', () => grandchildPid() > 1)
+      const child = calls()[0]?.pid ?? 0
+      const grandchild = grandchildPid()
+      expect(child).toBeGreaterThan(1)
+
+      jest.advanceTimersByTime(timeoutMs - 1)
+      // Still pending: nothing has killed anything before the deadline
+      expect(jest.getTimerCount()).toBe(1)
+      expect([alive(child), alive(grandchild)]).toEqual([true, true])
+      jest.advanceTimersByTime(1)
+      // The deadline fired: a later one would never come with this clock, and the wait below would hang
+      expect(jest.getTimerCount()).toBe(0)
+
+      expect(await cleaning).toEqual({ kind: 'untouched', why: 'timed_out' })
+      // the child is gone, and so is the `sleep` it started (same group)
+      expect(alive(child)).toBe(false)
+      await until('the sleep of the tool died', () => !alive(grandchild))
+    } finally {
+      jest.runOnlyPendingTimers()
+      jest.useRealTimers()
+    }
     expect(warn).toHaveBeenCalledWith(
       { mediaId: 'media-10', reason: 'timed_out' },
       expect.any(String)
     )
-  })
+  }, 60_000)
 
   it('leaves what it does not clean alone, with no tool started', async () => {
     expect(await make().clean(Buffer.from('x'), 'image/png', 'media-11')).toEqual({

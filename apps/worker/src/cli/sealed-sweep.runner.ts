@@ -114,28 +114,34 @@ export async function runSealedSweep(args: SweepArgs, ports: SweepPorts): Promis
   }
   let exit: SweepExit = 0
   let swept = 0
-  for await (const page of given === 'all' ? ports.organizationPages() : [given]) {
-    for (const organizationId of page) {
-      try {
-        const credentials = await drain(
-          'credentials',
-          organizationId,
-          () => ports.credentials(organizationId, args.rotate),
-          ports.write
-        )
-        const fiscal = await drain(
-          'fiscal',
-          organizationId,
-          () => ports.fiscal(organizationId),
-          ports.write
-        )
-        exit = worst(exit, worst(credentials, fiscal))
-        swept += 1
-      } catch (error) {
-        ports.write(`${organizationId} not swept: ${describeFailure(error)}`)
-        exit = 2
+  // Only the read of a page can throw here: each organization has its own catch. Values may be sealed by now, so what follows is still said
+  try {
+    for await (const page of given === 'all' ? ports.organizationPages() : [given]) {
+      for (const organizationId of page) {
+        try {
+          const credentials = await drain(
+            'credentials',
+            organizationId,
+            () => ports.credentials(organizationId, args.rotate),
+            ports.write
+          )
+          const fiscal = await drain(
+            'fiscal',
+            organizationId,
+            () => ports.fiscal(organizationId),
+            ports.write
+          )
+          exit = worst(exit, worst(credentials, fiscal))
+          swept += 1
+        } catch (error) {
+          ports.write(`${organizationId} not swept: ${describeFailure(error)}`)
+          exit = 2
+        }
       }
     }
+  } catch (error) {
+    ports.write(`the organizations could not be listed: ${describeFailure(error)}`)
+    exit = 2
   }
   // The count of what is left sees the format, not the key: after a rotation, an organization nobody visited would still be under the previous one
   if (given === 'all') {
