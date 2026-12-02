@@ -85,12 +85,18 @@ export class SellerRetentionEraser {
           return report
         }
         report.considered += 1
+        let recordRefused = false
         try {
           const erased = await this.unit(organizationId, async () => {
             const answer = await this.prisma.client.$queryRaw<{ n: number }[]>`
               SELECT fiscal_erase_seller_after_retention(${organizationId}, ${hash}) AS n`
             const rows = answer[0]?.n ?? 0
-            if (rows > 0) await this.record(organizationId, rows)
+            if (rows > 0) {
+              await this.record(organizationId, rows).catch((error: unknown) => {
+                recordRefused = true
+                throw error
+              })
+            }
             return rows
           })
           if (erased < 0) {
@@ -118,6 +124,12 @@ export class SellerRetentionEraser {
             { organizationId, errorName: errorName(error) },
             'the erasure of a seller after its retention failed'
           )
+          // A record that cannot be written is not about this seller: every other one would be erased, rolled back and waited for in
+          // turn, holding the locks of the organization each time. The run stops, as at a -1, and tomorrow decides again
+          if (recordRefused) {
+            report.truncated = true
+            return report
+          }
         }
       }
       if (page.length < pageSize) break

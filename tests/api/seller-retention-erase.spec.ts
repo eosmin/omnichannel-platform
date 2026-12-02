@@ -960,13 +960,17 @@ describe('The erasure of a seller after the retention of their purchases', () =>
       }
     } as unknown as JobContext
 
-    void new SellerRetentionEraser(
+    const killed = new SellerRetentionEraser(
       app.get(PrismaService),
       dying,
       app.get(AuditService),
       logger
     ).run(organizationId)
-    await death
+    // A run that ends before the death point says why, instead of a timeout
+    await Promise.race([
+      death,
+      killed.then(report => Promise.reject(new Error(`the run ended: ${JSON.stringify(report)}`)))
+    ])
 
     expect((await erasedEntries(organizationId)).map(entry => entry.metadata)).toEqual([
       { sellers: 1, purchases: 1 }
@@ -979,9 +983,10 @@ describe('The erasure of a seller after the retention of their purchases', () =>
     )
   })
 
-  it('does not erase a seller whose record cannot be written: the two commit together or not at all', async () => {
+  it('does not erase a seller whose record cannot be written: the two commit together or not at all, and the run of the organization stops', async () => {
     const organizationId = await freshOrganization()
     const id = await makeRow(hashOf(), { organizationId })
+    await makeRow(hashOf(), { organizationId })
     const name = `refuse_audit_${randomBytes(6).toString('hex')}`
     await raw.query(
       `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
@@ -993,15 +998,17 @@ describe('The erasure of a seller after the retention of their purchases', () =>
       expect(await eraser().run(organizationId)).toMatchObject({
         erasedSellers: 0,
         erasedRows: 0,
-        failed: 1
+        considered: 1,
+        failed: 1,
+        truncated: true
       })
       expect((await row(id)).sellerErasedAt).toBeNull()
     } finally {
       await raw.query(`DROP TRIGGER ${name} ON audit_logs`)
       await raw.query(`DROP FUNCTION ${name}()`)
     }
-    expect(await eraser().run(organizationId)).toMatchObject({ erasedSellers: 1, failed: 0 })
-    expect(await erasedEntries(organizationId)).toHaveLength(1)
+    expect(await eraser().run(organizationId)).toMatchObject({ erasedSellers: 2, failed: 0 })
+    expect(await erasedEntries(organizationId)).toHaveLength(2)
   })
 
   // The job of one organization (the reconcile of the index) is what runs the erasure in production: without the call nothing would be erased

@@ -15,7 +15,7 @@ describe('SellerRetentionEraser, what the answers of the function mean', () => {
   const build = (answers: unknown[][]) => {
     const queryRaw = jest.fn()
     for (const answer of answers) queryRaw.mockResolvedValueOnce(answer)
-    const log = jest.fn()
+    const log = jest.fn().mockResolvedValue(undefined)
     const logger = {
       setContext: jest.fn(),
       error: jest.fn(),
