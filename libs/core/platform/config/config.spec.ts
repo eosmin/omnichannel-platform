@@ -1,4 +1,7 @@
-import { ApiPoolConnectTimeout } from '@platform/core/errors'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { ApiPoolConnectTimeout, JobLockTimeout } from '@platform/core/errors'
 
 import { parseEnv } from './env-schema'
 
@@ -1075,5 +1078,34 @@ describe('SELLER_INDEX_KEY, the key of the blind index of the seller of an exclu
 
   it('takes at least 32 characters', () => {
     expect(() => parseEnv({ ...validEnv, SELLER_INDEX_KEY: 'short' })).toThrow(/SELLER_INDEX_KEY/)
+  })
+})
+
+describe('JOB_LOCK_TIMEOUT_MS (how long the transaction of a job waits for a lock)', () => {
+  it('is unset by default, so the worker uses JobLockTimeout.MS', () => {
+    expect(parseEnv(validEnv).JOB_LOCK_TIMEOUT_MS).toBeUndefined()
+  })
+
+  it('takes an empty value as unset, so a template that always exports it does not stop the start', () => {
+    expect(parseEnv({ ...validEnv, JOB_LOCK_TIMEOUT_MS: '' }).JOB_LOCK_TIMEOUT_MS).toBeUndefined()
+  })
+
+  it.each([JobLockTimeout.MIN_MS, 20_000, JobLockTimeout.MAX_MS])('accepts %i ms', ms => {
+    expect(parseEnv({ ...validEnv, JOB_LOCK_TIMEOUT_MS: String(ms) }).JOB_LOCK_TIMEOUT_MS).toBe(ms)
+  })
+
+  it.each(['0', '999', '60001', '-5', '10.5', 'abc', '10s'])(
+    'refuses %j at the start, so a typo cannot switch the limit off or make it longer than a transaction',
+    value => {
+      expect(() => parseEnv({ ...validEnv, JOB_LOCK_TIMEOUT_MS: value })).toThrow(
+        /JOB_LOCK_TIMEOUT_MS/
+      )
+    }
+  )
+
+  it('is documented in .env.example with the default and the bounds', () => {
+    const example = readFileSync(join(__dirname, '../../../../.env.example'), 'utf8')
+    expect(example).toContain(`# JOB_LOCK_TIMEOUT_MS=${JobLockTimeout.MS}`)
+    expect(example).toContain(`${JobLockTimeout.MIN_MS} to ${JobLockTimeout.MAX_MS}`)
   })
 })

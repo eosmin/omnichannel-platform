@@ -1,3 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { JobLockTimeout } from '@platform/core/errors'
+
 import {
   assertSeesEveryRow,
   JobContext,
@@ -11,7 +16,11 @@ const STORE = '11111111-1111-4111-8111-111111111111'
 const OTHER = '22222222-2222-4222-8222-222222222222'
 const ORG = '33333333-3333-4333-8333-333333333333'
 
-type Context = { storeIds: readonly string[]; organizationIds: readonly string[] }
+type Context = {
+  storeIds: readonly string[]
+  organizationIds: readonly string[]
+  lockTimeoutMs?: number
+}
 
 interface Fakes {
   prisma: PrismaService
@@ -54,11 +63,94 @@ function fakePrisma(
 describe('JobContext', () => {
   beforeEach(() => forgetOrganizationsOfStores())
 
+  describe('the wait for a lock of the transaction it opens', () => {
+    const rows = {
+      store: { organizationId: ORG },
+      organization: { id: ORG },
+      stores: [{ id: STORE }],
+      user: { id: 'u' },
+      memberships: []
+    }
+
+    it('is limited in every way a unit of work is opened, so none is left without the limit', async () => {
+      const { prisma, contexts } = fakePrisma(rows)
+      const jobs = new JobContext(prisma)
+
+      await jobs.forStore(STORE, () => Promise.resolve(1))
+      await jobs.forOrganization(ORG, () => Promise.resolve(1))
+      await jobs.inOrganization(ORG, () => Promise.resolve(1))
+      await jobs.inOrganizationOrRequest(ORG, () => Promise.resolve(1))
+      await jobs.forUser('u', () => Promise.resolve(1))
+      await jobs.forStoreOrJoin(STORE, () => Promise.resolve(1))
+
+      expect(contexts).toHaveLength(6)
+      expect(contexts.map(context => context.lockTimeoutMs)).toEqual(
+        Array(6).fill(JobLockTimeout.MS)
+      )
+    })
+
+    it('is the value the app gave, and a value that is not the default proves the app is the one that decides', async () => {
+      const { prisma, contexts } = fakePrisma(rows)
+
+      await new JobContext(prisma, 7_000).forStore(STORE, () => Promise.resolve(1))
+
+      expect(contexts[0]?.lockTimeoutMs).toBe(7_000)
+    })
+
+    it('is kept under the time the transaction has, so the wait ends before the transaction expires', async () => {
+      const { prisma, contexts } = fakePrisma(rows)
+      const jobs = new JobContext(prisma, 20_000)
+
+      await jobs.forStore(STORE, () => Promise.resolve(1)) // the default limit of 15 s
+      await jobs.forOrganization(ORG, () => Promise.resolve(1), { timeout: 5_000 })
+      await jobs.forUser('u', () => Promise.resolve(1), { timeout: 120_000 })
+
+      expect(contexts.map(context => context.lockTimeoutMs)).toEqual([
+        15_000 - JobLockTimeout.MARGIN_MS,
+        5_000 - JobLockTimeout.MARGIN_MS,
+        20_000
+      ])
+    })
+
+    it('never switches the limit off: a transaction shorter than the margin still gets 1 ms, not 0 (which is no limit)', async () => {
+      const { prisma, contexts } = fakePrisma(rows)
+
+      await new JobContext(prisma).forStore(STORE, () => Promise.resolve(1), { timeout: 500 })
+
+      expect(contexts[0]?.lockTimeoutMs).toBe(1)
+    })
+
+    it('takes the value from JobLockTimeout and writes no literal of its own, in the class or in the statement that sets it', () => {
+      for (const file of ['job-context.ts', 'prisma.service.ts']) {
+        const source = readFileSync(join(__dirname, file), 'utf8')
+        const literals = source
+          .split('\n')
+          .filter(line => /lock/i.test(line) && !/^\s*(\/\/|\*|\/\*)/.test(line))
+          .filter(line => /\b\d{1,3}(_\d{3})+\b|\b\d{4,}\b|'\d+m?s'/.test(line))
+        expect(literals).toEqual([])
+      }
+    })
+
+    it('does not change the limit of a request when a job context joins it', async () => {
+      const inRequest = fakePrisma({ ...rows })
+      Object.assign(inRequest.prisma, {
+        hasTenantContext: () => true,
+        currentTenantContext: () => ({ storeIds: [STORE], organizationIds: [ORG] })
+      })
+
+      await new JobContext(inRequest.prisma).forStoreOrJoin(STORE, () => Promise.resolve(1))
+
+      expect(inRequest.contexts).toEqual([])
+    })
+  })
+
   it('opens the context of the store and of its organization', async () => {
     const { prisma, contexts } = fakePrisma({ store: { organizationId: ORG } })
     const result = await new JobContext(prisma).forStore(STORE, () => Promise.resolve('done'))
     expect(result).toBe('done')
-    expect(contexts).toEqual([{ storeIds: [STORE], organizationIds: [ORG] }])
+    expect(contexts).toEqual([
+      { storeIds: [STORE], organizationIds: [ORG], lockTimeoutMs: JobLockTimeout.MS }
+    ])
   })
 
   it('says gone for a store that does not exist, and opens no context', async () => {
@@ -145,13 +237,17 @@ describe('JobContext', () => {
     await expect(
       new JobContext(inJob.prisma).forStoreOrJoin(STORE, () => Promise.resolve('opened'))
     ).resolves.toBe('opened')
-    expect(inJob.contexts).toEqual([{ storeIds: [STORE], organizationIds: [ORG] }])
+    expect(inJob.contexts).toEqual([
+      { storeIds: [STORE], organizationIds: [ORG], lockTimeoutMs: JobLockTimeout.MS }
+    ])
   })
 
   it('opens an organization with every store of it, and fails closed for one that is not there', async () => {
     const found = fakePrisma({ organization: { id: ORG }, stores: [{ id: STORE }, { id: OTHER }] })
     await new JobContext(found.prisma).forOrganization(ORG, () => Promise.resolve(undefined))
-    expect(found.contexts).toEqual([{ storeIds: [STORE, OTHER], organizationIds: [ORG] }])
+    expect(found.contexts).toEqual([
+      { storeIds: [STORE, OTHER], organizationIds: [ORG], lockTimeoutMs: JobLockTimeout.MS }
+    ])
 
     const missing = fakePrisma({ organization: null })
     await expect(
@@ -207,7 +303,9 @@ describe('JobContext', () => {
     ).rejects.toBeInstanceOf(JobContextError)
     const job = fakePrisma({ organization: { id: ORG }, stores })
     await new JobContext(job.prisma).inOrganizationOrRequest(ORG, () => Promise.resolve(1))
-    expect(job.contexts).toEqual([{ storeIds: [STORE, OTHER], organizationIds: [ORG] }])
+    expect(job.contexts).toEqual([
+      { storeIds: [STORE, OTHER], organizationIds: [ORG], lockTimeoutMs: JobLockTimeout.MS }
+    ])
 
     await expect(
       new JobContext(foreign.prisma).inOrganization(ORG, refused)
@@ -227,7 +325,12 @@ describe('JobContext', () => {
       expect.objectContaining({ where: { userId: 'u', status: 'ACTIVE', revokedAt: null } })
     )
     expect(found.contexts).toEqual([
-      { storeIds: [STORE, OTHER], organizationIds: [ORG], userId: 'u' }
+      {
+        storeIds: [STORE, OTHER],
+        organizationIds: [ORG],
+        userId: 'u',
+        lockTimeoutMs: JobLockTimeout.MS
+      }
     ])
 
     const missing = fakePrisma({ user: null })

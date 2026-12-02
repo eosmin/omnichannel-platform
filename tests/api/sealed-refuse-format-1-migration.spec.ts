@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import pg from 'pg'
 
 import { connectionUrls } from '@platform/core/database-testing'
+
+import { plantSealedRow, withoutTransactionControl } from '../helpers/plant-sealed-row'
 
 const MIGRATION = join(
   __dirname,
@@ -33,14 +34,6 @@ const COLUMNS = [
   ['plugin_installations', 'webhook_secret', true],
   ['webhooks', 'secret', false]
 ] as const
-
-// The script has its own BEGIN and COMMIT: the case wraps it in the transaction it throws away
-function body(file: string): string {
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(line => !/^\s*(BEGIN|COMMIT);\s*$/i.test(line))
-    .join('\n')
-}
 
 // Step 7.3-S18, PR 4: the bound columns refuse a value sealed without its data. Run as the owner, inside transactions that are never committed (the
 // statements take their locks until the end of each case, so the suites of this folder run one at a time, `--runInBand`).
@@ -154,7 +147,7 @@ describe('The migration that makes the bound columns refuse format 1', () => {
   it('refuses to run while a value is not format 2, names the table, the column and the count and no value, and writes nothing', async () => {
     await inTransaction(async () => {
       // Back to the state before the migration, then one value of format 1 is planted by hand (the sweep did not run)
-      await client.query(body(ROLLBACK))
+      await client.query(withoutTransactionControl(ROLLBACK))
       // A row of the webhooks with the foreign keys off for this transaction (the store does not have to exist: nothing is committed)
       await client.query('SET LOCAL session_replication_role = replica')
       await client.query(
@@ -162,7 +155,7 @@ describe('The migration that makes the bound columns refuse format 1', () => {
          VALUES ('mig-planted', 'mig-store', 'https://hooks.example.com/m', ARRAY['order.created'], '\\x01aabbccddeeff'::bytea, 'u', now())`
       )
       await client.query('SAVEPOINT s')
-      const failure = await client.query(body(MIGRATION)).then(
+      const failure = await client.query(withoutTransactionControl(MIGRATION)).then(
         () => undefined,
         (error: unknown) => error as { message: string; code?: string }
       )
@@ -174,70 +167,14 @@ describe('The migration that makes the bound columns refuse format 1', () => {
     })
   })
 
-  // One row of the table with only the value under test planted in format 1: the migration, back to its state before (the rollback), must refuse
-  // to run and say which column holds it. Inside a transaction that is never committed, with the foreign keys and the other CHECKs of the table
-  // off for it (the row is not a real one: every other column takes the value of its default or a plain one for its type)
-  async function plant(
-    table: string,
-    column: string,
-    value = `'\\\\x01aabbccddeeff'::bytea`,
-    others: Record<string, string> = {}
-  ): Promise<void> {
-    await client.query('SET LOCAL session_replication_role = replica')
-    const checks = await client.query<{ conname: string }>(
-      `SELECT conname FROM pg_constraint WHERE conrelid = to_regclass($1) AND contype = 'c'`,
-      [`public.${table}`]
-    )
-    for (const { conname } of checks.rows) {
-      await client.query(`ALTER TABLE public."${table}" DROP CONSTRAINT "${conname}"`)
-    }
-    const columns = await client.query<{
-      column_name: string
-      data_type: string
-      udt_name: string
-    }>(
-      `SELECT column_name, data_type, udt_name FROM information_schema.columns
-       WHERE table_schema = 'public' AND table_name = $1 AND is_nullable = 'NO' AND column_default IS NULL`,
-      [table]
-    )
-    const literal = (type: string, udt: string): string => {
-      if (/int|numeric|double|real/.test(type)) return '0'
-      if (type === 'boolean') return 'false'
-      if (/timestamp/.test(type)) return 'now()'
-      if (type === 'date') return 'current_date'
-      if (type === 'json' || type === 'jsonb') return `'{}'`
-      if (type === 'ARRAY') return `'{}'`
-      if (type === 'bytea') return `'\\x02'::bytea`
-      if (type === 'uuid') return 'gen_random_uuid()'
-      if (type === 'USER-DEFINED') throw new Error(`no plain value for the type ${udt}`)
-      return `'x'`
-    }
-    const names: string[] = []
-    const values: string[] = []
-    for (const c of columns.rows) {
-      if (c.column_name === column || c.column_name in others) continue
-      names.push(`"${c.column_name}"`)
-      values.push(literal(c.data_type, c.udt_name))
-    }
-    names.push(`"${column}"`)
-    values.push(value)
-    for (const [name, literal] of Object.entries(others)) {
-      names.push(`"${name}"`)
-      values.push(literal)
-    }
-    await client.query(
-      `INSERT INTO public."${table}" (${names.join(', ')}) VALUES (${values.join(', ')})`
-    )
-  }
-
   it.each(COLUMNS)(
     'refuses to run for a format 1 value in %s.%s, and names that column',
     async (table, column) => {
       await inTransaction(async () => {
-        await client.query(body(ROLLBACK))
-        await plant(table, column)
+        await client.query(withoutTransactionControl(ROLLBACK))
+        await plantSealedRow(client, table, column)
         await client.query('SAVEPOINT s')
-        const failure = await client.query(body(MIGRATION)).then(
+        const failure = await client.query(withoutTransactionControl(MIGRATION)).then(
           () => undefined,
           (error: unknown) => error as { message: string; code?: string }
         )
@@ -251,10 +188,10 @@ describe('The migration that makes the bound columns refuse format 1', () => {
 
   it('refuses to run for a format 1 seller of a purchase from an excluded subject, and names that column', async () => {
     await inTransaction(async () => {
-      await client.query(body(ROLLBACK))
-      await plant('excluded_subject_purchases', 'seller_encrypted')
+      await client.query(withoutTransactionControl(ROLLBACK))
+      await plantSealedRow(client, 'excluded_subject_purchases', 'seller_encrypted')
       await client.query('SAVEPOINT s')
-      const failure = await client.query(body(MIGRATION)).then(
+      const failure = await client.query(withoutTransactionControl(MIGRATION)).then(
         () => undefined,
         (error: unknown) => error as { message: string; code?: string }
       )
@@ -266,8 +203,8 @@ describe('The migration that makes the bound columns refuse format 1', () => {
 
   it('does not stop for an erased seller: an empty seal with the date of the erasure is what an erasure leaves', async () => {
     await inTransaction(async () => {
-      await client.query(body(ROLLBACK))
-      await plant('excluded_subject_purchases', 'seller_encrypted', `''::bytea`, {
+      await client.query(withoutTransactionControl(ROLLBACK))
+      await plantSealedRow(client, 'excluded_subject_purchases', 'seller_encrypted', `''::bytea`, {
         seller_erased_at: 'now()'
       })
       // `plant` took every CHECK of the table off to write its row; the one of the seller is put back as the database had it before the migration
@@ -275,7 +212,7 @@ describe('The migration that makes the bound columns refuse format 1', () => {
         `ALTER TABLE public.excluded_subject_purchases ADD CONSTRAINT chk_excluded_subject_purchases_seller
          CHECK (seller_erased_at IS NOT NULL OR fiscal_reseal_shape_ok(seller_encrypted))`
       )
-      await client.query(body(MIGRATION))
+      await client.query(withoutTransactionControl(MIGRATION))
       const kept = await client.query(
         `SELECT 1 FROM pg_constraint WHERE conname = 'chk_excluded_subject_purchases_seller' AND convalidated`
       )
@@ -287,8 +224,8 @@ describe('The migration that makes the bound columns refuse format 1', () => {
     await inTransaction(async () => {
       const before = (await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM webhooks`))
         .rows[0]
-      await client.query(body(ROLLBACK))
-      await client.query(body(ROLLBACK))
+      await client.query(withoutTransactionControl(ROLLBACK))
+      await client.query(withoutTransactionControl(ROLLBACK))
       for (const [table, column] of COLUMNS) {
         const left = await client.query(
           `SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass($1) AND conname = $2`,
@@ -305,7 +242,7 @@ describe('The migration that makes the bound columns refuse format 1', () => {
         (await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM webhooks`)).rows[0]
       ).toEqual(before)
       // And the migration puts it all back
-      await client.query(body(MIGRATION))
+      await client.query(withoutTransactionControl(MIGRATION))
       const validated = await client.query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE 'chk\\_%\\_bound' AND convalidated`
       )

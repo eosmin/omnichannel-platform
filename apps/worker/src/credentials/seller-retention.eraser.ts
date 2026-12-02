@@ -18,6 +18,8 @@ export interface SellerRetentionReport {
   erasedRows: number
   // Hashes something still holds (an open request, a document that is not final, a mark): they are decided again tomorrow
   held: number
+  // The function could not take a lock in 5 s (answer -1): the run of the organization stops there, the rest waits for tomorrow
+  lockGaveUp: number
   failed: number
   truncated: boolean
 }
@@ -55,6 +57,7 @@ export class SellerRetentionEraser {
       erasedSellers: 0,
       erasedRows: 0,
       held: 0,
+      lockGaveUp: 0,
       failed: 0,
       truncated: false
     }
@@ -93,6 +96,18 @@ export class SellerRetentionEraser {
               SELECT fiscal_erase_seller_after_retention(${organizationId}, ${hash}) AS n`
             return answer[0]?.n ?? 0
           })
+          if (erased < 0) {
+            // The lock of the organization (or a row) is held by somebody else and every other hash of this run would wait the same 5 s behind it: a slot
+            // of the heavy queue is not kept for hours by one organization. What was not looked at is decided again tomorrow.
+            report.lockGaveUp += 1
+            report.held += 1
+            report.truncated = true
+            this.logger.warn(
+              { organizationId },
+              'the erasure of the sellers could not take its lock in time, the run stops until tomorrow'
+            )
+            return report
+          }
           if (erased > 0) {
             report.erasedSellers += 1
             report.erasedRows += erased

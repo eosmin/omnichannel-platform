@@ -1,11 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 
 import { MembershipStatus } from '@platform/core/domain'
+import { JobLockTimeout } from '@platform/core/errors'
 
-import { PrismaService } from './prisma.service'
-import type { TenantContext } from './tenant-context'
+import { PrismaService, TENANT_TRANSACTION } from './prisma.service'
+import { JOB_LOCK_TIMEOUT_MS, type TenantContext } from './tenant-context'
 
 // The two limits of an interactive transaction (the same names as PrismaService's own, which it does not export)
 export interface TransactionOptions {
@@ -75,7 +76,11 @@ export function forgetOrganizationsOfStores(): void {
 
 @Injectable()
 export class JobContext {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // What a transaction of this class waits for a lock (the app's own value, see JOB_LOCK_TIMEOUT_MS; a spec that builds the class by hand gets the worker's default)
+    @Inject(JOB_LOCK_TIMEOUT_MS) private readonly lockTimeoutMs: number = JobLockTimeout.MS
+  ) {}
 
   // The work of one store (the usual job: its payload carries a storeId)
   async forStore<T>(
@@ -284,10 +289,18 @@ export class JobContext {
     work: () => Promise<T>,
     options: TransactionOptions | undefined
   ): Promise<T> {
+    // A lock that is not granted ends the wait with 55P03 (the queue retries the job) instead of holding the connection for as long as
+    // another transaction holds the lock. Every unit of work of this class opens here, so none is left without the limit. It is kept under
+    // the time the transaction itself has, so the wait ends before the transaction expires (P2028), which says nothing about a lock.
+    const transactionTimeout = options?.timeout ?? TENANT_TRANSACTION.timeout
     const tenant: TenantContext = {
       storeIds: context.storeIds,
       organizationIds: context.organizationIds,
-      userId: context.userId
+      userId: context.userId,
+      lockTimeoutMs: Math.max(
+        1,
+        Math.min(this.lockTimeoutMs, transactionTimeout - JobLockTimeout.MARGIN_MS)
+      )
     }
     return this.prisma.tenantTransaction(tenant, () => active.run(context, work), options)
   }

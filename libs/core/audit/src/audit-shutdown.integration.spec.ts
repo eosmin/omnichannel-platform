@@ -6,6 +6,7 @@ import pg from 'pg'
 import { AuditAction } from '@platform/core/audit'
 import { DatabaseModule } from '@platform/core/database'
 import { connectionUrls } from '@platform/core/database-testing'
+import { ApiLockTimeout } from '@platform/core/errors'
 import { LoggerModule } from '@platform/core/logger'
 import { MetricsModule, OPEN_METRICS_ACCESS } from '@platform/core/metrics-module'
 
@@ -40,7 +41,7 @@ describe('stopping the process with audit entries in flight', () => {
         imports: [
           LoggerModule.forRoot({ level: 'fatal', pretty: false }),
           MetricsModule.forRoot(OPEN_METRICS_ACCESS),
-          DatabaseModule.forRoot({ databaseUrl: urls.app, poolSize: 2 }),
+          DatabaseModule.forRoot({ databaseUrl: urls.app, poolSize: 2 }, ApiLockTimeout.MS),
           AuditModule
         ]
       }).compile()

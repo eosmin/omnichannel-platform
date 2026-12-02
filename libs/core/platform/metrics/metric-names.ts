@@ -94,6 +94,7 @@ export const MetricNames = {
   // A job whose row (an export, a report) is not there for its own store when the job runs: the row was deleted, or a context that
   // hides it from its own store hid it (RLS phase 5). By `job`
   WORKER_JOB_SUBJECT_MISSING: 'worker_job_subject_missing_total',
+  WORKER_JOB_LOCK_TIMEOUT: 'worker_job_lock_timeout_total',
 
   // A file of an export (personal data) that the bucket refused to delete, by `stage` (ExportDiscardStages). The row keeps the key
   // until a sweep deletes it
