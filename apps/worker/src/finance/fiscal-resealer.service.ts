@@ -2,9 +2,9 @@
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
-import { JobContext } from '@platform/core/database'
+import { JobContext, PrismaService } from '@platform/core/database'
 import { FiscalLimits } from '@platform/core/domain'
-import { FiscalResealService } from '@platform/fiscal/runtime'
+import { type FiscalResealReport, FiscalResealService } from '@platform/fiscal/runtime'
 
 // The nightly step of a rotation of CREDENTIALS_ENCRYPTION_KEY (Step 7.3-S11b): while the deployment holds a previous key, the fiscal
 // values of the organization that open only with it are sealed again with the current one. Without a previous key it does nothing and reads
@@ -14,21 +14,63 @@ import { FiscalResealService } from '@platform/fiscal/runtime'
 export class FiscalResealer {
   constructor(
     private readonly reseal: FiscalResealService,
+    private readonly prisma: PrismaService,
     private readonly jobContext: JobContext,
     private readonly logger: PinoLogger
   ) {
     this.logger.setContext(FiscalResealer.name)
   }
 
+  // For the nightly jobs of the sealed values, which visit EVERY organization: one with no books is never visited by the check of the books,
+  // which calls `reconcile`, and yet can hold issuer credentials and customer tax data. One with books is left to that check, so that its
+  // fiscal values are swept once a night.
+  async reconcileWithoutBooks(organizationId: string): Promise<void> {
+    if (await this.hasBooks(organizationId)) return
+    await this.reconcile(organizationId)
+  }
+
+  // The same from the sweep of the binding, whose job does not ask again for a value it could not bind: one error line, and tomorrow's run
+  // tries the rest. A failure that is not of a value (the database) still rejects the job.
+  async bindWithoutBooks(organizationId: string): Promise<void> {
+    if (await this.hasBooks(organizationId)) return
+    const report = await this.run(organizationId)
+    if (countOf(report.failed) > 0 || report.truncated) {
+      this.logger.error(
+        { organizationId, failed: report.failed, truncated: report.truncated },
+        'fiscal values are still not bound to their rows (see the counts by code)'
+      )
+    }
+  }
+
   async reconcile(organizationId: string): Promise<void> {
+    const failed = countOf((await this.run(organizationId)).failed)
+    // A mask that cannot be calculated is in the log and the report, never a failed job: it would fail every night and nothing retries can fix
+    if (failed > 0) {
+      throw new Error(
+        `${failed} fiscal values were not sealed again or masked (see the log by code)`
+      )
+    }
+  }
+
+  private async hasBooks(organizationId: string): Promise<boolean> {
+    const settings = await this.jobContext.inOrganization(organizationId, () =>
+      this.prisma.client.financeSettings.findUnique({
+        where: { organizationId },
+        select: { organizationId: true }
+      })
+    )
+    return settings !== null
+  }
+
+  private async run(organizationId: string): Promise<FiscalResealReport> {
     const report = await this.reseal.run(organizationId, work =>
       this.jobContext.inOrganization(organizationId, work, {
         maxWait: FiscalLimits.CONTEXT_MAX_WAIT_MS,
         timeout: FiscalLimits.CONTEXT_TIMEOUT_MS
       })
     )
-    const failed = Object.values(report.failed).reduce((sum, n) => sum + n, 0)
-    const maskFailed = Object.values(report.maskFailed).reduce((sum, n) => sum + n, 0)
+    const failed = countOf(report.failed)
+    const maskFailed = countOf(report.maskFailed)
     if (maskFailed > 0 || report.truncated) {
       this.logger.warn(
         { organizationId, maskFailed: report.maskFailed, truncated: report.truncated },
@@ -41,11 +83,9 @@ export class FiscalResealer {
         'the fiscal values were checked for the previous key and the masks'
       )
     }
-    // A mask that cannot be calculated is in the log and the report, never a failed job: it would fail every night and nothing retries can fix
-    if (failed > 0) {
-      throw new Error(
-        `${failed} fiscal values were not sealed again or masked (see the log by code)`
-      )
-    }
+    return report
   }
 }
+
+const countOf = (byCode: Record<string, number>): number =>
+  Object.values(byCode).reduce((sum, n) => sum + n, 0)

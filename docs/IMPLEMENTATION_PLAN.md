@@ -3700,6 +3700,10 @@ Added by the owner on 2026-11-21: the numbers of Milestone 7 follow the order th
   `pnpm sealed:sweep`).** `FiscalResealService` runs only inside `RECONCILE_FINANCE`, queued for organizations with books, and an organization without
   books can hold issuer credentials and customer tax data. Neither the 05:15 UTC binding nor the 04:45 UTC re-seal calls it. To close: both call it for
   every organization.
+  - [x] Done (branch `fix/fiscal-sweep-every-organization`): `RESEAL_CREDENTIALS` and, with no previous key, `BIND_SEALED_VALUES` call the fiscal
+    re-seal for an organization with no books; one with books stays with its check of the books, so each is swept once a night. No new queue,
+    job or schedule. **Left, owner 7.3:** the caps of the fiscal re-seal (next lines); an organization that sets up its books between 04:30 and
+    04:45 UTC waits for the next night; the seller index (`SELLER_INDEX_SWEEP`) is not part of this.
 - Limits of `pnpm sealed:sweep` (open, owner 7.3): (a) with a previous key it trusts the fingerprint that the start check keeps in Redis, so a Redis
   that was emptied and filled again by a process with a wrong key would pass; (b) through a pooler that refuses the `options` startup parameter it does
   not start; (c) it does not run the blind index of the sellers (reasons in the runbook); (d) its exit 0 checks the format and the failures of its run,

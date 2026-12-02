@@ -29,6 +29,9 @@ describe('HeavyProcessingProcessor', () => {
   const reconcilePaidOrders = jest.fn().mockResolvedValue(undefined)
   const reconcileFiscal = jest.fn().mockResolvedValue(undefined)
   const resealFiscal = jest.fn().mockResolvedValue(undefined)
+  const resealFiscalWithoutBooks = jest.fn().mockResolvedValue(undefined)
+  const bindFiscalWithoutBooks = jest.fn().mockResolvedValue(undefined)
+  const rotating = { previousKey: false }
   const resealCredentials = jest.fn().mockResolvedValue(undefined)
   const bindSealed = jest.fn().mockResolvedValue(undefined)
   const indexSellers = jest.fn().mockResolvedValue(undefined)
@@ -65,7 +68,11 @@ describe('HeavyProcessingProcessor', () => {
     { reconcile: reconcilePaidOrders } as never, // the check of the orders paid with no entry: what it is handed is what is tested
     { check: checkChain } as never, // the weekly check of the chain: what it is handed is what is tested
     { reconcile: reconcileFiscal } as never, // the daily check of the fiscal documents: what it is handed is what is tested
-    { reconcile: resealFiscal } as never, // the re-seal of a rotation of the key: what it is handed is what is tested
+    {
+      reconcile: resealFiscal,
+      reconcileWithoutBooks: resealFiscalWithoutBooks,
+      bindWithoutBooks: bindFiscalWithoutBooks
+    } as never, // the re-seal of a rotation of the key: what it is handed is what is tested
     { submit: submitFiscal, warnRejectionDeadlines: warnRejections } as never, // the fiscal documents: what it is handed is what is tested
     {
       report: reportContingency,
@@ -74,7 +81,13 @@ describe('HeavyProcessingProcessor', () => {
       probe: probeContingency
     } as never, // the contingency of the issuer: what it is handed is what is tested
     { process: processBatch } as never, // the lots of a reported contingency: what it is handed is what is tested
-    { reconcile: resealCredentials, bind: bindSealed } as never, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
+    {
+      reconcile: resealCredentials,
+      bind: bindSealed,
+      get enabled() {
+        return rotating.previousKey
+      }
+    } as never, // the re-seal of the sealed credentials of a rotation of the key: what it is handed is what is tested
     { reconcile: indexSellers } as never // the blind index of the sellers of the purchases from an excluded subject: what it is handed is what is tested
   )
 
@@ -287,10 +300,24 @@ describe('HeavyProcessingProcessor', () => {
         opts: { attempts: 3 }
       } as unknown as ProcessorJob)
 
-    it('hands the organization to the re-seal of the credentials, nothing else', async () => {
+    it('hands the organization to the re-seal of the credentials and of the fiscal values with no books', async () => {
       resealCredentials.mockClear()
+      resealFiscalWithoutBooks.mockClear()
       await reseal({ organizationId: ORG_ID })
       expect(resealCredentials).toHaveBeenCalledWith(ORG_ID)
+      expect(resealFiscalWithoutBooks).toHaveBeenCalledWith(ORG_ID)
+      expect(resealFiscal).not.toHaveBeenCalledWith(ORG_ID)
+    })
+
+    it('sweeps the fiscal values although the credentials failed, and rejects with both failures', async () => {
+      resealFiscalWithoutBooks.mockClear()
+      resealCredentials.mockRejectedValueOnce(new Error('credentials'))
+      await expect(reseal({ organizationId: ORG_ID })).rejects.toThrow('credentials')
+      expect(resealFiscalWithoutBooks).toHaveBeenCalledWith(ORG_ID)
+
+      resealCredentials.mockRejectedValueOnce(new Error('credentials'))
+      resealFiscalWithoutBooks.mockRejectedValueOnce(new Error('fiscal'))
+      await expect(reseal({ organizationId: ORG_ID })).rejects.toBeInstanceOf(AggregateError)
     })
 
     it('lets the failure of the re-seal reach the queue, so that it is tried again', async () => {
@@ -318,7 +345,21 @@ describe('HeavyProcessingProcessor', () => {
         opts: { attempts: 3 }
       } as unknown as ProcessorJob)
 
-    it('hands the organization to the binding of the sealed values, nothing else', async () => {
+    it.each([
+      [false, 1],
+      [true, 0]
+    ])(
+      'with a previous key %s, binds the fiscal values with no books %i times: the re-seal of the night has them otherwise',
+      async (previousKey, times) => {
+        rotating.previousKey = previousKey
+        bindFiscalWithoutBooks.mockClear()
+        await bind({ organizationId: ORG_ID })
+        expect(bindFiscalWithoutBooks).toHaveBeenCalledTimes(times)
+        rotating.previousKey = false
+      }
+    )
+
+    it('hands the organization to the binding of the sealed values', async () => {
       bindSealed.mockClear()
       await bind({ organizationId: ORG_ID })
       expect(bindSealed).toHaveBeenCalledWith(ORG_ID)

@@ -385,9 +385,26 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
         throw new JobRejectedError('the re-seal job does not fit its schema')
       }
       // An organization deleted after the job was queued has nothing left to seal: the job is done, not retried
-      await this.skipIfGone(job, () =>
-        this.credentialsResealer.reconcile(reseal.data.organizationId)
-      )
+      // The credentials and the fiscal values of an organization with no books: neither hides the other, and the first failure rejects the job
+      const failures: Error[] = []
+      for (const step of [
+        () => this.credentialsResealer.reconcile(reseal.data.organizationId),
+        () => this.fiscalResealer.reconcileWithoutBooks(reseal.data.organizationId)
+      ]) {
+        try {
+          await this.skipIfGone(job, step)
+        } catch (error) {
+          failures.push(error instanceof Error ? error : new Error(String(error)))
+        }
+      }
+      const [only] = failures
+      if (only !== undefined && failures.length === 1) throw only
+      if (failures.length > 1) {
+        throw new AggregateError(
+          failures,
+          'the re-seal of the credentials and of the fiscal values failed'
+        )
+      }
       return
     }
     if (job.name === JobNames.BIND_SEALED_VALUES) {
@@ -397,6 +414,12 @@ export class HeavyProcessingProcessor extends BaseProcessor<HeavyJob> {
       }
       // An organization deleted after the job was queued has nothing left to bind: the job is done, not retried
       await this.skipIfGone(job, () => this.credentialsResealer.bind(bind.data.organizationId))
+      // With a previous key held the re-seal of 04:45 already swept the fiscal values (and bound them): once a night
+      if (!this.credentialsResealer.enabled) {
+        await this.skipIfGone(job, () =>
+          this.fiscalResealer.bindWithoutBooks(bind.data.organizationId)
+        )
+      }
       return
     }
     if (job.name === JobNames.SELLER_INDEX_SWEEP) {
