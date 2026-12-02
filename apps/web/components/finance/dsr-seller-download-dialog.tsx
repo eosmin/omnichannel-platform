@@ -36,11 +36,16 @@ export function DsrSellerDownloadDialog({
   const [file, setFile] = useState<DsrSellerExportDownloadView | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const ready = useRef<HTMLDivElement>(null)
+  const waiting = useRef<HTMLDivElement>(null)
+  // The ask in flight: leaving stops waiting for it, so that no password arrives for a screen that is gone. The api may already have
+  // done it (and written it down in the audit log): asking again is safe, it gives the same password
+  const running = useRef<AbortController | null>(null)
 
   // Leaving the page (or the back button finding it again) never shows the password a second time; closing the dialog unmounts this
   // component, and the state goes with it
   useEffect(() => {
     const leave = (): void => {
+      running.current?.abort()
       setFile(null)
       setRefusal(null)
       // A reset in flight detaches the callbacks that release the guard: it is released here too, or the form comes back stuck
@@ -50,6 +55,7 @@ export function DsrSellerDownloadDialog({
     window.addEventListener('pagehide', leave)
     return () => {
       window.removeEventListener('pagehide', leave)
+      running.current?.abort()
       reset()
     }
   }, [reset, guard])
@@ -62,26 +68,34 @@ export function DsrSellerDownloadDialog({
   const submit = (): void => {
     if (!guard.enter()) return
     setRefusal(null)
-    ask.mutate(requestId, {
-      onSuccess: answer => setFile(answer),
-      onError: error => setRefusal(errorText(error, { allOf: true })),
-      onSettled: () => {
-        guard.leave()
-        // The answer lives in the state now: the mutation keeps nothing of it
-        reset()
+    const controller = new AbortController()
+    running.current = controller
+    // The pressed button turns off while it waits: the focus stays in the dialog, and not on a button (a second or held Enter would press it)
+    waiting.current?.focus()
+    ask.mutate(
+      { requestId, signal: controller.signal },
+      {
+        onSuccess: answer => setFile(answer),
+        onError: error => setRefusal(errorText(error, { allOf: true })),
+        onSettled: () => {
+          guard.leave()
+          // The answer lives in the state now: the mutation keeps nothing of it
+          reset()
+        }
       }
-    })
+    )
   }
 
+  // The dialog can always be left: an api that never answers must not hold the person in it
   return (
-    <Dialog open onOpenChange={next => (next || !ask.isPending ? onOpenChange(next) : undefined)}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
           <DialogDescription>{t('description', { day })}</DialogDescription>
         </DialogHeader>
         {file === null ? (
-          <div className="flex flex-col gap-3">
+          <div ref={waiting} tabIndex={-1} className="flex flex-col gap-3 outline-none">
             <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
               <li>{t('effects.audit')}</li>
               <li>{t('effects.password')}</li>
@@ -92,12 +106,7 @@ export function DsrSellerDownloadDialog({
               </p>
             )}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={ask.isPending}
-                onClick={() => onOpenChange(false)}
-              >
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {t('cancel')}
               </Button>
               <Button type="button" disabled={ask.isPending} busy={ask.isPending} onClick={submit}>

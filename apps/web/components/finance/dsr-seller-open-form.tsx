@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { type FormEvent, type ReactElement, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type ReactElement, useEffect, useId, useRef, useState } from 'react'
 
 import { ApiError } from '@platform/api-client'
 import { createDsrSellerRequestSchema, DsrSellerLimits } from '@platform/core/domain'
@@ -38,6 +38,7 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
   const t = useTranslations('finance.dsrSeller.open')
   const errorText = useErrorText()
   const guard = useSubmitGuard()
+  const countId = useId()
   const creating = useCreateDsrSellerRequest(storeId)
   // The kinds of document the purchases keep, by the list of the store's fiscal provider: the index finds a seller by that code, so it is chosen,
   // not typed (a code of another list finds nobody). Without the list (no permission to read it, no issuer) it is typed, as before.
@@ -92,6 +93,8 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
         if (key === 'identityProof') found[FIELDS.PROOF] = true
       }
       setProblems(found)
+      // What the api said of the last send is not about this one
+      setRefusal(null)
       focus(found[FIELDS.TYPE] ? FIELDS.TYPE : found[FIELDS.NUMBER] ? FIELDS.NUMBER : FIELDS.PROOF)
       return
     }
@@ -195,9 +198,10 @@ export function DsrSellerOpenForm({ storeId }: { storeId: string }): ReactElemen
               })
             : null
         }
+        alsoDescribedBy={countId}
         onChange={setIdentityProof}
       />
-      <p className="text-muted-foreground text-sm">
+      <p id={countId} className="text-muted-foreground text-sm">
         {t('identityProof.count', {
           count: identityProof.length,
           max: DsrSellerLimits.IDENTITY_PROOF_MAX_LENGTH
