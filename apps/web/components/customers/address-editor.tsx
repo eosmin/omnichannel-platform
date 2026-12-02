@@ -71,7 +71,7 @@ function AddressForm({
           />
         </div>
       ))}
-      <Label className="gap-2">
+      <Label className="gap-2 pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={values.isDefault}

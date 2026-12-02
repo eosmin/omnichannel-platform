@@ -607,7 +607,7 @@ export default function ImportMapperPanel(): ReactElement {
             </select>
           </div>
         </div>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={form.hasHeader}

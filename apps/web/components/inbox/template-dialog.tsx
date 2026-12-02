@@ -164,7 +164,7 @@ function TemplateForm({
           return (
             <label
               key={key}
-              className="has-[:checked]:border-ring flex cursor-pointer flex-col gap-1 rounded-md border p-2 text-sm"
+              className="has-[:checked]:border-ring flex cursor-pointer flex-col gap-1 rounded-md border p-2 text-sm pointer-coarse:min-h-11"
             >
               <span className="flex items-center gap-2">
                 <input

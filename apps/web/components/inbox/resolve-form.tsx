@@ -128,7 +128,7 @@ export function ResolveForm({
       }}
     >
       <fieldset disabled={resolve.isPending} className="flex flex-col gap-2">
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={wantsClosing && canSendClosing}

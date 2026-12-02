@@ -140,7 +140,7 @@ export function WebhookDialog({
               const all = chosen.length === group.events.length
               return (
                 <div key={group.group} className="flex flex-col gap-1.5 rounded-md border p-3">
-                  <label className="flex items-center gap-2 text-sm font-medium">
+                  <label className="flex items-center gap-2 text-sm font-medium pointer-coarse:min-h-11">
                     <input
                       type="checkbox"
                       checked={all}
@@ -159,7 +159,7 @@ export function WebhookDialog({
                   <ul className="grid grid-cols-1 gap-1 pl-6 sm:grid-cols-2">
                     {group.events.map(event => (
                       <li key={event}>
-                        <label className="flex items-center gap-2 text-sm">
+                        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
                           <input
                             type="checkbox"
                             checked={draft.events.includes(event)}

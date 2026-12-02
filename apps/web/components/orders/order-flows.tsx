@@ -318,7 +318,7 @@ function FlowDialog({
     )
   } else if (flow === OrderFlows.RETURN) {
     body = mayRestock ? (
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           className="mt-0.5 size-4 accent-current pointer-coarse:size-5"
@@ -357,7 +357,7 @@ function FlowDialog({
         </DialogHeader>
         {body}
         {showNotify ? (
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="checkbox"
               className="mt-0.5 size-4 accent-current pointer-coarse:size-5"

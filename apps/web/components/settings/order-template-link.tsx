@@ -55,7 +55,7 @@ export function OrderTemplateLink({
   return (
     <fieldset className="flex flex-col gap-3 rounded-lg border p-4">
       <legend className="px-1 text-sm font-medium">{t('legend')}</legend>
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={link !== null}

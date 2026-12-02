@@ -104,7 +104,7 @@ function InventoryForm({ saved: loaded }: { saved: InventorySettingsView }): Rea
 
       <fieldset className="flex flex-col gap-3 rounded-lg border p-4">
         <legend className="px-1 text-sm font-medium">{t('negative.legend')}</legend>
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={draft.allowNegativeStock}
@@ -130,7 +130,7 @@ function InventoryForm({ saved: loaded }: { saved: InventorySettingsView }): Rea
 
       <fieldset className="flex flex-col gap-2 rounded-lg border p-4">
         <legend className="px-1 text-sm font-medium">{t('split.legend')}</legend>
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={draft.allowSplitFulfillment}

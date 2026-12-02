@@ -214,7 +214,10 @@ export function DsrDecisionForm({
 
       {needsConfirm ? (
         <div className="flex flex-col gap-1">
-          <label htmlFor={confirmId} className="flex items-start gap-2 text-sm">
+          <label
+            htmlFor={confirmId}
+            className="flex items-start gap-2 text-sm pointer-coarse:min-h-11"
+          >
             <input
               id={confirmId}
               type="checkbox"

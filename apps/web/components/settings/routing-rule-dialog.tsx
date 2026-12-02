@@ -121,7 +121,7 @@ export function RuleDialog({
               required
             />
           </div>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="checkbox"
               checked={draft.enabled}
@@ -139,7 +139,7 @@ export function RuleDialog({
               {channelOptions.map(channel => (
                 <label
                   key={channel.id}
-                  className="flex max-w-full items-center gap-1.5 text-sm [overflow-wrap:anywhere]"
+                  className="flex max-w-full items-center gap-1.5 text-sm [overflow-wrap:anywhere] pointer-coarse:min-h-11"
                 >
                   <input
                     className="shrink-0"
@@ -170,7 +170,7 @@ export function RuleDialog({
                 tags.map(tag => (
                   <label
                     key={tag.id}
-                    className="flex max-w-full items-center gap-1.5 text-sm [overflow-wrap:anywhere]"
+                    className="flex max-w-full items-center gap-1.5 text-sm [overflow-wrap:anywhere] pointer-coarse:min-h-11"
                   >
                     <input
                       className="shrink-0"
@@ -195,7 +195,7 @@ export function RuleDialog({
               />
               <p className="text-muted-foreground text-xs">{t('keywordsHint')}</p>
             </div>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
               <input
                 type="checkbox"
                 checked={draft.outsideBusinessHours}
@@ -247,7 +247,7 @@ export function RuleDialog({
               ].map(person => (
                 <label
                   key={person.id}
-                  className="flex max-w-full items-center gap-1.5 text-sm [overflow-wrap:anywhere]"
+                  className="flex max-w-full items-center gap-1.5 text-sm [overflow-wrap:anywhere] pointer-coarse:min-h-11"
                 >
                   <input
                     type={

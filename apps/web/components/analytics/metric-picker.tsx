@@ -53,7 +53,11 @@ export function MetricPicker({
         {ReportMetrics.map(metric => {
           const id = `${idPrefix}-${metric}`
           return (
-            <label key={metric} htmlFor={id} className="flex items-center gap-2 text-sm">
+            <label
+              key={metric}
+              htmlFor={id}
+              className="flex items-center gap-2 text-sm pointer-coarse:min-h-11"
+            >
               <input
                 id={id}
                 type="checkbox"

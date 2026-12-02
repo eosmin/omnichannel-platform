@@ -132,7 +132,7 @@ function BehaviorForm({ saved: loaded }: { saved: InboxSettingsView }): ReactEle
 
       <fieldset className="flex flex-col gap-2 rounded-lg border p-4">
         <legend className="px-1 text-sm font-medium">{t('resolve.legend')}</legend>
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="radio"
             name={`${idPrefix}-resolve`}
@@ -148,7 +148,7 @@ function BehaviorForm({ saved: loaded }: { saved: InboxSettingsView }): ReactEle
             </span>
           </span>
         </label>
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="radio"
             name={`${idPrefix}-resolve`}
@@ -164,7 +164,7 @@ function BehaviorForm({ saved: loaded }: { saved: InboxSettingsView }): ReactEle
             </span>
           </span>
         </label>
-        <label className="mt-2 flex items-center gap-2 text-sm">
+        <label className="mt-2 flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={draft.sendClosingMessage}
@@ -206,7 +206,7 @@ function BehaviorForm({ saved: loaded }: { saved: InboxSettingsView }): ReactEle
       <fieldset className="flex flex-col gap-2 rounded-lg border p-4">
         <legend className="px-1 text-sm font-medium">{t('reopen.legend')}</legend>
         <p className="text-muted-foreground text-xs">{t('reopen.hint')}</p>
-        <label className="flex items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={draft.reopenLimited}
@@ -306,7 +306,7 @@ function ReceiptsForm({ saved: loaded }: { saved: PreferencesView }): ReactEleme
       aria-label={t('label')}
     >
       <h2 className="text-sm font-medium">{t('title')}</h2>
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={value}
@@ -367,7 +367,7 @@ function AssignOnReplyForm({ saved: loaded }: { saved: PreferencesView }): React
       aria-label={t('label')}
     >
       <h2 className="text-sm font-medium">{t('title')}</h2>
-      <label className="flex items-start gap-2 text-sm">
+      <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"
           checked={value}

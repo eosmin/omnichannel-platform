@@ -137,7 +137,10 @@ function WidgetBody({
             disabled={!canEdit || savePreChat.isPending}
             onChange={event => savePreChat.mutate(event.target.checked)}
           />
-          <Label htmlFor={`prechat-${connectionId}`} className="text-sm font-semibold">
+          <Label
+            htmlFor={`prechat-${connectionId}`}
+            className="text-sm font-semibold pointer-coarse:min-h-11"
+          >
             {t('preChat.label')}
           </Label>
         </div>

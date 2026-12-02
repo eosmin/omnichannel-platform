@@ -207,7 +207,7 @@ export function ProductForm({
         />
       </div>
       <div className="flex flex-col gap-2 text-sm">
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={values.trackInventory}
@@ -216,7 +216,7 @@ export function ProductForm({
           />
           {t('form.trackInventory')}
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={values.freeShipping}
@@ -225,7 +225,7 @@ export function ProductForm({
           />
           {t('form.freeShipping')}
         </label>
-        <label className="flex items-center gap-2">
+        <label className="flex items-center gap-2 pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={values.active}

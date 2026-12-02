@@ -233,7 +233,7 @@ export function OrderTemplateEditor({
       <fieldset className="flex flex-col gap-3 rounded-lg border p-4">
         <legend className="px-1 text-sm font-medium">{t('sending.legend')}</legend>
         {showsAutoSend(kind) ? (
-          <label className="flex items-start gap-2 text-sm">
+          <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
             <input
               type="checkbox"
               checked={draft.autoSend}
@@ -262,7 +262,7 @@ export function OrderTemplateEditor({
             <span>{t('warnings.autoSendNeedsScheduledDate')}</span>
           </p>
         ) : null}
-        <label className="flex items-start gap-2 text-sm">
+        <label className="flex items-start gap-2 text-sm pointer-coarse:min-h-11">
           <input
             type="checkbox"
             checked={draft.attachSummary}

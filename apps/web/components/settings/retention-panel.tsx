@@ -132,7 +132,7 @@ export function RetentionPanel({ saved }: { saved: RetentionView }): ReactElemen
               })}
             </span>
           </p>
-          <label className="flex items-start gap-2">
+          <label className="flex items-start gap-2 pointer-coarse:min-h-11">
             <input
               type="checkbox"
               className="mt-0.5"
