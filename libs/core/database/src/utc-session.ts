@@ -32,3 +32,13 @@ export function sessionZoneProblem(
     `option of the connection (a "options=-c TimeZone=..." parameter of the URL, a PGTZ or PGOPTIONS variable) or of PgBouncer.`
   )
 }
+
+// The columns of time have no zone and are written in UTC, and the database service refuses to start on a session in another one. The roles get
+// UTC from a migration (20270328130000) that the database a command is run against may not have yet: a command sets it on its own sessions.
+// Through a pooler that refuses the `options` startup parameter the command does not start: give it the URL of Postgres itself.
+export function utcSessionUrl(databaseUrl: string): string {
+  const url = new URL(databaseUrl)
+  const given = url.searchParams.get('options')
+  url.searchParams.set('options', [given, '-c TimeZone=UTC'].filter(Boolean).join(' '))
+  return url.toString()
+}

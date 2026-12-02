@@ -123,9 +123,15 @@ export class AuditService implements OnModuleDestroy {
     this.pending.add(write)
   }
 
+  // Waits for the writes in flight. A caller that logs many entries outside a request (a command) waits between them, so that the
+  // queue never reaches MAX_PENDING, past which an entry is refused
+  async drain(): Promise<void> {
+    await Promise.allSettled(this.pending)
+  }
+
   // A shutdown waits for the writes in flight (graceful stop of the process)
   async onModuleDestroy(): Promise<void> {
-    await Promise.allSettled(this.pending)
+    await this.drain()
   }
 
   // Inside the tenant transaction of a request whose context already holds the store of the entry (or an entry with no store)

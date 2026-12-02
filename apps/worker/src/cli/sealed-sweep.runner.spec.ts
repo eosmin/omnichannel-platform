@@ -1,0 +1,175 @@
+import type { SweepArgs } from './sealed-sweep.args'
+import { runSealedSweep, type SweepPass, type SweepPorts } from './sealed-sweep.runner'
+
+const pass = (over: Partial<SweepPass> = {}): SweepPass => ({
+  scanned: 1,
+  resealed: 0,
+  masked: 0,
+  conflicts: 0,
+  failed: {},
+  truncated: false,
+  ...over
+})
+
+const APPLY: SweepArgs = { organizations: 'all', apply: true, rotate: false }
+
+interface Fake extends SweepPorts {
+  lines: string[]
+  calls: string[]
+}
+
+function ports(over: Partial<SweepPorts> = {}): Fake {
+  const lines: string[] = []
+  const calls: string[] = []
+  return {
+    lines,
+    calls,
+    switchOn: true,
+    previousKey: false,
+    organizationPages: () => [['org-a'], ['org-b']],
+    organizationExists: () => Promise.resolve(true),
+    credentials: (organizationId, rotate) => {
+      calls.push(`credentials:${organizationId}:${String(rotate)}`)
+      return Promise.resolve(pass())
+    },
+    fiscal: organizationId => {
+      calls.push(`fiscal:${organizationId}`)
+      return Promise.resolve(pass())
+    },
+    verdict: () => {
+      calls.push('verdict')
+      return Promise.resolve(0)
+    },
+    write: line => lines.push(line),
+    ...over
+  }
+}
+
+describe('The run of the sealed sweep', () => {
+  it('sweeps the credentials and the fiscal values of every organization of every page, then asks for the verdict', async () => {
+    const p = ports()
+
+    expect(await runSealedSweep(APPLY, p)).toBe(0)
+
+    expect(p.calls).toEqual([
+      'credentials:org-a:false',
+      'fiscal:org-a',
+      'credentials:org-b:false',
+      'fiscal:org-b',
+      'verdict'
+    ])
+  })
+
+  it('sweeps only the organizations it was given', async () => {
+    const p = ports()
+
+    await runSealedSweep({ ...APPLY, organizations: ['org-b'] }, p)
+
+    expect(p.calls).toEqual(['credentials:org-b:false', 'fiscal:org-b', 'verdict'])
+  })
+
+  it('writes nothing in a dry run: only the verdict is asked for, even with the switch off', async () => {
+    const p = ports({ switchOn: false, verdict: () => Promise.resolve(1) })
+
+    expect(await runSealedSweep({ ...APPLY, apply: false }, p)).toBe(1)
+
+    expect(p.calls).toEqual([])
+  })
+
+  it('refuses to apply with the switch off, and says which one', async () => {
+    const p = ports({ switchOn: false })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(2)
+
+    expect(p.calls).toEqual([])
+    expect(p.lines.join('\n')).toContain('SEALED_BINDING_ENABLED')
+  })
+
+  it('refuses a rotation without a previous key', async () => {
+    const p = ports()
+
+    expect(await runSealedSweep({ ...APPLY, rotate: true }, p)).toBe(2)
+
+    expect(p.calls).toEqual([])
+    expect(p.lines.join('\n')).toContain('CREDENTIALS_ENCRYPTION_KEY_PREVIOUS')
+  })
+
+  it('asks the credentials for a rotation when told to', async () => {
+    const p = ports({ previousKey: true })
+
+    await runSealedSweep({ organizations: ['org-a'], apply: true, rotate: true }, p)
+
+    expect(p.calls).toContain('credentials:org-a:true')
+  })
+
+  it('refuses an organization that does not exist before touching any', async () => {
+    const p = ports({ organizationExists: id => Promise.resolve(id !== 'nope') })
+
+    expect(await runSealedSweep({ ...APPLY, organizations: ['org-a', 'nope'] }, p)).toBe(2)
+
+    expect(p.calls).toEqual([])
+  })
+
+  it('goes on while a pass hit its cap and made progress', async () => {
+    const answers = [pass({ resealed: 5, truncated: true }), pass({ masked: 1, truncated: true })]
+    let asked = 0
+    const p = ports({
+      fiscal: () => {
+        asked += 1
+        return Promise.resolve(answers.shift() ?? pass({ resealed: 1 }))
+      }
+    })
+
+    expect(await runSealedSweep({ ...APPLY, organizations: ['org-a'] }, p)).toBe(0)
+
+    expect(asked).toBe(3)
+  })
+
+  it('stops a capped pass that makes no progress, and does not answer success even with a clean count', async () => {
+    let asked = 0
+    const p = ports({
+      credentials: () => {
+        asked += 1
+        if (asked > 5) throw new Error('the loop did not stop')
+        return Promise.resolve(pass({ truncated: true }))
+      }
+    })
+
+    expect(await runSealedSweep({ ...APPLY, organizations: ['org-a'] }, p)).toBe(1)
+
+    expect(asked).toBe(1)
+  })
+
+  it('answers 1 when a value could not be sealed, and names the code and not a value', async () => {
+    const p = ports({ credentials: () => Promise.resolve(pass({ failed: { key_mismatch: 2 } })) })
+
+    expect(await runSealedSweep({ ...APPLY, organizations: ['org-a'] }, p)).toBe(1)
+
+    expect(p.lines.join('\n')).toContain('key_mismatch')
+  })
+
+  it('answers 1 when a row changed meanwhile: the count of formats cannot see a value left under the previous key', async () => {
+    const p = ports({ fiscal: () => Promise.resolve(pass({ conflicts: 1 })) })
+
+    expect(await runSealedSweep({ ...APPLY, organizations: ['org-a'] }, p)).toBe(1)
+  })
+
+  it('takes the verdict over its own report: values left mean 1', async () => {
+    expect(await runSealedSweep(APPLY, ports({ verdict: () => Promise.resolve(1) }))).toBe(1)
+  })
+
+  it('goes on with the next organization after one fails, answers 2 and prints no message of the error', async () => {
+    const p = ports({
+      credentials: organizationId =>
+        organizationId === 'org-a'
+          ? Promise.reject(new TypeError('row (secret-value)'))
+          : Promise.resolve(pass())
+    })
+
+    expect(await runSealedSweep(APPLY, p)).toBe(2)
+
+    expect(p.calls).toContain('fiscal:org-b')
+    expect(p.lines.join('\n')).toContain('TypeError')
+    expect(p.lines.join('\n')).not.toContain('secret-value')
+  })
+})

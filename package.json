@@ -33,6 +33,7 @@
     "validate:env": "tsx scripts/validate-env-example.ts",
     "db:migrate": "prisma migrate deploy && tsx scripts/set-db-role-passwords.ts",
     "sealed:count-format1": "tsx scripts/count-sealed-format1.ts",
+    "sealed:sweep": "nx build worker && node dist/apps/worker/sealed-sweep.js",
     "vapid:generate": "tsx scripts/generate-vapid-keys.ts",
     "db:test:prepare": "tsx scripts/prepare-test-database.ts",
     "db:seed": "prisma db seed",
