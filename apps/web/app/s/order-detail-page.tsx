@@ -53,7 +53,7 @@ function BackLink(): ReactElement {
   return (
     <Link
       href={AppPaths.store.orders(storeId)}
-      className="inline-flex items-center gap-1 self-start text-sm underline-offset-2 hover:underline"
+      className="inline-flex items-center gap-1 self-start text-sm underline-offset-2 hover:underline pointer-coarse:min-h-11"
     >
       <ArrowLeft aria-hidden className="size-4" />
       {t('back')}
