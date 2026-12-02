@@ -28,8 +28,10 @@ export class StorageRefusedError extends Error {
   readonly $metadata: { httpStatusCode: number; requestId: string | undefined }
 
   constructor(code: unknown, status: number, requestId: unknown) {
-    const name = typeof code === 'string' && STORE_CODE.test(code) ? code : UNKNOWN_STORE_CODE
-    super(`the object storage refused the request (${name}, ${status})`)
+    // `Error` is the name of an error that could not be read, not a code of the store
+    const named = typeof code === 'string' && code !== 'Error' && STORE_CODE.test(code)
+    const name = named ? code : UNKNOWN_STORE_CODE
+    super(`the object storage answered with an error (${name}, ${status})`)
     this.name = name
     this.$metadata = {
       httpStatusCode: status,

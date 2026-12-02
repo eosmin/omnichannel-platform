@@ -109,7 +109,7 @@ describe.each([
       name: code,
       $metadata: { httpStatusCode: status, requestId: 'REQ1' }
     })
-    expect(error.message).toBe(`the object storage refused the request (${code}, ${status})`)
+    expect(error.message).toBe(`the object storage answered with an error (${code}, ${status})`)
     expect(error.cause).toBeUndefined()
     expect(everything(error)).not.toContain('MARK-')
   })
@@ -179,18 +179,62 @@ describe('what the status still decides', () => {
   })
 })
 
-// The SDK of today gives `$metadata` to every answer. Should one ever come with the hidden response only, it is still an answer of the
-// store and is reduced
-describe('an error that only holds the hidden response', () => {
-  it('is reduced too', async () => {
+// What the client does with an error, whatever raised it. Given by hand: under jest an error of Node itself is of another realm
+async function leaving(raw: Error): Promise<Error> {
+  let step: ((next: () => Promise<never>) => (args: unknown) => Promise<unknown>) | undefined
+  reduceRefusals({
+    middlewareStack: { add: (middleware: typeof step) => (step = middleware) }
+  } as unknown as S3Client)
+  return failure((step as NonNullable<typeof step>)(() => Promise.reject(raw))({}))
+}
+
+describe('what leaves the client', () => {
+  // The SDK of today gives `$metadata` to every answer; one with the hidden response only is still an answer
+  it('reduces an error that only holds the hidden response', async () => {
     const raw = Object.assign(new Error('MARK-MESSAGE'), { $response: { statusCode: 403 } })
-    let step: ((next: () => Promise<never>) => (args: unknown) => Promise<unknown>) | undefined
-    reduceRefusals({
-      middlewareStack: { add: (middleware: typeof step) => (step = middleware) }
-    } as unknown as S3Client)
-    const error = await failure((step as NonNullable<typeof step>)(() => Promise.reject(raw))({}))
+    const error = await leaving(raw)
     expect(error).toBeInstanceOf(StorageRefusedError)
     expect(everything(error)).not.toContain('MARK-')
+  })
+
+  // The status of the answer is on the error when the connection is lost while its body is read
+  it.each<[string, object, string]>([
+    [
+      'a connection reset',
+      { code: 'ECONNRESET', $metadata: { httpStatusCode: 403 } },
+      'ECONNRESET'
+    ],
+    ['a cut for silence', new StorageUnavailableError('IdleBody'), 'IdleBody'],
+    ['a time out', { name: 'TimeoutError', $metadata: { httpStatusCode: 403 } }, 'TimeoutError'],
+    ['a refused connection', { code: 'ECONNREFUSED' }, 'ECONNREFUSED'],
+    // Its `rawPacket` holds the bytes of the answer
+    ['an answer that is not HTTP', { code: 'HPE_INVALID_HEADER_TOKEN' }, 'HPE_INVALID_HEADER_TOKEN']
+  ])('says the storage is not available for %s', async (_name, fields, reason) => {
+    const raw =
+      fields instanceof Error
+        ? Object.assign(fields, { $metadata: { httpStatusCode: 403 }, extra: 'MARK-EXTRA' })
+        : Object.assign(new Error('MARK-HOST:9000'), { rawPacket: 'MARK-PACKET' }, fields)
+    const error = await leaving(raw)
+    expect(error).toBeInstanceOf(StorageUnavailableError)
+    expect((error as StorageUnavailableError).reason).toBe(reason)
+    expect(everything(error)).not.toContain('MARK-')
+  })
+
+  it('leaves an abort and an error of its own code as they are', async () => {
+    const abort = Object.assign(new Error('aborted'), { name: 'AbortError' })
+    expect(await leaving(abort)).toBe(abort)
+  })
+
+  it.each<[unknown, number]>([
+    ['Error', 200],
+    ['Unknown', 503]
+  ])('does not call a refusal what is not one (%s, %i)', async (name, status) => {
+    const error = await leaving(
+      Object.assign(new Error('x'), { name, $metadata: { httpStatusCode: status } })
+    )
+    expect(error.message).toBe(
+      `the object storage answered with an error (${name === 'Error' ? 'StorageRefused' : String(name)}, ${status})`
+    )
   })
 })
 
