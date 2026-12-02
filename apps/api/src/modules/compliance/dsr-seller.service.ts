@@ -36,7 +36,6 @@ import {
   errorName,
   HttpStatusCodes,
   PlatformException,
-  resourceConflict,
   resourceNotFound
 } from '@platform/core/errors'
 import { sellerIndexPendingWhere } from '@platform/fiscal/runtime'
@@ -165,6 +164,14 @@ function notReviewable(status: string): PlatformException {
   )
 }
 
+// Its own code, not a conflict "kind": the web says the code in words, and the person learns why asking again changes nothing
+const requestAlreadyOpen = (): PlatformException =>
+  new PlatformException(
+    ErrorCodes.DSR_SELLER_REQUEST_OPEN,
+    'a request for this seller is already open',
+    HttpStatusCodes.CONFLICT
+  )
+
 // The requests for the data of the seller of a purchase from an excluded subject (Step 7.2, DSR-seller PR 2a). A request belongs to the
 // ORGANIZATION (no store): the organization is the guard's, never the body's; every query names it. The person who opens it is not the one who
 // approves it. The seller's number reaches this service in the body of one call, is hashed and dropped: it is never stored, logged or audited.
@@ -237,9 +244,7 @@ export class DsrSellerService {
           select: { id: true }
         })
         if (open !== null) {
-          throw resourceConflict('a request for this seller is already open', {
-            conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
-          })
+          throw requestAlreadyOpen()
         }
         const gaps = await tx.excludedSubjectSellerIndexMark.count({
           where: { organizationId, settledAt: { not: null }, settledKeyId: this.indexKey.id }
@@ -274,9 +279,7 @@ export class DsrSellerService {
     ).catch((error: unknown) => {
       // The lock above makes this rare (two keys at once); when it happens it is the same answer as the open request
       if (isUniqueViolationOf(error, DsrSellerIndexNames.OPEN_REQUEST_OF_SELLER)) {
-        throw resourceConflict('a request for this seller is already open', {
-          conflict: ErrorCodes.DSR_SELLER_REQUEST_OPEN
-        })
+        throw requestAlreadyOpen()
       }
       throw error
     })
