@@ -242,16 +242,16 @@ test.describe('the cookie banner on a phone', () => {
     await page.goto(AppPaths.login)
     await expect(banner(page)).toBeVisible()
     const submit = page.getByRole('button', { name: en.login.submit })
+    // The case is only worth something while the banner covers the button as the page opens
+    const covered = async (): Promise<boolean | null> => {
+      const button = await submit.boundingBox()
+      const cover = await banner(page).boundingBox()
+      return button === null || cover === null ? null : button.y + button.height > cover.y
+    }
+    await expect.poll(covered).toBe(true)
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-    await expect
-      .poll(async () => {
-        const button = await submit.boundingBox()
-        const cover = await banner(page).boundingBox()
-        return button !== null && cover !== null && button.y >= 0
-          ? button.y + button.height <= cover.y
-          : false
-      })
-      .toBe(true)
+    await expect.poll(covered).toBe(false)
+    expect((await submit.boundingBox())?.y).toBeGreaterThanOrEqual(0)
 
     await banner(page).getByRole('button', { name: t.reject }).click()
     await expect(banner(page)).toBeHidden()

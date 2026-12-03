@@ -96,16 +96,28 @@ describe('the dialog that hands over the file of a seller request and its passwo
   it('shows the whole password in a box that wraps, with a button that copies it', async () => {
     const writeText = jest.fn(() => Promise.resolve())
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const logs = (['log', 'warn', 'error', 'info', 'debug'] as const).map(level =>
+      jest.spyOn(console, level)
+    )
     mockDownload.mockResolvedValue(answer)
     renderDialog()
     ask()
     const box = await screen.findByTestId('dsr-seller-password')
+    // The clipboard is the person's: nothing goes there until they press the button
+    expect(writeText).not.toHaveBeenCalled()
     expect(box.tagName).toBe('TEXTAREA')
     expect(box.className).toContain('break-all')
     expect(box.hasAttribute('readonly')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: /^copy/ }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(PASSWORD))
     expect(await screen.findByRole('button', { name: /^copied/ })).toBeTruthy()
+    expect(writeText).toHaveBeenCalledTimes(1)
+    for (const log of logs) {
+      expect(log.mock.calls.map(call => call.map(String).join(' ')).join(' ')).not.toContain(
+        PASSWORD
+      )
+      log.mockRestore()
+    }
   })
 
   it('keeps no mutation, and so no password, in the cache after it succeeds', async () => {
