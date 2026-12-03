@@ -140,55 +140,227 @@ describe('the picture of a document on a roll', () => {
   it('keeps every name and value of the model, whole', () => {
     const model = crowded()
     const all = planRoll(model).flatMap(textsOf)
-    const joined = all.join('\n')
-    for (const column of COLUMNS) expect(joined).toContain(column)
+    for (const column of COLUMNS) expect(all.join('\n')).toContain(column)
     for (const section of model.sections) {
-      expect(joined).toContain(section.heading)
+      expect(all).toContain(section.heading)
       for (const row of section.rows) {
-        expect(all).toContain(row.label)
+        expect(all).toContain(`${row.label}:`)
         expect(all).toContain(row.value)
       }
     }
-    for (const row of [...model.totals, ...model.footnotes]) {
+    for (const row of model.totals) {
       expect(all).toContain(row.label)
       expect(all).toContain(row.value)
     }
-    expect(joined).toContain(LONG_NAME)
-    expect(
-      all.filter(text => text.endsWith(LARGE) && text.startsWith('Ventas Gravadas'))
-    ).toHaveLength(35)
+    for (const row of model.footnotes) {
+      expect(all).toContain(`${row.label}:`)
+      expect(all).toContain(row.value)
+    }
+    expect(all.filter(text => text === LONG_NAME)).toHaveLength(35)
+    // Every value of every item, here each with its name
+    for (const column of COLUMNS.filter(name => name !== 'Descripción')) {
+      expect(all.filter(text => text === `${column}:`)).toHaveLength(35)
+    }
+    for (let n = 1; n <= 35; n += 1) expect(all).toContain(String(n))
+    expect(all.filter(text => text === LARGE)).toHaveLength(35 + 1)
+  })
+
+  const textBoxes = (model: FiscalRepresentation) =>
+    planRoll(model).flatMap(page =>
+      page.elements.flatMap(element => (element.kind === 'text' ? [element] : []))
+    )
+
+  const items = (rows: string[][]): FiscalRepresentation =>
+    representation({
+      table: { columns: COLUMNS, numericColumns: [0, 1, 4, 5, 6, 7, 8], wideColumn: 3, rows }
+    })
+
+  const usual = (n: number): string[] => [
+    String(n),
+    '2',
+    'Unidad',
+    `Camisa ${n}`,
+    '11.30',
+    '0.00',
+    '0.00',
+    '0.00',
+    '22.60'
+  ]
+
+  it('says the names of the columns once and gives a usual item three lines', () => {
+    const boxes = textBoxes(items([usual(1), usual(2), usual(3)]))
+    for (const column of COLUMNS) {
+      expect(boxes.filter(box => box.text === column)).toHaveLength(1)
+    }
+    const top = (text: string): number => boxes.find(box => box.text === text)?.y ?? NaN
+    const second = boxes.filter(box => box.y >= top('Camisa 2') && box.y < top('Camisa 3'))
+    expect(second).toHaveLength(9)
+    expect(new Set(second.map(box => box.y)).size).toBe(3)
+    // Three lines of 7 pt and the room between two items
+    expect(top('Camisa 3') - top('Camisa 2')).toBeLessThan(32)
+  })
+
+  it('names each value of an item that its column cannot hold, and splits none', () => {
+    const code = 'SKU-0123456789-ABCDEFGHIJ-0123456789'
+    const columns = ['N°', 'Código', 'Descripción', 'Ventas Gravadas']
+    const boxes = textBoxes(
+      representation({
+        table: {
+          columns,
+          numericColumns: [0, 3],
+          wideColumn: 2,
+          rows: [['1', code, 'Gorra', LARGE]]
+        }
+      })
+    )
+    const value = boxes.find(box => box.text === code)
+    // On one line, beside its name
+    expect(value?.y).toBe(boxes.find(box => box.text === 'Código:')?.y)
+    expect(value?.height).toBeLessThan(10)
+    expect(boxes.filter(box => box.text === 'Código:')).toHaveLength(1)
+    expect(boxes.find(box => box.text === LARGE)?.height).toBeLessThan(10)
+  })
+
+  it('sets two short rows side by side, and a section with nothing to show as its one row', () => {
+    const boxes = textBoxes(
+      representation({
+        sections: [
+          {
+            heading: 'Emisor',
+            rows: [
+              { label: 'NIT', value: '0000' },
+              { label: 'NRC', value: '111' }
+            ]
+          },
+          {
+            heading: 'Documentos relacionados',
+            rows: [{ label: 'Documentos relacionados', value: '-' }]
+          }
+        ]
+      })
+    )
+    const one = (text: string) => boxes.find(box => box.text === text)
+    expect(one('NRC:')?.y).toBe(one('NIT:')?.y)
+    expect(one('NRC:')?.x).toBeGreaterThan(one('0000')?.x ?? Infinity)
+    expect(boxes.filter(box => box.text === 'Documentos relacionados')).toHaveLength(0)
+    expect(boxes.filter(box => box.text === 'Documentos relacionados:')).toHaveLength(1)
+  })
+
+  const grid = (rows: string[][]): FiscalRepresentation => ({
+    ...items(rows),
+    sections: [
+      {
+        heading: 'Emisor',
+        rows: [
+          { label: 'NIT', value: '0000' },
+          { label: 'NRC', value: '111' },
+          { label: 'Actividad económica', value: 'Venta de muchas cosas distintas en un almacén' }
+        ]
+      }
+    ]
+  })
+  const many = Array.from({ length: 700 }, (_, index) => usual(index + 1))
+
+  // The usual layout, with the names of the columns once and values side by side, on one page and on several, on both rolls
+  it.each([
+    ['80 mm', 80, [usual(1), usual(2)]],
+    ['58 mm', 58, [usual(1), usual(2)]],
+    ['several pages', 80, many]
+  ])(
+    'clips, overlaps and draws past nothing with usual items: %s',
+    async (_name, widthMm, rows) => {
+      const model: FiscalRepresentation = { ...grid(rows), roll: { widthMm } }
+      const pages = planRoll(model)
+      for (const page of pages) {
+        expectInside(page)
+        expect(overlapping(page)).toEqual([])
+        // The names of the columns are never left at the foot of a page with no item under them
+        const names = page.elements.find(one => one.kind === 'text' && one.text === 'Descripción')
+        const item = page.elements.find(
+          one => one.kind === 'text' && one.text.startsWith('Camisa ')
+        )
+        if (names !== undefined) expect(item?.y).toBeGreaterThan(names.y)
+      }
+      const texts = pages.flatMap(textsOf)
+      for (const row of rows) expect(texts).toContain(row[3])
+      expect(texts.filter(text => text === '22.60')).toHaveLength(rows.length)
+      expect(texts.filter(text => text === 'Unidad')).toHaveLength(rows.length)
+      // A text that did not fit its box would make the file add a page of its own
+      const loaded = await PDFDocument.load(await renderRepresentationPdf(model, AT))
+      expect(loaded.getPageCount()).toBe(pages.length)
+    },
+    60_000
+  )
+
+  // A word is split only when the whole roll cannot hold it: measured with the faces the picture is drawn with
+  const splitWords = (model: FiscalRepresentation): string[] => {
+    const meter = new PDFKitDocument({ size: [500, 500] })
+    return textBoxes(model).flatMap(box => {
+      meter.font(box.bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(box.size)
+      return box.text.split(/\s+/u).filter(word => meter.widthOfString(word) > box.width)
+    })
+  }
+
+  it('puts a long word of a value of several words where the roll can hold it whole', () => {
+    const word = 'MODELOXYZ0123456789ABCDEFGHIJKLMNOPQ99'
+    const model = items([item(1, `Gorra ${word}`)])
+    expect(splitWords(model).filter(split => split === word)).toEqual([])
+  })
+
+  it('splits no name of a column on a narrower roll', () => {
+    const columns = [
+      'N°',
+      'N° Documento relacionado',
+      'Descripción',
+      'Descuento por ítem',
+      'Cargos / abonos que no afectan la base imponible'
+    ]
+    const model: FiscalRepresentation = {
+      ...representation({
+        qrUrl: null,
+        // A code of generation is wider than this roll: here only the table is looked at
+        sections: [],
+        table: {
+          columns,
+          numericColumns: [0],
+          wideColumn: 2,
+          rows: [['1', 'A', 'Gorra', '0.00', '0.00']]
+        }
+      }),
+      roll: { widthMm: 58 }
+    }
+    expect(splitWords(model)).toEqual([])
+  })
+
+  it('puts a total too wide to sit beside its name under it, whole', () => {
+    const value = 'US$123456789012345678901234567.99'
+    const model = representation({ totals: [{ label: 'Total a pagar', value }] })
+    expect(splitWords(model).filter(split => split === value)).toEqual([])
+  })
+
+  it('sets nothing under 7 points', () => {
+    expect(Math.min(...textBoxes(crowded()).map(box => box.size))).toBe(7)
   })
 
   // A code split in the middle cannot be read out or typed
-  it('sets a value with no space that does not fit beside its name under it, on one line', () => {
+  it('keeps a value with no space on one line, beside its name or under it', () => {
     const code = '1B9D6BCD-BBFD-4B2D-9B5D-AB8DFBBD4BED'
-    const control = 'DTE-01-M001P001-000000000000041'
-    const [page] = planRoll(
+    const boxes = textBoxes(
       representation({
         sections: [
           {
             heading: 'Identificación',
             rows: [
               { label: 'Código de Generación', value: code },
-              { label: 'Número de Control', value: control },
-              { label: 'Versión', value: '2' }
+              { label: 'Número de Control', value: 'DTE-01-M001P001-000000000000041' }
             ]
           }
         ]
       })
     )
-    const find = (text: string) =>
-      page?.elements.find(element => element.kind === 'text' && element.text === text)
-    for (const [label, value] of [
-      ['Código de Generación', code],
-      ['Número de Control', control]
-    ] as const) {
-      expect(find(value)?.x).toBeCloseTo(find(label)?.x ?? -1, 3)
-      expect(find(value)?.y).toBeGreaterThan(find(label)?.y ?? Infinity)
-      // One line of 7 pt
-      expect(find(value)?.height).toBeLessThan(10)
+    for (const value of [code, 'DTE-01-M001P001-000000000000041']) {
+      expect(boxes.find(box => box.text === value)?.height).toBeLessThan(10)
     }
-    expect(find('2')?.y).toBe(find('Versión')?.y)
   })
 
   it('refuses a roll narrower than the code and its margins, and takes the ones above', () => {
@@ -280,7 +452,11 @@ describe('the picture of a document on a roll', () => {
       expect(textsOf(page)[0]).toBe(NOTICE)
       expectInside(page)
     }
-    expect(pages.flatMap(textsOf).filter(text => text.startsWith('N°: '))).toHaveLength(rows.length)
+    expect(pages.flatMap(textsOf).filter(text => text === 'Camisa (M)')).toHaveLength(rows.length)
+    // The names of the columns head the items of each page
+    for (const page of pages) {
+      expect(textsOf(page).filter(text => text === 'Ventas Gravadas')).toHaveLength(1)
+    }
     const loaded = await PDFDocument.load(await renderRepresentationPdf(model, AT))
     expect(loaded.getPageCount()).toBe(pages.length)
   }, 120_000)
