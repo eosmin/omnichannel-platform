@@ -1509,9 +1509,16 @@ describe('The retention run of the worker', () => {
       expect(await owner.metricHourly.count({ where: { id: newHour.id } })).toBe(1)
     })
 
-    async function merge(over: { unmergeUntil: Date; unmergedAt?: Date; stillAbsorbed?: boolean }) {
-      const survivor = await createCustomer(owner, { storeId: ctx.storeA.id })
-      const absorbed = await createCustomer(owner, { storeId: ctx.storeA.id })
+    async function merge(over: {
+      unmergeUntil: Date
+      unmergedAt?: Date
+      stillAbsorbed?: boolean
+      storeId?: string
+      id?: string
+    }) {
+      const storeId = over.storeId ?? ctx.storeA.id
+      const survivor = await createCustomer(owner, { storeId })
+      const absorbed = await createCustomer(owner, { storeId })
       if (over.stillAbsorbed ?? true) {
         await owner.customer.update({
           where: { id: absorbed.id },
@@ -1520,7 +1527,8 @@ describe('The retention run of the worker', () => {
       }
       const row = await owner.customerMerge.create({
         data: {
-          storeId: ctx.storeA.id,
+          ...(over.id === undefined ? {} : { id: over.id }),
+          storeId,
           survivorId: survivor.id,
           absorbedId: absorbed.id,
           snapshot: {},
@@ -1885,6 +1893,125 @@ describe('The retention run of the worker', () => {
           spy.mockRestore()
           await owner.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${turn}`)
         }
+      })
+
+      // Whichever store the run enters first, one of the two cases has the refused one ahead of the other
+      it.each([0, 1])('purges the other store when the entry of one is refused (%i)', async at => {
+        const stores = [ctx.storeA.id, ctx.storeB.id]
+        const refused = await merge({ unmergeUntil: daysAgo(1, now), storeId: stores[at] })
+        const fine = await merge({ unmergeUntil: daysAgo(1, now), storeId: stores[1 - at] })
+
+        await refusing(`NEW.store_id = '${stores[at] ?? ''}'`, () =>
+          expect(cleaner.run(now)).rejects.toThrow()
+        )
+
+        expect(await isThere(refused.absorbed.id)).toBe(1)
+        expect(await isThere(fine.absorbed.id)).toBe(0)
+      })
+
+      it('counts the refusals of the whole run, not of each store', async () => {
+        for (const storeId of [ctx.storeA.id, ctx.storeB.id]) {
+          await merge({ unmergeUntil: daysAgo(1, now), storeId })
+          await merge({ unmergeUntil: daysAgo(1, now), storeId })
+        }
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await refusing('true', () => expect(cleaner.run(now)).rejects.toThrow())
+          expect(spy).toHaveBeenCalledTimes(PlatformCleanup.MAX_RECORD_REFUSALS_IN_A_ROW)
+        } finally {
+          spy.mockRestore()
+        }
+      })
+
+      // The merges of a store are walked by id, so these go in this order: refused, one the database will not delete, and three more
+      it('does not start the count again for a merge refused for another reason', async () => {
+        const base = Date.now() % 100_000_000
+        const ordered = []
+        for (let at = 0; at < 5; at += 1) {
+          const tail = `${String(base).padStart(11, '0')}${String(at)}`
+          ordered.push(
+            await merge({
+              unmergeUntil: daysAgo(1, now),
+              id: `00000000-0000-4000-8000-${tail}`
+            })
+          )
+        }
+        const blocked = ordered[1]?.absorbed.id ?? ''
+        const conversation = await createConversationOf(owner, { storeId: ctx.storeA.id })
+        await owner.conversation.update({
+          where: { id: conversation.id },
+          data: { customerId: blocked }
+        })
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await refusing('true', () => expect(cleaner.run(now)).rejects.toThrow())
+          expect(spy).toHaveBeenCalledTimes(PlatformCleanup.MAX_RECORD_REFUSALS_IN_A_ROW)
+        } finally {
+          spy.mockRestore()
+          await owner.conversation.delete({ where: { id: conversation.id } })
+        }
+      })
+
+      const countedByTheRun = async (since: Date) => {
+        const [entry] = await waitForAuditEntries(owner, {
+          action: AuditAction.PLATFORM_CLEANUP_RUN,
+          timestamp: { gte: since }
+        })
+        return (entry?.metadata as { counts: Record<string, number> }).counts['mergedCustomers']
+      }
+
+      it('counts what was deleted by a category that failed at the end', async () => {
+        const refused = await due()
+        await due()
+        const since = new Date()
+
+        await refusing(`NEW.resource_id = '${refused.absorbed.id}'`, () =>
+          expect(cleaner.run(now)).rejects.toThrow()
+        )
+
+        expect(await countedByTheRun(since)).toBe(1)
+      })
+
+      it('counts what was deleted before the category stopped, after three in a row', async () => {
+        for (let at = 0; at < 5; at += 1) await due()
+        const turn = `refuse_turn_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        const since = new Date()
+        try {
+          await owner.$executeRawUnsafe(`CREATE SEQUENCE ${turn}`)
+          await owner.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${turn} TO PUBLIC`)
+          await refusing(`nextval('${turn}') IN (2, 3, 4)`, () =>
+            expect(cleaner.run(now)).rejects.toThrow()
+          )
+        } finally {
+          await owner.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${turn}`)
+        }
+
+        expect(await countedByTheRun(since)).toBe(1)
+      })
+
+      it('records nothing for a merge that is gone by the time of its unit', async () => {
+        const past = await due()
+        const real = new JobContext(worker)
+        let taken = false
+        const overtaken = {
+          forStore: async <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+            const result = (await real.forStore(...args)) as T
+            const listed =
+              Array.isArray(result) &&
+              result.some(row => (row as { id: string }).id === past.row.id)
+            if (listed && !taken) {
+              taken = true
+              await owner.customerMerge.delete({ where: { id: past.row.id } })
+              await owner.customer.delete({ where: { id: past.absorbed.id } })
+            }
+            return result
+          }
+        } as unknown as JobContext
+
+        await new PlatformCleaner(worker, overtaken, logger, app.get(AuditService), false).run(now)
+
+        expect(taken).toBe(true)
+        expect(await entriesOf(past.absorbed.id)).toEqual([])
       })
 
       // A process that is killed runs nothing after the commit that deleted

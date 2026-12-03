@@ -238,7 +238,7 @@ export const RetentionRun = {
 export const PlatformCleanup = {
   BATCH_SIZE: 500,
   MAX_BATCHES: 100,
-  // Merges whose audit entry is refused, in a row, before the cleanup of merges stops
+  // Merges whose audit entry is refused, with none written between them, before the cleanup of merges stops
   MAX_RECORD_REFUSALS_IN_A_ROW: 3,
   // A verification token that was used is useless, and is deleted this long after it was used (an expired one, at once):
   // the day lets a person who opens a link twice, or a support check, still read what happened

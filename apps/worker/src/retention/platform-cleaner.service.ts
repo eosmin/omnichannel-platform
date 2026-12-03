@@ -278,7 +278,8 @@ export class PlatformCleaner {
   // customer and stays, and its merge row (already `unmergedAt`) is only history. A customer the database will not
   // delete (a conversation or an order still points to it) is left, said in the log, and tried again tomorrow; the
   // walk by id lets the rest of the batch go on past it. Each merge and its audit entry are one unit: one that cannot be
-  // recorded stays, and the category fails after the other stores, or at once after a few in a row (the log and not the row)
+  // recorded stays, and the category fails after the other stores, or at once after a few refusals with no entry written between
+  // them (the log and not the row). A merge refused for another reason does not start that count again
   private async mergedCustomers(now: Date): Promise<BatchOutcome> {
     let deleted = 0
     let more = false
