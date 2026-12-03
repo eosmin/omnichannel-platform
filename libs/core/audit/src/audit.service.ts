@@ -44,6 +44,14 @@ function cut(value: string | undefined, max: number): string | undefined {
   return value === undefined ? undefined : value.slice(0, max)
 }
 
+// The errors with which `logInTransaction` refused to record, kept apart from the errors themselves
+const refusedRecords = new WeakSet<object>()
+
+// True for the error a `logInTransaction` threw: a job that stops after several records in a row that cannot be written asks with this
+export function isAuditRecordRefusal(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && refusedRecords.has(error)
+}
+
 // The audit log is the trail of who did what. A write never blocks the request and never throws at
 // the caller (an action that was done must not fail because its record could not be written), but it
 // is never silently lost either: a failure is logged and counted.
@@ -99,6 +107,7 @@ export class AuditService implements OnModuleDestroy {
       await this.prisma.client.auditLog.createMany({ data: [toRow(entry)] })
     } catch (error) {
       this.fail(AUDIT_FAILURE_REASONS.WRITE_FAILED, entry.action, error)
+      if (typeof error === 'object' && error !== null) refusedRecords.add(error)
       throw error
     }
   }

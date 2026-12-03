@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
-import { AuditService } from '@platform/core/audit-module'
+import { AuditService, isAuditRecordRefusal } from '@platform/core/audit-module'
 import {
   ComplianceConfig,
   DSR_CONFIG,
@@ -65,6 +65,13 @@ type Attempt =
       openWork: DsrOpenWork | null
     }
 
+// What one run carries from store to store: the audit log that refuses does so for all of them
+interface RecordStreak {
+  failures: number
+}
+const gaveUp = (streak: RecordStreak): boolean =>
+  streak.failures >= ComplianceConfig.DSR_ERASE_MAX_RECORD_FAILURES_IN_A_ROW
+
 // The erasure of an approved data request, when its grace period ends (TDD_05 §10.3, Step 7.2-H2b-1). A daily sweep of the worker, the only
 // caller of the erasure service (`dsr-erase-due-static.spec.ts` keeps it so: no job with a payload can erase a customer).
 //
@@ -95,12 +102,13 @@ export class DsrEraseDueSweeper {
     now: Date = new Date()
   ): Promise<DsrEraseReport> {
     const report: DsrEraseReport = { completed: 0, returned: 0, notified: 0, failed: 0, skipped: 0 }
+    const streak: RecordStreak = { failures: 0 }
     // A store that cannot be entered deletes nothing and waits for tomorrow: this sweep acts only on requests that are due, it never decides by
     // what it does not find
     for (const storeId of await allStoreIds(this.prisma)) {
       if (Date.now() > until) break
       try {
-        await this.sweepStore(storeId, now, until, report)
+        await this.sweepStore(storeId, now, until, report, streak)
       } catch (error) {
         if (error instanceof JobContextGoneError) continue
         report.failed += 1
@@ -118,13 +126,10 @@ export class DsrEraseDueSweeper {
     storeId: string,
     now: Date,
     until: number,
-    report: DsrEraseReport
+    report: DsrEraseReport,
+    streak: RecordStreak
   ): Promise<void> {
-    const exhausted = await this.jobContext.forStore(storeId, () =>
-      this.returnExhausted(storeId, now)
-    )
-    // Each was audited in the transaction that gave it back
-    report.returned += exhausted.length
+    await this.returnExhausted(storeId, now, until, report)
     // The closing notices that a queue that was down left unsent: the erasure is committed, the person still has to be told
     const unsent = await this.notices.sendPending(storeId)
     report.notified += unsent.queued
@@ -133,8 +138,9 @@ export class DsrEraseDueSweeper {
       this.candidatesOf(storeId, now)
     )
     for (const requestId of candidates) {
-      if (Date.now() > until) return
-      await this.takeOne(storeId, requestId, now, report)
+      // The rest waits for the next night (their tries are not spent); the closing notices of every store are still sent
+      if (Date.now() > until || gaveUp(streak)) return
+      await this.takeOne(storeId, requestId, now, report, streak)
     }
   }
 
@@ -142,7 +148,8 @@ export class DsrEraseDueSweeper {
     storeId: string,
     requestId: string,
     now: Date,
-    report: DsrEraseReport
+    report: DsrEraseReport,
+    streak: RecordStreak
   ): Promise<void> {
     // The claim commits before the work starts: the try is counted even if the process dies in the middle of it
     const claimed = await this.jobContext.forStore(storeId, () =>
@@ -158,13 +165,15 @@ export class DsrEraseDueSweeper {
         () => this.execute(storeId, requestId, now),
         { timeout: ComplianceConfig.DSR_ERASE_TRANSACTION_TIMEOUT_MS }
       )
+      // A unit that did something committed with its record: the audit log accepts writes. One not taken wrote none and proves nothing
+      if (attempt.kind !== 'skipped') streak.failures = 0
       if (attempt.kind === 'skipped') {
         // Nothing was tried (a lock held by a reviewer, a state that moved): the try the claim counted is given back
         report.skipped += 1
         await this.jobContext.forStore(storeId, () => this.releaseClaim(storeId, requestId))
       } else if (attempt.kind === 'completed') {
         report.completed += 1
-        // Audited inside the transaction that ended the request (a death between the commit and a later line cannot lose the entry)
+        // Audited inside the transaction that ended the request: both commit or neither does
         // After the commit: the person is told only of an erasure that happened
         const notice = await this.notices.send(storeId, requestId)
         if (notice === 'queued') report.notified += 1
@@ -175,6 +184,13 @@ export class DsrEraseDueSweeper {
       }
     } catch (error) {
       report.failed += 1
+      streak.failures = isAuditRecordRefusal(error) ? streak.failures + 1 : 0
+      if (gaveUp(streak)) {
+        this.logger.error(
+          { storeId },
+          'the audit entries of the erasures cannot be written, the run takes no more requests'
+        )
+      }
       // The name only: the message of an error can hold a fragment of the data
       const code = errorName(error)
       this.logger.error(
@@ -186,44 +202,62 @@ export class DsrEraseDueSweeper {
   }
 
   // An approved erasure that used all its tries without ending (the last one killed the process, so no one recorded the failure): it goes back to
-  // the review queue, the same way a request that failed its last try does
-  private returnExhausted(
+  // the review queue, the same way a request that failed its last try does. Each in its own unit, with its record: one that cannot be
+  // recorded stays as it was and holds back neither the others nor the rest of the store
+  private async returnExhausted(
     storeId: string,
-    now: Date
-  ): Promise<{ id: string; organizationId: string }[]> {
-    return this.prisma.transaction(async tx => {
-      const rows = await tx.dataSubjectRequest.findMany({
-        where: {
-          storeId,
-          type: DsrType.ERASURE,
-          status: DsrStatus.IN_PROGRESS,
-          erasureDueAt: { lte: now },
-          erasureAttempts: { gte: ComplianceConfig.DSR_ERASE_MAX_ATTEMPTS },
-          OR: [{ erasureAttemptedAt: null }, { erasureAttemptedAt: { lt: this.leaseEnd() } }]
-        },
-        orderBy: { erasureDueAt: 'asc' },
-        take: ComplianceConfig.DSR_ERASE_BATCH,
-        select: { id: true, organizationId: true }
-      })
-      const given: { id: string; organizationId: string }[] = []
-      for (const row of rows) {
-        const done = await tx.dataSubjectRequest.updateMany({
-          where: { id: row.id, storeId, status: DsrStatus.IN_PROGRESS },
-          data: this.backToReview(DsrErasureReturnReasons.ATTEMPTS_EXHAUSTED)
-        })
-        if (done.count === 1) {
-          given.push(row)
-          this.logReturned(
-            tx,
-            storeId,
-            row.organizationId,
-            row.id,
-            DsrErasureReturnReasons.ATTEMPTS_EXHAUSTED
-          )
-        }
-      }
-      return given
+    now: Date,
+    until: number,
+    report: DsrEraseReport
+  ): Promise<void> {
+    const spent = () => ({
+      storeId,
+      type: DsrType.ERASURE,
+      status: DsrStatus.IN_PROGRESS,
+      erasureDueAt: { lte: now },
+      erasureAttempts: { gte: ComplianceConfig.DSR_ERASE_MAX_ATTEMPTS },
+      OR: [{ erasureAttemptedAt: null }, { erasureAttemptedAt: { lt: this.leaseEnd() } }]
     })
+    const rows = await this.jobContext.forStore(storeId, () =>
+      this.prisma.transaction(tx =>
+        tx.dataSubjectRequest.findMany({
+          where: spent(),
+          orderBy: { erasureDueAt: 'asc' },
+          take: ComplianceConfig.DSR_ERASE_BATCH,
+          select: { id: true, organizationId: true }
+        })
+      )
+    )
+    for (const row of rows) {
+      // One unit per request: the budget is asked between them too
+      if (Date.now() > until) return
+      try {
+        const given = await this.jobContext.forStore(storeId, () =>
+          this.prisma.transaction(async tx => {
+            const done = await tx.dataSubjectRequest.updateMany({
+              where: { ...spent(), id: row.id },
+              data: this.backToReview(DsrErasureReturnReasons.ATTEMPTS_EXHAUSTED)
+            })
+            if (done.count !== 1) return false
+            await this.logReturned(
+              tx,
+              storeId,
+              row.organizationId,
+              row.id,
+              DsrErasureReturnReasons.ATTEMPTS_EXHAUSTED
+            )
+            return true
+          })
+        )
+        if (given) report.returned += 1
+      } catch (error) {
+        report.failed += 1
+        this.logger.error(
+          { storeId, requestId: row.id, errorName: errorName(error) },
+          'a data erasure with its tries spent could not be given back; the next run tries again'
+        )
+      }
+    }
   }
 
   private candidatesOf(storeId: string, now: Date): Promise<string[]> {
@@ -391,7 +425,8 @@ export class DsrEraseDueSweeper {
       })
       // The row is locked and was in progress a moment ago: anything else is a bug, and rolling back undoes the erasures
       if (done.count !== 1) throw new Error('the data request changed under its lock')
-      this.audit.log({
+      // Throws when it cannot be written, and the erasures above are rolled back with the end of the request
+      await this.audit.logInTransaction({
         action: AuditAction.DSR_ERASURE_COMPLETED,
         actor: { system: true },
         storeId,
@@ -424,12 +459,17 @@ export class DsrEraseDueSweeper {
     report: DsrEraseReport
   ): Promise<void> {
     try {
-      const returned = await this.jobContext.forStore(storeId, () =>
-        this.prisma.transaction(async tx => {
-          await tx.dataSubjectRequest.updateMany({
+      // The error first, on its own: a move that cannot be recorded must not take it back (it lasts until the request is given back as spent)
+      await this.jobContext.forStore(storeId, () =>
+        this.prisma.transaction(tx =>
+          tx.dataSubjectRequest.updateMany({
             where: { id: requestId, storeId, status: DsrStatus.IN_PROGRESS },
             data: { erasureFailureCode: code }
           })
+        )
+      )
+      const returned = await this.jobContext.forStore(storeId, () =>
+        this.prisma.transaction(async tx => {
           const done = await tx.dataSubjectRequest.updateMany({
             where: {
               id: requestId,
@@ -445,7 +485,7 @@ export class DsrEraseDueSweeper {
             select: { organizationId: true }
           })
           // Audited with the move, in this transaction
-          this.logReturned(
+          await this.logReturned(
             tx,
             storeId,
             row.organizationId,
@@ -459,7 +499,7 @@ export class DsrEraseDueSweeper {
     } catch (error) {
       this.logger.error(
         { storeId, requestId, errorName: errorName(error) },
-        'the failure of an erasure could not be recorded'
+        'the failure of an erasure, or its return to review, could not be recorded'
       )
     }
   }
@@ -479,7 +519,9 @@ export class DsrEraseDueSweeper {
       // next approval starts clean
       data: { ...this.backToReview(reason), erasureAttempts: 0, erasureAttemptedAt: null }
     })
-    if (done.count === 1) this.logReturned(tx, storeId, organizationId, requestId, reason, openWork)
+    if (done.count === 1) {
+      await this.logReturned(tx, storeId, organizationId, requestId, reason, openWork)
+    }
   }
 
   // Back to the queue of the reviewers: the grace period and the approvals are cleared, so a new approval starts the cycle again (an approver
@@ -498,15 +540,15 @@ export class DsrEraseDueSweeper {
     return new Date(Date.now() - ComplianceConfig.DSR_ERASE_LEASE_MS)
   }
 
-  private logReturned(
+  private async logReturned(
     tx: PrismaTransaction,
     storeId: string,
     organizationId: string,
     requestId: string,
     reason: string,
     openWork: DsrOpenWork | null = null
-  ): void {
-    this.audit.log({
+  ): Promise<void> {
+    await this.audit.logInTransaction({
       action: AuditAction.DSR_ERASURE_RETURNED,
       actor: { system: true },
       storeId,

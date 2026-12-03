@@ -4,7 +4,7 @@ import type { PinoLogger } from 'nestjs-pino'
 import { AuditAction } from '@platform/core/audit'
 import type { PrismaService } from '@platform/core/database'
 
-import { AuditService, toRow } from './audit.service'
+import { AuditService, isAuditRecordRefusal, toRow } from './audit.service'
 
 const USER_ID = '0b5f3f0e-6c36-4a4f-9d16-5b1d1c2f7a10'
 const STORE_ID = '7c1e9a52-3d4b-4f6a-8b1c-2e5d7f9a0b34'
@@ -404,6 +404,19 @@ describe('AuditService.logInTransaction', () => {
     await expect(service.logInTransaction(entry)).rejects.toThrow('db down')
 
     expect(inc).toHaveBeenCalledWith({ reason: 'write_failed' })
+  })
+
+  it('tells the error of a refused record apart from any other error', async () => {
+    current = inside
+    const refused = new Error('db down')
+    const { service } = build(createMock(() => Promise.reject(refused)))
+
+    await expect(service.logInTransaction(entry)).rejects.toBe(refused)
+
+    expect(isAuditRecordRefusal(refused)).toBe(true)
+    expect(isAuditRecordRefusal(new Error('db down'))).toBe(false)
+    expect(isAuditRecordRefusal(undefined)).toBe(false)
+    expect(isAuditRecordRefusal('db down')).toBe(false)
   })
 
   it('refuses to write with no open transaction: the entry would commit on its own', async () => {

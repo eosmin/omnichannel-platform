@@ -6,7 +6,7 @@ import { PinoLogger } from 'nestjs-pino'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
 import { ComplianceConfig } from '@platform/core/compliance'
-import { DatabaseNull, PrismaService } from '@platform/core/database'
+import { DatabaseNull, JobContext, PrismaService } from '@platform/core/database'
 import { type Actor, auditActorOf, auditViaOf, erasedHandleOf } from '@platform/core/domain'
 import { errorName, resourceConflict } from '@platform/core/errors'
 import { DomainEvents } from '@platform/core/event-bus'
@@ -46,6 +46,7 @@ export interface ErasureView {
 export class CustomerErasureService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly jobContext: JobContext,
     private readonly audit: AuditService,
     private readonly events: DomainEvents,
     @InjectQueue(QueueNames.HEAVY_PROCESSING) private readonly queue: Queue<EraseCustomerDataJob>,
@@ -55,7 +56,23 @@ export class CustomerErasureService {
   }
 
   async erase(storeId: string, customerId: string, actor: Actor): Promise<ErasureView> {
-    const { view, done, pending } = await this.prisma.transaction(async tx => {
+    // In the context of the store (the one of the request or of the job when there is one): the record of the erasure is written in the
+    // transaction that erases, and the erasure cannot be undone
+    const { view, pending } = await this.jobContext.forStoreOrJoin(storeId, () =>
+      this.eraseInTransaction(storeId, customerId, actor)
+    )
+    // After the real commit: the job reads the customer as erased. A queue that is down does not undo the erasure; the daily sweep finds the
+    // customer by the missing mark and finishes what the job would have done
+    if (pending) await this.queueDataClearing(storeId, customerId)
+    return view
+  }
+
+  private eraseInTransaction(
+    storeId: string,
+    customerId: string,
+    actor: Actor
+  ): Promise<{ view: ErasureView; pending: boolean }> {
+    return this.prisma.transaction(async tx => {
       await lockCustomerForWrite(tx, storeId, customerId, { allowErased: true })
       const current = await tx.customer.findUniqueOrThrow({
         where: { id: customerId },
@@ -68,7 +85,6 @@ export class CustomerErasureService {
       // Erasing again answers the same and changes nothing: the first erasure keeps its date
       if (current.erasedAt !== null) {
         return {
-          done: false,
           // Asked again while its data is not all cleared: the job is asked again too (the same job id adds nothing while one waits)
           pending: current.erasedDataPurgedAt === null,
           view: {
@@ -171,31 +187,23 @@ export class CustomerErasureService {
       }
 
       this.events.publish(tx, Events.CUSTOMER_UPDATED, { storeId, customerId })
-      return {
-        done: true,
-        pending: true,
-        view: {
-          erased: true as const,
-          erasedAt: now.toISOString(),
-          deleted: {
-            notes: notes.count,
-            addresses: addresses.count,
-            fiscalData: fiscalData.count
-          },
-          anonymized: {
-            identities: identities.length,
-            consents: consents.length,
-            mergeSnapshots
-          },
-          retained: { orders, conversations }
-        }
+      const view: ErasureView = {
+        erased: true,
+        erasedAt: now.toISOString(),
+        deleted: {
+          notes: notes.count,
+          addresses: addresses.count,
+          fiscalData: fiscalData.count
+        },
+        anonymized: {
+          identities: identities.length,
+          consents: consents.length,
+          mergeSnapshots
+        },
+        retained: { orders, conversations }
       }
-    })
-    // After the real commit: the job reads the customer as erased. A queue that is down does not undo the erasure; the daily sweep finds the
-    // customer by the missing mark and finishes what the job would have done
-    if (pending) await this.queueDataClearing(storeId, customerId)
-    if (done) {
-      this.audit.log({
+      // Throws when it cannot be written, and nothing above is kept
+      await this.audit.logInTransaction({
         action: AuditAction.CUSTOMER_ERASED,
         actor: auditActorOf(actor),
         storeId,
@@ -210,8 +218,8 @@ export class CustomerErasureService {
         ipAddress: actor.ipAddress,
         userAgent: actor.userAgent
       })
-    }
-    return view
+      return { view, pending: true }
+    })
   }
 
   // Two runs: now, and again a little later, which finds what a write that was in flight at the erasure left behind (the sweep of the next

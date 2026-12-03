@@ -58,6 +58,9 @@ export const ComplianceConfig = {
   DSR_ERASE_BATCH: 20,
   DSR_ERASE_MAX_ATTEMPTS: 3,
   DSR_ERASE_LEASE_MS: 60 * 60 * 1000,
+  // Erasures whose record cannot be written, IN A ROW, after which the run takes no more requests: the database is refusing the
+  // audit log, and each try it takes is spent
+  DSR_ERASE_MAX_RECORD_FAILURES_IN_A_ROW: 3,
   // The transaction of one request erases every customer it names (the default of a job transaction is 15 s)
   DSR_ERASE_TRANSACTION_TIMEOUT_MS: 2 * 60 * 1000,
   // The closing notice of an ended request (Step 7.2-H2b-2): the mail job spends its own attempts in the mail queue; when it spends them all
