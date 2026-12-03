@@ -58,6 +58,7 @@ import {
   RemittanceStatus,
   RoutingActionTypes,
   PickupStatus,
+  ReadyBulkOutcomes,
   ShipmentStatus,
   ShippingPlugin,
   TransferStatus
@@ -8332,6 +8333,26 @@ describe('Tenant isolation', () => {
       expect((await owner.plugin.findUniqueOrThrow({ where: { id: pluginId } })).name).toBe(
         'Private plugin'
       )
+    })
+  })
+
+  // The ids travel in the body, so the cases by resource do not reach this route
+  describe('the bulk mark of shipments as ready for delivery', () => {
+    it('does not mark a shipment of another store, and answers as for one that does not exist', async () => {
+      const built = await createShipment(owner, { storeId: ctx.storeB.id })
+      const missing = randomUUID()
+      const answer = await api(app, ctx.adminA, ctx.storeA)
+        .post(ApiRoutes.shipments.readyBulk)
+        .send({ shipmentIds: [built.id, missing] })
+      expect(answer.status).toBe(200)
+      expect(answer.body).toEqual({
+        results: [
+          { shipmentId: built.id, outcome: ReadyBulkOutcomes.NOT_FOUND },
+          { shipmentId: missing, outcome: ReadyBulkOutcomes.NOT_FOUND }
+        ]
+      })
+      const row = await owner.shipment.findUniqueOrThrow({ where: { id: built.id } })
+      expect(row.status).toBe(ShipmentStatus.LABEL_CREATED)
     })
   })
 

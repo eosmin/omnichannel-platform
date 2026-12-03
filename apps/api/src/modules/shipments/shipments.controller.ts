@@ -11,6 +11,8 @@ import {
   type CursorPage,
   type MergeLabelsBody,
   mergeLabelsSchema,
+  type ReadyBulkBody,
+  readyBulkSchema,
   type SetShipmentStatusBody,
   setShipmentStatusSchema
 } from '@platform/core/domain'
@@ -38,6 +40,7 @@ import { ShipmentsService } from './shipments.service'
 import type {
   CheckResultView,
   LabelLinkView,
+  ReadyBulkView,
   ShipmentDetailView,
   ShipmentView
 } from './shipments.views'
@@ -136,6 +139,22 @@ export class ShipmentsController {
     @Req() req: AuthenticatedRequest
   ): Promise<LabelMergeView> {
     return this.bulk.merge(store.id, body, actorOf(user, store, req))
+  }
+
+  // "Ready for delivery": many shipments marked as picked up, each as the manual status route would, with one result each
+  @RequirePermissions(Permissions.SHIPPING_MANAGE)
+  @NoTenantTransaction(
+    'each shipment is a unit of work of its own: one that fails must not undo the others, and the order of each follows only after its own commit'
+  )
+  @Post(ApiRoutes.shipments.readyBulk)
+  @HttpCode(HttpStatusCodes.OK)
+  readyBulk(
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(readyBulkSchema)) body: ReadyBulkBody,
+    @Req() req: AuthenticatedRequest
+  ): Promise<ReadyBulkView> {
+    return this.shipments.markReady(store.id, body.shipmentIds, actorOf(user, store, req))
   }
 
   // A link that is good for minutes: nothing may keep a copy of it

@@ -6314,6 +6314,27 @@
       "noMatches": "Ningún envío coincide con los filtros.",
       "loadMore": "Cargar más"
     },
+    "ready": {
+      "selectShipment": "Seleccionar el envío {guide}",
+      "selectAll": "Seleccionar todos los envíos que se pueden marcar como recogidos",
+      "limit": "Se marcan como máximo {count} a la vez.",
+      "action": "Marcar como recogidos ({count})",
+      "title": "Marcar {count, plural, one {# envío} other {# envíos}} como recogidos",
+      "description": "Hace lo mismo que marcar cada uno a mano: su pedido queda como enviado, el inventario sale de la bodega y el cliente puede recibir el mensaje de envío, si la tienda lo envía. Si la tienda hace el documento de venta al despachar, se hace ahora. No se puede deshacer desde aquí.",
+      "after": "Esto es lo que pasó.",
+      "confirm": "Marcar como recogidos",
+      "back": "Volver",
+      "close": "Cerrar",
+      "updated": "Marcados como recogidos: {count}",
+      "already": "Ya habían salido, sin cambios: {count}",
+      "pending": "Sin marcar: {count}",
+      "pendingLine": "{guide}: {reason}",
+      "outcome": {
+        "not_eligible": "su estado no lo permite",
+        "not_found": "no se encontró",
+        "failed": "no se pudo marcar, inténtalo de nuevo"
+      }
+    },
     "detail": {
       "title": "Envío {guide}",
       "description": "Datos de la guía, su historial y lo que puedes hacer con ella.",

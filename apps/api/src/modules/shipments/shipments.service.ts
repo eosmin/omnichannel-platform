@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
@@ -9,13 +10,18 @@ import {
   type CreateShipmentBody,
   type CursorPage,
   MediaStatus,
+  type ReadyBulkOutcome,
+  ReadyBulkOutcomes,
   type SetShipmentStatusBody,
+  ShipmentKind,
+  ShipmentLeftStatuses,
   ShipmentPrintableStatuses,
   ShipmentResourceTypes,
   ShipmentStatus
 } from '@platform/core/domain'
 import {
   ErrorCodes,
+  errorName,
   HttpStatusCodes,
   PlatformException,
   resourceNotFound
@@ -32,6 +38,7 @@ import type { ListShipmentsQuery } from './shipments.schemas'
 import {
   type CheckResultView,
   type LabelLinkView,
+  type ReadyBulkView,
   SHIPMENT_SELECT,
   type ShipmentDetailView,
   type ShipmentRow,
@@ -40,6 +47,12 @@ import {
 } from './shipments.views'
 
 const EVENT_LIMIT = 100
+
+// The code of a refusal of the platform or of the database, when the failure has one
+const codeOf = (error: unknown): string | undefined =>
+  typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined
 const ORDER = [{ createdAt: 'desc' }, { id: 'desc' }] as const
 
 // The shipments of the store of the request (TDD_17 §4.5 to §4.8, §6): what an agent asks of them, with the permission of
@@ -55,8 +68,11 @@ export class ShipmentsService {
     private readonly voidQueue: ShipmentVoidQueue,
     private readonly registry: CarrierRegistry,
     private readonly storage: StorageService,
-    private readonly audit: AuditService
-  ) {}
+    private readonly audit: AuditService,
+    private readonly logger: PinoLogger
+  ) {
+    this.logger.setContext(ShipmentsService.name)
+  }
 
   private readonly plugins = (carrierId: string) => this.registry.find(carrierId)
 
@@ -235,6 +251,80 @@ export class ShipmentsService {
       to: change.to
     })
     return shipmentViewOf(await this.rowOf(storeId, shipmentId))
+  }
+
+  // Many shipments marked as picked up, each by the very path of the manual change (`setStatus`): its effects, its audit line
+  // and its own unit of work, so one that fails undoes nothing of the others. One after the other, in the order asked. When
+  // one cannot even be read again the database is not answering: the rest are not tried, so the answer comes back while the
+  // caller still waits for it.
+  async markReady(
+    storeId: string,
+    shipmentIds: readonly string[],
+    actor: Actor
+  ): Promise<ReadyBulkView> {
+    const results: ReadyBulkView['results'] = []
+    let isAnswering = true
+    for (const shipmentId of shipmentIds) {
+      let outcome: ReadyBulkOutcome = ReadyBulkOutcomes.FAILED
+      if (isAnswering) {
+        const marked = await this.markOneReady(storeId, shipmentId, actor)
+        if (marked === null) isAnswering = false
+        else outcome = marked
+      }
+      results.push({ shipmentId, outcome })
+    }
+    return { results }
+  }
+
+  // Null: it failed and what it holds now cannot be read
+  private async markOneReady(
+    storeId: string,
+    shipmentId: string,
+    actor: Actor
+  ): Promise<ReadyBulkOutcome | null> {
+    try {
+      return await this.jobs.forStoreOrJoin(storeId, async () => {
+        const standing = await this.readyStandingOf(storeId, shipmentId)
+        if (standing !== null) return standing
+        await this.setStatus(storeId, shipmentId, { status: ShipmentStatus.PICKED_UP }, actor)
+        return ReadyBulkOutcomes.UPDATED
+      })
+    } catch (error) {
+      // The names of the failure, never its words: they can hold a row of the database
+      const failure = { err: errorName(error), code: codeOf(error), shipmentId }
+      // Somebody else may have moved it between the read and the lock: what it holds now is the answer
+      let standing: ReadyBulkOutcome | null
+      try {
+        standing = await this.jobs.forStoreOrJoin(storeId, () =>
+          this.readyStandingOf(storeId, shipmentId)
+        )
+      } catch {
+        this.logger.error(failure, 'a bulk mark stopped: a shipment could not be read again')
+        return null
+      }
+      if (standing !== null) {
+        this.logger.warn(failure, 'a shipment of a bulk mark had already moved')
+        return standing
+      }
+      this.logger.error(failure, 'a shipment of a bulk mark was not marked')
+      return ReadyBulkOutcomes.FAILED
+    }
+  }
+
+  // Why a shipment is not to be marked, or null when it is: only an outbound guide that has not left yet
+  private async readyStandingOf(
+    storeId: string,
+    shipmentId: string
+  ): Promise<ReadyBulkOutcome | null> {
+    const row = await this.prisma.client.shipment.findFirst({
+      where: { id: shipmentId, storeId },
+      select: { status: true, kind: true }
+    })
+    if (row === null) return ReadyBulkOutcomes.NOT_FOUND
+    if (row.kind !== String(ShipmentKind.OUTBOUND)) return ReadyBulkOutcomes.NOT_ELIGIBLE
+    const status = row.status as ShipmentStatus
+    if (ShipmentLeftStatuses.includes(status)) return ReadyBulkOutcomes.ALREADY
+    return status === ShipmentStatus.LABEL_CREATED ? null : ReadyBulkOutcomes.NOT_ELIGIBLE
   }
 
   // The guide is voided (TDD_17 §4.8): one of a courier with `CarrierCapability.INTERNAL_GUIDE` at once, one a carrier can void by a job that asks it and is asked again a

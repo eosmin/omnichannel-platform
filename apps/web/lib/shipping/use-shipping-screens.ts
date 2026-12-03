@@ -25,6 +25,7 @@ import {
   fetchShipment,
   fetchShipmentLabelLink,
   fetchShipmentList,
+  markShipmentsReady,
   markShipmentVoided,
   type PickupChangeView,
   type PickupListFilter,
@@ -40,7 +41,8 @@ import {
   type ShipmentLabelLinkView,
   type ShipmentListFilter,
   type ShipmentRowPageView,
-  type ShipmentRowView
+  type ShipmentRowView,
+  type ReadyBulkView
 } from '@platform/api-client'
 
 import { apiClient } from '../api'
@@ -120,6 +122,20 @@ export function useCheckShipment(
   storeId: string
 ): UseMutationResult<ShipmentCheckResultView, Error, string> {
   return useShipmentMutation(storeId, id => checkShipmentWithCarrier(apiClient, storeId, id))
+}
+
+export function useMarkShipmentsReady(
+  storeId: string
+): UseMutationResult<ReadyBulkView, Error, readonly string[]> {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ids => markShipmentsReady(apiClient, storeId, ids),
+    // Also after a failure: a run whose answer was lost may have marked part of what was asked
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: QueryKeys.shipments.all(storeId) })
+      void queryClient.invalidateQueries({ queryKey: QueryKeys.pickups.all(storeId) })
+    }
+  })
 }
 
 export function useSetShipmentStatus(

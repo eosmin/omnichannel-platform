@@ -20,3 +20,9 @@ export const LazyPickupRequest = dynamic(
     ),
   { ssr: false }
 )
+
+export const LazyReadyBulkDialog = dynamic(
+  () =>
+    import('../../components/shipping/ready-bulk-dialog').then(module => module.ReadyBulkDialog),
+  { ssr: false }
+)

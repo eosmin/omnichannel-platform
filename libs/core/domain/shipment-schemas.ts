@@ -73,6 +73,10 @@ const uniqueIds = z
   .max(BulkLabelLimits.MAX_ORDERS)
   .refine(ids => new Set(ids).size === ids.length, { message: 'an id appears twice' })
 
+// Many shipments marked as picked up at once: at most as many as a bulk run, each named once
+export const readyBulkSchema = z.strictObject({ shipmentIds: uniqueIds })
+export type ReadyBulkBody = z.output<typeof readyBulkSchema>
+
 // Bulk generation (TDD_17 §4.6): the orders in the order the agent selected them, which is the order of the pages. The carrier
 // and the pickup are optional and apply to every order of the run; without them each order follows its planned carrier.
 // The places of a carrier that asks for them (REQUIRES_LOCATION_IDS) are chosen once for the whole run, so they only make sense

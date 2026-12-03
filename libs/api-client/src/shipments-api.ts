@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { ApiRoutes } from '@platform/core/api'
-import { PaginationLimits } from '@platform/core/domain'
+import { PaginationLimits, ReadyBulkOutcomes } from '@platform/core/domain'
 
 import type { ApiClient } from './api-client'
 
@@ -159,6 +159,26 @@ export function setShipmentStatus(
     method: 'POST',
     body: input,
     schema: shipmentRowSchema,
+    storeId
+  })
+}
+
+const readyBulkSchema = z.object({
+  results: z.array(z.object({ shipmentId: z.string(), outcome: z.enum(ReadyBulkOutcomes) }))
+})
+export type ReadyBulkView = z.output<typeof readyBulkSchema>
+export type ReadyBulkResultView = ReadyBulkView['results'][number]
+
+// "Ready for delivery": many guides marked as picked up, one result each
+export function markShipmentsReady(
+  client: ApiClient,
+  storeId: string,
+  shipmentIds: readonly string[]
+): Promise<ReadyBulkView> {
+  return client.request(ApiRoutes.shipments.readyBulk, {
+    method: 'POST',
+    body: { shipmentIds },
+    schema: readyBulkSchema,
     storeId
   })
 }
