@@ -36,7 +36,10 @@ export function AppFrame({
         'flex flex-col',
         // The inbox is exactly the window and the page never scrolls (`clip`, not `hidden`: a box that is
         // `hidden` can still be scrolled by the browser to reveal a focused field, and not scrolled back)
-        isInbox ? 'h-[calc(100dvh-var(--cookie-room,0px))] overflow-clip' : 'min-h-dvh'
+        isInbox
+          ? // On a phone the inbox ends above the cookie banner, never under 20rem: past that the page scrolls instead
+            'h-dvh overflow-clip max-md:h-[max(20rem,calc(100dvh-var(--cookie-room,0px)))]'
+          : 'min-h-dvh'
       )}
     >
       <TopBar

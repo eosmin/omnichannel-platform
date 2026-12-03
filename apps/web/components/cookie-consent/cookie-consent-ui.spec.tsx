@@ -82,11 +82,17 @@ describe('the room the cookie banner takes', () => {
     expect(room()).toBe('')
   })
 
-  // jsdom has no stylesheet: the rules that spend the room are read from the source
-  it('is spent on screen only, and by the inbox inside its own height', () => {
+  // jsdom has no stylesheet: the rules that spend the room are read from the source. The boxes are measured in
+  // `apps/web-e2e/specs/cookie-consent.spec.ts`
+  it('is spent on a phone on screen only, and by the inbox down to a floor', () => {
     const css = readFileSync(join(__dirname, '../../app/globals.css'), 'utf8')
-    expect(css).toMatch(/@media screen \{[^@]*padding-bottom: var\(--cookie-room, 0px\)/)
+    const rules = /@media screen and \(width < 48rem\) \{([^@]*)\n\}/.exec(css)?.[1] ?? ''
+    expect(rules).toMatch(/scroll-padding-bottom: var\(--cookie-room, 0px\)/)
+    expect(rules).toMatch(/\bpadding-bottom: var\(--cookie-room, 0px\);\s*\}\s*$/)
+    expect(css.match(/var\(--cookie-room/g)).toHaveLength(2)
     const frame = readFileSync(join(__dirname, '../shell/app-frame.tsx'), 'utf8')
-    expect(frame).toContain('h-[calc(100dvh-var(--cookie-room,0px))]')
+    expect(frame).toContain(
+      'h-dvh overflow-clip max-md:h-[max(20rem,calc(100dvh-var(--cookie-room,0px)))]'
+    )
   })
 })

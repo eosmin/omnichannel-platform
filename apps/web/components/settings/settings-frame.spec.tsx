@@ -79,12 +79,21 @@ describe('the current entry of a navigation wider than the phone', () => {
     })
     jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(368)
     pathname = '/finance/payables'
-    render(
+    const frame = (
       <SettingsFrame area={'finance'} entries={entries}>
         <p>page</p>
       </SettingsFrame>
     )
+    const view = render(frame)
     // Its centre (371 + 38) goes to the centre of the row (16 + 184)
     expect(screen.getByRole('list').scrollLeft).toBe(209)
+    // Another page of the same frame: the row moves again (the stubbed box adds the same distance)
+    pathname = '/finance/fiscal'
+    view.rerender(
+      <SettingsFrame area={'finance'} entries={entries}>
+        <p>another page</p>
+      </SettingsFrame>
+    )
+    expect(screen.getByRole('list').scrollLeft).toBe(418)
   })
 })

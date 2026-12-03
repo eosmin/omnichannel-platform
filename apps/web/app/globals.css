@@ -165,8 +165,10 @@
   }
 }
 
-/* The cookie banner is fixed over the bottom of the window and says how much room it takes. On screen only: paper has no banner */
-@media screen {
+/* The cookie banner is fixed over the bottom of the window and says how much room it takes. Only a phone leaves it that room (there
+   it covers what the person came to press; a wider window keeps the banner floating over the page), and on screen only: paper
+   has no banner */
+@media screen and (width < 48rem) {
   html {
     scroll-padding-bottom: var(--cookie-room, 0px);
   }
