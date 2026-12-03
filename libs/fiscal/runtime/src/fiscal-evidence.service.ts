@@ -87,7 +87,7 @@ interface MadeFile {
 }
 
 // The evidence of a fiscal document as files of `Media` (TDD_18 §8.3, Step 4B.7b-2): the file is made from the row of the document (which is
-// immutable once accepted, so it is always the same file), put in the bucket, written down once per kind (the database says it) and scanned
+// immutable once accepted, so its content is always the same; how a type is drawn may change between versions), put in the bucket, written down once per kind (the database says it) and scanned
 // like any file before anybody is given a link. The files hold the receiver's data: they are served by a signed link to whoever reads the
 // fiscal documents, in the store of the document, and are never deleted (the database says that too).
 // Keeping evidence never decides the document: the authority has answered already, and a file that cannot be made now is made the next
@@ -184,11 +184,19 @@ export class FiscalEvidenceService {
       const made = await this.bytesOf(organizationId, documentId, kind)
       // Nothing to write (the sealed copy cannot be opened, or it is larger than what is kept as a file): there is no evidence to serve
       if (made === null) return null
+      // The drawing of a type can have changed since the row was written, so its size is written again. Before the object: if the put
+      // then fails the object is still missing and the next request does both again; the other way round the old size would stay
+      await this.unit(organizationId, () =>
+        this.prisma.client.media.updateMany({
+          where: { id: row.id, storeId },
+          data: { fileSize: made.bytes.byteLength }
+        })
+      )
       await this.storage.put(row.key, made.bytes, FiscalEvidenceContentTypes[kind])
       if (unscannable) {
         await this.unit(organizationId, () =>
           this.prisma.client.media.updateMany({
-            where: { id: row.id, status: row.status },
+            where: { id: row.id, storeId, status: row.status },
             data: { status: MediaStatus.PENDING, scannedAt: null, scanResult: DatabaseNull }
           })
         )
@@ -310,7 +318,7 @@ export class FiscalEvidenceService {
     }
   }
 
-  // What the receiver is given: made by the provider of the document from the document as it was kept (so it is the same file every time),
+  // What the receiver is given: made by the provider of the document from the document as it was kept (so it says the same every time),
   // the picture drawn from that model. A provider without a representation, or a type it does not draw, has none (null).
   private async deliveryFileOf(
     kind: FiscalEvidenceKind,

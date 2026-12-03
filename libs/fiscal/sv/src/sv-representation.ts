@@ -75,9 +75,34 @@ function addressRows(value: unknown, role: string): [string, string | null][] {
   ]
 }
 
-// A row that exists only when the document has a value for it
-function rows(entries: readonly (readonly [string, string | null])[]): FiscalRepresentationRow[] {
-  return entries.flatMap(([label, value]) => (value === null ? [] : [{ label, value }]))
+// A row that exists only when the document has a value for it, unless its name is one that is always shown: then with a dash
+function rows(
+  entries: readonly (readonly [string, string | null])[],
+  always: ReadonlySet<string> = new Set()
+): FiscalRepresentationRow[] {
+  return entries.flatMap(([label, value]) =>
+    value === null && !always.has(label) ? [] : [{ label, value: value ?? SvRepresentation.EMPTY }]
+  )
+}
+
+// The fields of the issuer and of the receiver of an invoice that the Anexo II marks A: shown even when the document holds nothing
+const INVOICE_ALWAYS: Readonly<Record<'Emisor' | 'Receptor', ReadonlySet<string>>> = {
+  Emisor: new Set([
+    'Nombre (Emisor)',
+    'NIT',
+    'Actividad económica',
+    'Departamento',
+    'Municipio',
+    'Dirección Distrito (Emisor)',
+    'Complemento',
+    'Teléfono',
+    'Correo electrónico'
+  ]),
+  Receptor: new Set([
+    'Nombre (Receptor)',
+    'Tipo de documento de identificación',
+    'Número de documento de identificación (Receptor)'
+  ])
 }
 
 const CONDITIONS: Readonly<Record<string, string>> = {
@@ -89,6 +114,8 @@ const CONDITIONS: Readonly<Record<string, string>> = {
 interface Layout {
   // The column of the table that names the related document
   readonly relatedColumn: boolean
+  // The invoice, which goes inside the parcel: drawn for a roll, with the fields marked A and the sections marked D shown even when empty
+  readonly parcel?: boolean
   // A purchase (the invoice of an excluded subject): the receiver is the SELLER, a natural person, and the body is the purchases, with no
   // sales columns
   readonly purchase?: boolean
@@ -124,6 +151,7 @@ const ADJUSTMENT: Layout = {
 const LAYOUTS: Readonly<Record<string, Layout>> = {
   [SvDocumentTypes.INVOICE]: {
     relatedColumn: false,
+    parcel: true,
     summary: [
       ...OPERATIONS,
       ...GLOBAL_DISCOUNTS,
@@ -201,7 +229,7 @@ function relatedDocuments(value: unknown): FiscalRepresentationSection | null {
   const related = list(value)
   if (related.length === 0) return null
   return {
-    heading: 'Documentos relacionados',
+    heading: SvRepresentation.RELATED_DOCUMENTS,
     rows: related.flatMap((doc, index) => {
       const type = text(doc['tipoDocumento'])
       const suffix = related.length > 1 ? ` ${index + 1}` : ''
@@ -226,40 +254,90 @@ function relatedDocuments(value: unknown): FiscalRepresentationSection | null {
   }
 }
 
+// A section the invoice has nothing for still shows its name, with a dash (Anexo I, page 47; Manual Funcional IV)
+function emptySection(heading: string): FiscalRepresentationSection {
+  return { heading, rows: [{ label: heading, value: SvRepresentation.EMPTY }] }
+}
+
+// The other documents and the sale on behalf of a third party, by the names of the fields of the schema of the authority
+function otherDocuments(value: unknown): FiscalRepresentationSection {
+  const documents = list(value)
+  if (documents.length === 0) return emptySection(SvRepresentation.OTHER_DOCUMENTS)
+  return {
+    heading: SvRepresentation.OTHER_DOCUMENTS,
+    rows: documents.flatMap((doc, index) => {
+      const suffix = documents.length > 1 ? ` ${index + 1}` : ''
+      const doctor = isRecord(doc['medico']) ? doc['medico'] : {}
+      return [
+        ...[
+          ['Documento asociado', text(doc['codDocAsociado'])],
+          ['Identificación del documento', text(doc['descDocumento'])],
+          ['Descripción del documento', text(doc['detalleDocumento'])]
+        ].map(([label, shown]) => ({
+          label: `${label}${suffix}`,
+          value: shown ?? SvRepresentation.EMPTY
+        })),
+        ...rows([
+          [`Nombre de médico${suffix}`, text(doctor['nombre'])],
+          [`NIT de médico${suffix}`, text(doctor['nit'])],
+          [`Documento de identificación de médico${suffix}`, text(doctor['docIdentificacion'])],
+          [`Código del servicio realizado${suffix}`, text(doctor['tipoServicio'])]
+        ])
+      ]
+    })
+  }
+}
+
+function thirdPartySale(value: unknown): FiscalRepresentationSection {
+  if (!isRecord(value)) return emptySection(SvRepresentation.THIRD_PARTY_SALE)
+  return {
+    heading: SvRepresentation.THIRD_PARTY_SALE,
+    rows: [
+      { label: 'NIT (Tercero)', value: text(value['nit']) ?? SvRepresentation.EMPTY },
+      { label: 'Nombre (Tercero)', value: text(value['nombre']) ?? SvRepresentation.EMPTY },
+      ...rows([['Domicilio fiscal (Tercero)', text(value['codDomiciliado'])]])
+    ]
+  }
+}
+
 // `role` is the party (Emisor or Receptor); the receiver of an invoice to a final consumer has no address on the picture (the Anexo marks it
 // as optional there, C)
 function party(
   role: 'Emisor' | 'Receptor',
   value: unknown,
   showAddress: boolean,
-  seller = false
+  seller = false,
+  always?: ReadonlySet<string>
 ): FiscalRepresentationSection {
   const data = isRecord(value) ? value : {}
   const kind = text(data['tipoDocumento'])
   return {
     heading: seller ? 'Receptor (Sujeto excluido)' : role,
-    rows: rows([
-      [`Nombre (${role})`, text(data['nombre'])],
-      ['Nombre comercial', text(data['nombreComercial'])],
-      ['NIT', text(data['nit'])],
+    rows: rows(
       [
-        'Tipo de documento de identificación',
-        kind === null ? null : (IDENTITY_NAMES.get(kind) ?? kind)
+        [`Nombre (${role})`, text(data['nombre'])],
+        ['Nombre comercial', text(data['nombreComercial'])],
+        ['NIT', text(data['nit'])],
+        [
+          'Tipo de documento de identificación',
+          kind === null ? null : (IDENTITY_NAMES.get(kind) ?? kind)
+        ],
+        [`Número de documento de identificación (${role})`, text(data['numDocumento'])],
+        ['NRC', text(data['nrc'])],
+        ['Actividad económica', text(data['descActividad'])],
+        ...(showAddress ? addressRows(data['direccion'], role) : []),
+        // The phone of the seller is optional (C) and a natural person's: the official layout does not draw it
+        ...(seller ? [] : ([['Teléfono', text(data['telefono'])]] as const)),
+        ['Correo electrónico', text(data['correo'])],
+        ...(role === 'Emisor'
+          ? ([
+              ['Código de establecimiento', text(data['codEstable'])],
+              ['Código de punto de venta', text(data['codPuntoVenta'])]
+            ] as const)
+          : [])
       ],
-      [`Número de documento de identificación (${role})`, text(data['numDocumento'])],
-      ['NRC', text(data['nrc'])],
-      ['Actividad económica', text(data['descActividad'])],
-      ...(showAddress ? addressRows(data['direccion'], role) : []),
-      // The phone of the seller is optional (C) and a natural person's: the official layout does not draw it
-      ...(seller ? [] : ([['Teléfono', text(data['telefono'])]] as const)),
-      ['Correo electrónico', text(data['correo'])],
-      ...(role === 'Emisor'
-        ? ([
-            ['Código de establecimiento', text(data['codEstable'])],
-            ['Código de punto de venta', text(data['codPuntoVenta'])]
-          ] as const)
-        : [])
-    ])
+      always
+    )
   }
 }
 
@@ -291,37 +369,56 @@ function purchaseTable(body: readonly Json[]): FiscalRepresentationTable {
   }
 }
 
+interface Column {
+  readonly name: string
+  readonly numeric: boolean
+  readonly of: (item: Json) => string
+}
+
+const column = (name: string, numeric: boolean, of: Column['of']): Column => ({ name, numeric, of })
+
+const amount = (name: string, key: string): Column => column(name, true, item => money(item[key]))
+
 function itemsTable(body: readonly Json[], layout: Layout): FiscalRepresentationTable {
   if (layout.purchase === true) return purchaseTable(body)
-  const columns = [
-    'N°',
-    ...(layout.relatedColumn ? ['N° Documento relacionado'] : []),
-    'Cantidad',
-    'Unidad de Medida',
-    'Descripción',
-    'Precio Unitario',
-    'Descuento por ítem',
-    'Ventas No Sujetas',
-    'Ventas Exentas',
-    'Ventas Gravadas'
+  const parcel = layout.parcel === true
+  // Fields marked B in the invoice: a column only when some item has something to put in it
+  const coded = parcel && body.some(item => text(item['codigo']) !== null)
+  const charged = parcel && body.some(item => (num(item['noGravado']) ?? 0) !== 0)
+  const description = column('Descripción', false, item => text(item['descripcion']) ?? '')
+  const columns: readonly Column[] = [
+    column('N°', true, item => text(item['numItem']) ?? ''),
+    ...(layout.relatedColumn
+      ? [
+          column(
+            'N° Documento relacionado',
+            false,
+            item => text(item['numeroDocumento']) ?? SvRepresentation.EMPTY
+          )
+        ]
+      : []),
+    column('Cantidad', true, item => text(item['cantidad']) ?? ''),
+    column(
+      'Unidad de Medida',
+      false,
+      item => UNIT_NAMES.get(String(item['uniMedida'])) ?? SvRepresentation.EMPTY
+    ),
+    ...(coded
+      ? [column('Código', false, item => text(item['codigo']) ?? SvRepresentation.EMPTY)]
+      : []),
+    description,
+    column('Precio Unitario', true, item => price(item['precioUni'])),
+    column('Descuento por ítem', true, item => price(item['montoDescu'])),
+    amount('Ventas No Sujetas', 'ventaNoSuj'),
+    amount('Ventas Exentas', 'ventaExenta'),
+    amount('Ventas Gravadas', 'ventaGravada'),
+    ...(charged ? [amount('Cargos / abonos que no afectan la base imponible', 'noGravado')] : [])
   ]
-  const first = layout.relatedColumn ? 2 : 1
   return {
-    columns,
-    wideColumn: first + 2,
-    numericColumns: [0, first, ...[3, 4, 5, 6, 7].map(offset => first + offset)],
-    rows: body.map(item => [
-      text(item['numItem']) ?? '',
-      ...(layout.relatedColumn ? [text(item['numeroDocumento']) ?? SvRepresentation.EMPTY] : []),
-      text(item['cantidad']) ?? '',
-      UNIT_NAMES.get(String(item['uniMedida'])) ?? SvRepresentation.EMPTY,
-      text(item['descripcion']) ?? '',
-      price(item['precioUni']),
-      price(item['montoDescu']),
-      money(item['ventaNoSuj']),
-      money(item['ventaExenta']),
-      money(item['ventaGravada'])
-    ])
+    columns: columns.map(one => one.name),
+    wideColumn: columns.indexOf(description),
+    numericColumns: columns.flatMap((one, index) => (one.numeric ? [index] : [])),
+    rows: body.map(item => columns.map(one => one.of(item)))
   }
 }
 
@@ -352,37 +449,48 @@ export function representDocument(doc: StoredFiscalDocument): FiscalRepresentati
     // The taxes sit right after the sum of the sales, where the forms of the authority draw them
     if (key === 'subTotalVentas') totals.push(...taxes)
   }
+  const parcel = layout.parcel === true
   const condition = CONDITIONS[String(summary['condicionOperacion'])]
-  const footnotes = rows([
-    ['Valor en letras', text(summary['totalLetras'])],
-    ['Condición de la operación', condition ?? null],
-    ['Observaciones', text(summary['observaciones'])]
-  ])
+  const footnotes = rows(
+    [
+      ['Valor en letras', text(summary['totalLetras'])],
+      ['Condición de la operación', condition ?? null],
+      ['Observaciones', text(summary['observaciones'])]
+    ],
+    parcel ? new Set(['Condición de la operación']) : undefined
+  )
 
-  const related = relatedDocuments(payload['documentoRelacionado'])
+  const related =
+    relatedDocuments(payload['documentoRelacionado']) ??
+    (parcel ? emptySection(SvRepresentation.RELATED_DOCUMENTS) : null)
   const query = new URLSearchParams({
     ambiente: environment,
     codGen: generationCode,
     fechaEmi: issued
   })
   return {
+    ...(parcel ? { roll: { widthMm: SvRepresentation.INVOICE_ROLL_WIDTH_MM } } : {}),
     title: SvRepresentation.TITLES[doc.documentType as keyof typeof SvRepresentation.TITLES],
     name: generationCode,
     notices: environment === '00' ? [SvRepresentation.TEST_NOTICE] : [],
     sections: [
       identification(id, seal),
-      party('Emisor', payload['emisor'], true),
-      ...(isRecord(payload['receptor'])
+      party('Emisor', payload['emisor'], true, false, parcel ? INVOICE_ALWAYS.Emisor : undefined),
+      ...(parcel || isRecord(payload['receptor'])
         ? [
             party(
               'Receptor',
               payload['receptor'],
-              doc.documentType !== SvDocumentTypes.INVOICE,
-              layout.purchase === true
+              !parcel,
+              layout.purchase === true,
+              parcel ? INVOICE_ALWAYS.Receptor : undefined
             )
           ]
         : []),
-      ...(related === null ? [] : [related])
+      ...(related === null ? [] : [related]),
+      ...(parcel
+        ? [otherDocuments(payload['otrosDocumentos']), thirdPartySale(payload['ventaTercero'])]
+        : [])
     ],
     table: itemsTable(list(payload['cuerpoDocumento']), layout),
     totals,
