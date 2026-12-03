@@ -6,10 +6,10 @@ import type { PinoLogger } from 'nestjs-pino'
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { ComplianceConfig, RetentionRun } from '@platform/core/compliance'
+import { ComplianceConfig, ErasedDataCategory, RetentionRun } from '@platform/core/compliance'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
-import { AuthorType, MessageType } from '@platform/core/domain'
+import { AuthorType, DAY_MS, MessageType } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { MediaPurpose, StorageKeys } from '@platform/core/storage'
 import { StorageService } from '@platform/core/storage-module'
@@ -405,6 +405,303 @@ describe('The data of an erased customer', () => {
     expect(await storage.head(foreign)).not.toBeNull()
     expect(await owner.media.count({ where: { id: mediaId } })).toBe(1)
     expect(report).toMatchObject({ cleared: false, filesLeft: 1 })
+  })
+
+  // The mark and its entry are one fact: once the customer is marked no run writes the entry again (Step 7.3). No file here: the cases
+  // are about the database
+  describe('the record of the clearing', () => {
+    async function erasedWithText(): Promise<string> {
+      const conversation = await createConversationOf(owner, { storeId: ctx.storeA.id })
+      await owner.customer.update({
+        where: { id: conversation.customerId },
+        data: { erasedAt: new Date() }
+      })
+      await createMessage(owner, {
+        storeId: ctx.storeA.id,
+        conversationId: conversation.id,
+        content: SAID
+      })
+      return conversation.customerId
+    }
+    const markOf = async (id: string) =>
+      (await owner.customer.findUniqueOrThrow({ where: { id } })).erasedDataPurgedAt
+    const entriesOf = (id: string) =>
+      owner.auditLog.findMany({
+        where: { action: AuditAction.CUSTOMER_ERASED_DATA_CLEARED, resourceId: id },
+        select: { storeId: true, userId: true, resourceType: true, metadata: true }
+      })
+
+    it('does not mark a customer whose entry cannot be written, and marks and records it once it can', async () => {
+      const customerId = await erasedWithText()
+      const name = `refuse_audit_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+      try {
+        await owner.$executeRawUnsafe(
+          `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+        )
+        await owner.$executeRawUnsafe(
+          `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.resource_id = '${customerId}' AND NEW.action = '${AuditAction.CUSTOMER_ERASED_DATA_CLEARED}') EXECUTE FUNCTION ${name}()`
+        )
+
+        await expect(eraser.clear(ctx.storeA.id, customerId)).rejects.toThrow()
+
+        expect(await markOf(customerId)).toBeNull()
+        expect(await entriesOf(customerId)).toEqual([])
+      } finally {
+        await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON audit_logs`)
+        await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+      }
+
+      expect(await eraser.clear(ctx.storeA.id, customerId)).toMatchObject({ cleared: true })
+      expect(await markOf(customerId)).not.toBeNull()
+      expect(await entriesOf(customerId)).toEqual([
+        {
+          storeId: ctx.storeA.id,
+          userId: null,
+          resourceType: 'customer',
+          // The text went in the run that could not record: the counts are the ones of the run that did
+          metadata: {
+            messages: 0,
+            revisions: 0,
+            conversationNotes: 0,
+            notifications: 0,
+            files: 0
+          }
+        }
+      ])
+    })
+
+    // A process that is killed runs nothing after the commit that marked the customer
+    it('has the entry as soon as the mark is committed, even if the process dies right then', async () => {
+      const customerId = await erasedWithText()
+      const real = new JobContext(worker)
+      let died: () => void = () => undefined
+      const death = new Promise<void>(resolve => (died = resolve))
+      const dying = {
+        forStore: async <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+          const result = (await real.forStore(...args)) as T
+          if ((await markOf(customerId)) === null) return result
+          died()
+          return new Promise<T>(() => undefined)
+        }
+      } as unknown as JobContext
+
+      void new ErasedCustomerData(worker, dying, storage, app.get(AuditService), logger).clear(
+        ctx.storeA.id,
+        customerId
+      )
+      await death
+
+      expect((await entriesOf(customerId)).map(entry => entry.metadata)).toEqual([
+        { messages: 1, revisions: 0, conversationNotes: 0, notifications: 0, files: 0 }
+      ])
+      await eraser.clear(ctx.storeA.id, customerId)
+      expect(await entriesOf(customerId)).toHaveLength(1)
+    })
+
+    async function refusing<T>(condition: string, work: () => Promise<T>): Promise<T> {
+      const name = `refuse_audit_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+      try {
+        await owner.$executeRawUnsafe(
+          `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+        )
+        await owner.$executeRawUnsafe(
+          `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (${condition}) EXECUTE FUNCTION ${name}()`
+        )
+        return await work()
+      } finally {
+        await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON audit_logs`)
+        await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+      }
+    }
+    const batchesOf = async (id: string) =>
+      (
+        await owner.auditLog.findMany({
+          where: { action: AuditAction.CUSTOMER_ERASED_DATA_BATCH_CLEARED, resourceId: id },
+          select: { metadata: true }
+        })
+      ).map(entry => entry.metadata)
+    const textsOf = async (id: string) =>
+      (
+        await owner.message.findMany({
+          where: { conversation: { customerId: id } },
+          select: { content: true }
+        })
+      ).map(message => message.content)
+    const noteOn = (id: string) =>
+      owner.conversation.updateMany({ where: { customerId: id }, data: { csatComment: SAID } })
+
+    it('keeps a batch whose entry cannot be written, clears the other categories, and does it the next run', async () => {
+      const customerId = await erasedWithText()
+      await noteOn(customerId)
+
+      await refusing(
+        `NEW.resource_id = '${customerId}' AND NEW.metadata ->> 'category' = '${ErasedDataCategory.MESSAGES}'`,
+        () => expect(eraser.clear(ctx.storeA.id, customerId)).rejects.toThrow()
+      )
+
+      expect(await textsOf(customerId)).toEqual([SAID])
+      expect(await batchesOf(customerId)).toEqual([
+        { category: ErasedDataCategory.CONVERSATION_NOTES, count: 1 }
+      ])
+      expect(await markOf(customerId)).toBeNull()
+
+      await eraser.clear(ctx.storeA.id, customerId)
+      expect(await textsOf(customerId)).toEqual([PLACEHOLDER])
+      expect(await batchesOf(customerId)).toContainEqual({
+        category: ErasedDataCategory.MESSAGES,
+        count: 1
+      })
+    })
+
+    it('has the entry of a batch as soon as the batch is committed, even if the process dies right then', async () => {
+      const customerId = await erasedWithText()
+      const real = new JobContext(worker)
+      let died: () => void = () => undefined
+      const death = new Promise<void>(resolve => (died = resolve))
+      const dying = {
+        forStore: async <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+          const result = (await real.forStore(...args)) as T
+          if ((await textsOf(customerId))[0] !== PLACEHOLDER) return result
+          died()
+          return new Promise<T>(() => undefined)
+        }
+      } as unknown as JobContext
+
+      void new ErasedCustomerData(worker, dying, storage, app.get(AuditService), logger).clear(
+        ctx.storeA.id,
+        customerId
+      )
+      await death
+
+      expect(await batchesOf(customerId)).toEqual([
+        { category: ErasedDataCategory.MESSAGES, count: 1 }
+      ])
+      expect(await markOf(customerId)).toBeNull()
+    })
+
+    it('keeps the row of a file whose entry cannot be written, and records it when the row goes', async () => {
+      const customerId = await erasedWithText()
+      const mediaId = randomUUID()
+      const row = (id: string, key: string) =>
+        owner.media.create({
+          data: {
+            id,
+            storeId: ctx.storeA.id,
+            purpose: MediaPurpose.MESSAGE,
+            customerId,
+            key,
+            filename: 'maria.txt',
+            contentType: 'text/plain',
+            fileSize: 1
+          }
+        })
+      await row(mediaId, StorageKeys.message(ctx.storeA.id, mediaId, 'a.txt'))
+      // A key outside the store is never deleted: its row stays, with the name of the file taken out once
+      const stuck = randomUUID()
+      await row(stuck, StorageKeys.message(ctx.storeB.id, stuck, 'a.txt'))
+      const bucket = { delete: () => Promise.resolve() } as unknown as StorageService
+      const run = () =>
+        new ErasedCustomerData(
+          worker,
+          new JobContext(worker),
+          bucket,
+          app.get(AuditService),
+          logger
+        ).clear(ctx.storeA.id, customerId)
+
+      await refusing(
+        `NEW.resource_id = '${customerId}' AND NEW.metadata ->> 'category' = '${ErasedDataCategory.FILES}'`,
+        () => expect(run()).rejects.toThrow()
+      )
+      expect(await owner.media.count({ where: { id: { in: [mediaId, stuck] } } })).toBe(2)
+
+      await run()
+      await run()
+
+      expect(await owner.media.count({ where: { id: mediaId } })).toBe(0)
+      expect(
+        (await batchesOf(customerId)).filter(m =>
+          JSON.stringify(m).includes(ErasedDataCategory.FILES)
+        )
+      ).toEqual([{ category: ErasedDataCategory.FILES, count: 1, redacted: 1 }])
+    })
+
+    it('goes on to the next customer when one cannot be recorded, says it failed, and takes it again the next time', async () => {
+      const refused = await erasedWithText()
+      const other = await erasedWithText()
+      const sweep = new ErasedCustomerSweep(
+        worker,
+        new JobContext(worker),
+        eraser,
+        logger,
+        app.get(AuditService)
+      )
+
+      const report = await refusing(`NEW.resource_id = '${refused}'`, () => sweep.run())
+
+      expect(report.failed).toBeGreaterThanOrEqual(1)
+      expect(await markOf(refused)).toBeNull()
+      expect(await textsOf(refused)).toEqual([SAID])
+      expect(await markOf(other)).not.toBeNull()
+
+      await sweep.run()
+      expect(await markOf(refused)).not.toBeNull()
+    })
+
+    // The sweep takes a marked customer only while its mark is recent: a write that landed late and cannot be cleared must stay in reach
+    it('keeps a marked customer in reach of the sweep while a later write cannot be cleared', async () => {
+      const customerId = await erasedWithText()
+      await eraser.clear(ctx.storeA.id, customerId)
+      // Almost out of the window
+      const old = new Date(
+        Date.now() - (ComplianceConfig.ERASED_DATA_RECHECK_DAYS * DAY_MS - 60_000)
+      )
+      await owner.customer.update({ where: { id: customerId }, data: { erasedDataPurgedAt: old } })
+      // A run with nothing left to do does not keep it there
+      await eraser.clear(ctx.storeA.id, customerId)
+      expect(await markOf(customerId)).toEqual(old)
+
+      await noteOn(customerId)
+      await refusing(`NEW.resource_id = '${customerId}'`, () =>
+        expect(eraser.clear(ctx.storeA.id, customerId)).rejects.toThrow()
+      )
+
+      expect((await markOf(customerId))?.getTime()).toBeGreaterThan(Date.now() - 60_000)
+      await eraser.clear(ctx.storeA.id, customerId)
+      expect(
+        await owner.conversation.count({ where: { customerId, csatComment: { not: null } } })
+      ).toBe(0)
+    })
+
+    it('records the clearing once when two runs of one customer meet', async () => {
+      const customerId = await erasedWithText()
+      const real = new JobContext(worker)
+      // Both read the customer as not marked before either marks it
+      let arrived = 0
+      let open: () => void = () => undefined
+      const both = new Promise<void>(resolve => (open = resolve))
+      const meeting = {
+        forStore: async <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+          const result = (await real.forStore(...args)) as T
+          if (arrived < 2) {
+            arrived += 1
+            if (arrived === 2) open()
+            await both
+          }
+          return result
+        }
+      } as unknown as JobContext
+      const run = () =>
+        new ErasedCustomerData(worker, meeting, storage, app.get(AuditService), logger).clear(
+          ctx.storeA.id,
+          customerId
+        )
+
+      await Promise.all([run(), run()])
+      await app.get(AuditService).onModuleDestroy()
+
+      expect(await entriesOf(customerId)).toHaveLength(1)
+    })
   })
 
   it('says it skipped a customer who is gone or was not erased, and touches nothing', async () => {

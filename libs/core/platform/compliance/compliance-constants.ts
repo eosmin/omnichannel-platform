@@ -192,6 +192,16 @@ export const RetentionDefaults = {
   notificationDays: DataRetentionPolicies.NOTIFICATIONS.defaultDays
 } as const satisfies Record<RetentionField, number>
 
+// The categories of the data of an erased customer, as its batch audit entries name them
+export const ErasedDataCategory = {
+  MESSAGES: 'messages',
+  REVISIONS: 'revisions',
+  CONVERSATION_NOTES: 'conversationNotes',
+  NOTIFICATIONS: 'notifications',
+  FILES: 'files'
+} as const
+export type ErasedDataCategoryName = (typeof ErasedDataCategory)[keyof typeof ErasedDataCategory]
+
 // The retention run of a store (TDD_05 §10.4): the hourly scheduler picks the stores whose local clock reads
 // LOCAL_HOUR, and each category takes batches of BATCH_SIZE rows up to MAX_BATCHES of them, oldest first. A
 // category that stops on a full batch says so in the log, and the next night takes the rest.

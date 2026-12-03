@@ -1,9 +1,14 @@
 import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
-import { AuditAction } from '@platform/core/audit'
+import { AuditAction, type AuditActionType } from '@platform/core/audit'
 import { AuditService } from '@platform/core/audit-module'
-import { ComplianceConfig, RetentionRun } from '@platform/core/compliance'
+import {
+  ComplianceConfig,
+  ErasedDataCategory,
+  type ErasedDataCategoryName,
+  RetentionRun
+} from '@platform/core/compliance'
 import { JobContext, PrismaService } from '@platform/core/database'
 import { MessageMetadataKeys, MessageType } from '@platform/core/domain'
 import { errorName } from '@platform/core/errors'
@@ -117,16 +122,24 @@ export class ErasedCustomerData {
       }
     }
     report.messages = await attempt(() =>
-      this.inStore(storeId, until, limit => this.messages(storeId, customerId, limit))
+      this.inStore(storeId, customerId, ErasedDataCategory.MESSAGES, until, limit =>
+        this.messages(storeId, customerId, limit)
+      )
     )
     report.revisions = await attempt(() =>
-      this.inStore(storeId, until, limit => this.revisions(storeId, customerId, limit))
+      this.inStore(storeId, customerId, ErasedDataCategory.REVISIONS, until, limit =>
+        this.revisions(storeId, customerId, limit)
+      )
     )
     report.csatComments = await attempt(() =>
-      this.inStore(storeId, until, limit => this.conversationNotes(storeId, customerId, limit))
+      this.inStore(storeId, customerId, ErasedDataCategory.CONVERSATION_NOTES, until, limit =>
+        this.conversationNotes(storeId, customerId, limit)
+      )
     )
     report.notifications = await attempt(() =>
-      this.inStore(storeId, until, limit => this.notifications(storeId, customerId, limit))
+      this.inStore(storeId, customerId, ErasedDataCategory.NOTIFICATIONS, until, limit =>
+        this.notifications(storeId, customerId, limit)
+      )
     )
     let filesLeft = 0
     await attempt(async () => {
@@ -136,6 +149,10 @@ export class ErasedCustomerData {
       return { deleted: outcome.deleted, more: outcome.more }
     })
     report.filesLeft = filesLeft
+    // A marked customer whose later writes were not all cleared stays in reach of the sweep, which only takes recent marks
+    if (!firstTime && (failures.length > 0 || more || filesLeft > 0)) {
+      await this.keepInRecheck(storeId, customerId)
+    }
     if (failures.length > 0) {
       this.logger.info(
         { storeId, customerId, ...report },
@@ -149,30 +166,7 @@ export class ErasedCustomerData {
     report.unfinished = more && report.filesLeft === 0
     if (!more && report.filesLeft === 0) {
       report.cleared = true
-      if (firstTime) {
-        await this.jobContext.forStore(storeId, () =>
-          this.prisma.client.customer.updateMany({
-            where: { id: customerId, storeId, erasedAt: { not: null } },
-            data: { erasedDataPurgedAt: new Date() }
-          })
-        )
-      }
-      // The end of the erasure, with counts only: when the data was gone is what the entry of the request cannot say
-      if (firstTime)
-        this.audit.log({
-          action: AuditAction.CUSTOMER_ERASED_DATA_CLEARED,
-          actor: { system: true },
-          storeId,
-          resourceType: 'customer',
-          resourceId: customerId,
-          metadata: {
-            messages: report.messages,
-            revisions: report.revisions,
-            conversationNotes: report.csatComments,
-            notifications: report.notifications,
-            files: report.files
-          }
-        })
+      if (firstTime) await this.markCleared(storeId, customerId, report)
     }
     this.logger.info(
       { storeId, customerId, ...report },
@@ -181,13 +175,84 @@ export class ErasedCustomerData {
     return report
   }
 
-  // One category in batches. `step` clears one batch and says how many it took; a batch that comes back short ends the category
-  private inStore(storeId: string, until: number, step: (limit: number) => Promise<number>) {
+  // Moves the mark to now, so the sweep takes the customer again; nothing is recorded, as nothing is cleared by it. A failure is only
+  // logged: it must not hide the failure of the run
+  private async keepInRecheck(storeId: string, customerId: string): Promise<void> {
+    try {
+      await this.jobContext.forStore(storeId, () =>
+        this.prisma.client.customer.updateMany({
+          where: { id: customerId, storeId, erasedDataPurgedAt: { not: null } },
+          data: { erasedDataPurgedAt: new Date() }
+        })
+      )
+    } catch (error) {
+      this.logger.error(
+        { storeId, customerId, errorName: errorName(error) },
+        'an erased customer with data left could not be kept for the next sweep'
+      )
+    }
+  }
+
+  // The end of the erasure, with counts only: when the data was gone is what the entry of the request cannot say. The mark and its entry
+  // are one unit: a marked customer is never recorded again, so a mark without its entry would lose it for good. Only the run that marks
+  // records (two runs of one customer can meet). The counts are the ones of this run; what earlier runs cleared is in their batch entries
+  private markCleared(storeId: string, customerId: string, report: ErasedDataReport) {
+    return this.jobContext.forStore(storeId, async () => {
+      const marked = await this.prisma.client.customer.updateMany({
+        where: { id: customerId, storeId, erasedAt: { not: null }, erasedDataPurgedAt: null },
+        data: { erasedDataPurgedAt: new Date() }
+      })
+      if (marked.count !== 1) return
+      await this.record(AuditAction.CUSTOMER_ERASED_DATA_CLEARED, storeId, customerId, {
+        messages: report.messages,
+        revisions: report.revisions,
+        conversationNotes: report.csatComments,
+        notifications: report.notifications,
+        files: report.files
+      })
+    })
+  }
+
+  // Throws when it cannot be written, which rolls back the unit it is called in
+  private record(
+    action: AuditActionType,
+    storeId: string,
+    customerId: string,
+    metadata: Record<string, unknown>
+  ): Promise<void> {
+    return this.audit.logInTransaction({
+      action,
+      actor: { system: true },
+      storeId,
+      resourceType: 'customer',
+      resourceId: customerId,
+      metadata
+    })
+  }
+
+  // One category in batches. `step` clears one batch and says how many it took; a batch that comes back short ends the category. Each
+  // batch and its entry are one unit: what is cleared is recorded then, whether or not the run ever gets to mark the customer
+  private inStore(
+    storeId: string,
+    customerId: string,
+    category: ErasedDataCategoryName,
+    until: number,
+    step: (limit: number) => Promise<number>
+  ) {
     return inBatches(
       RetentionRun.BATCH_SIZE,
       batchCap(until),
       async () => {
-        const taken = await this.jobContext.forStore(storeId, () => step(RetentionRun.BATCH_SIZE))
+        const taken = await this.jobContext.forStore(storeId, async () => {
+          const count = await step(RetentionRun.BATCH_SIZE)
+          if (count > 0) {
+            await this.record(AuditAction.CUSTOMER_ERASED_DATA_BATCH_CLEARED, storeId, customerId, {
+              category,
+              count
+            })
+          }
+          return count
+        })
         return { taken, deleted: taken }
       },
       () => Date.now() > until
@@ -326,19 +391,34 @@ export class ErasedCustomerData {
       }
       // A row that stays (a key that is not ours, a bucket that failed) is the trace of an object, not a place to keep the text of the person
       const kept = handled.filter(file => !removable.includes(file.id)).map(file => file.id)
-      if (kept.length > 0) {
-        await this.jobContext.forStore(storeId, () =>
-          this.prisma.client.media.updateMany({
-            where: { id: { in: kept }, storeId },
+      if (kept.length > 0 || removable.length > 0) {
+        // The rows and their entry in one unit. The objects are already gone: a unit that is refused leaves the rows, and the next run
+        // asks the bucket again (a missing object is no error) and records them then
+        deleted += await this.jobContext.forStore(storeId, async () => {
+          const redacted = await this.prisma.client.media.updateMany({
+            where: {
+              id: { in: kept },
+              storeId,
+              // Only what still holds something: a row that stays for good must not be recorded every night
+              OR: [
+                { filename: { not: ComplianceConfig.ERASED_CONTENT_PLACEHOLDER } },
+                { caption: { not: null } }
+              ]
+            },
             data: { filename: ComplianceConfig.ERASED_CONTENT_PLACEHOLDER, caption: null }
           })
-        )
-      }
-      if (removable.length > 0) {
-        const removed = await this.jobContext.forStore(storeId, () =>
-          this.prisma.client.media.deleteMany({ where: { id: { in: removable }, storeId } })
-        )
-        deleted += removed.count
+          const removed = await this.prisma.client.media.deleteMany({
+            where: { id: { in: removable }, storeId }
+          })
+          if (removed.count > 0 || redacted.count > 0) {
+            await this.record(AuditAction.CUSTOMER_ERASED_DATA_BATCH_CLEARED, storeId, customerId, {
+              category: ErasedDataCategory.FILES,
+              count: removed.count,
+              redacted: redacted.count
+            })
+          }
+          return removed.count
+        })
       }
       if (stopped) return { deleted, left, more: true }
       after = rows.at(-1)?.id ?? after

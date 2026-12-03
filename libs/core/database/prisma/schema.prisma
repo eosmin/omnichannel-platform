@@ -412,7 +412,8 @@ model Customer {
   locale                String? // Detected from channel/messages, for customer-facing copy
   erasedAt              DateTime? @map("erased_at")
   // When the data that hangs from an erased customer (the text of its messages, its files, the names in its notifications) was all cleared: the
-  // sweep takes the erased customers that have none (a partial index in raw SQL, Prisma cannot express it)
+  // sweep takes the erased customers that have none (a partial index in raw SQL, Prisma cannot express it). While a later write of a marked
+  // customer is left to clear the date moves to now, to keep the sweep on it: the date of the clearing is in its audit entry
   erasedDataPurgedAt    DateTime? @map("erased_data_purged_at")
   // When the sweep last tried to clear it: the sweep takes the ones tried longest ago first, so a customer that always fails does not starve the rest
   erasedDataAttemptedAt DateTime? @map("erased_data_attempted_at")
