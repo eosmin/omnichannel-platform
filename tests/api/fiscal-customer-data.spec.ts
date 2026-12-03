@@ -25,7 +25,8 @@ const FORBIDDEN = 403
 const NOT_FOUND = 404
 const CONFLICT = 409
 
-const TAX_ID = 'ZQ-TAX-4455667'
+// Its last four are no hex digits: they are searched in answers full of random ids, which could spell digits by chance
+const TAX_ID = 'ZQ-TAX-44-KXQW'
 const REGISTRATION = 'ZQ-REG-889900'
 const ACTIVITY = 'Retail of zq goods'
 const ADDRESS = { line1: 'Zq Street 12', city: 'Zq City' }

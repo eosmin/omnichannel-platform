@@ -28,6 +28,7 @@ import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
+import { withoutRandomValues } from '../helpers/leaks'
 import { unopenableSealed } from '../helpers/sealed-fixture'
 import { eraseSellerByHand } from '../helpers/seller-erase'
 
@@ -573,9 +574,37 @@ describe('The annex of purchases from excluded subjects (D20b-2)', () => {
         })
         expect(item.sourceSha256).toMatch(/^[0-9a-f]{64}$/u)
       }
-      // Nothing of the seller or of a figure is in what the constancia keeps
-      const kept = JSON.stringify(written)
-      for (const secret of [NAME_A, NUMBER_A, '20000']) expect(kept).not.toContain(secret)
+      // Nothing of the seller or of a figure is in what the constancia keeps: it holds these keys and no other, and none of the figure,
+      // the name or the number is anywhere outside its random ids, digests and instants (which can spell a figure by chance)
+      expect(Object.keys(written ?? {}).sort()).toEqual([
+        'annexId',
+        'contentSha256',
+        'exportedAt',
+        'exportedBy',
+        'id',
+        'month',
+        'organizationId',
+        'purchaseItems',
+        'rowCount',
+        'sourcesSha256',
+        'year'
+      ])
+      for (const item of written?.purchaseItems ?? []) {
+        expect(Object.keys(item).sort()).toEqual([
+          'exportId',
+          'id',
+          'included',
+          'invoiceDocumentId',
+          'invoiceState',
+          'organizationId',
+          'purchaseId',
+          'sourceSha256'
+        ])
+      }
+      const kept = withoutRandomValues(JSON.stringify(written))
+      for (const secret of [NAME_A, NUMBER_A, '20000', '200.00']) {
+        expect(kept).not.toContain(secret)
+      }
       const again = await api(app, actor, ctx.storeA).get(monthUrl(7))
       expect(again.status).toBe(OK)
       expect(notices(again)).toContain(`${FiscalAnnexNotices.RE_EXPORT}=1`)
