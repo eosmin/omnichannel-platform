@@ -1779,6 +1779,136 @@ describe('The retention run of the worker', () => {
       expect(await owner.customer.count({ where: { id: fine.absorbed.id } })).toBe(0)
     })
 
+    // The customer and the entry that says so are one unit (Step 7.3): the entry of the run is written at the end and names no store
+    describe('the record of a purged merge', () => {
+      const entriesOf = (absorbedId: string) =>
+        owner.auditLog.findMany({
+          where: { action: AuditAction.CUSTOMER_MERGE_PURGED, resourceId: absorbedId },
+          select: { storeId: true, userId: true, resourceType: true, metadata: true }
+        })
+      const isThere = (id: string) => owner.customer.count({ where: { id } })
+
+      async function refusing<T>(condition: string, work: () => Promise<T>): Promise<T> {
+        const name = `refuse_audit_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(
+            `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+          )
+          await owner.$executeRawUnsafe(
+            `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.action = '${AuditAction.CUSTOMER_MERGE_PURGED}' AND ${condition}) EXECUTE FUNCTION ${name}()`
+          )
+          return await work()
+        } finally {
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON audit_logs`)
+          await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+        }
+      }
+      // What other cases left past its window goes first, so each case sees only its own
+      beforeEach(async () => {
+        await cleaner.run(now).catch(() => undefined)
+      })
+      const due = () => merge({ unmergeUntil: daysAgo(1, now) })
+
+      it('records the customer that went, with the store, ids only', async () => {
+        const past = await due()
+
+        await cleaner.run(now)
+
+        expect(await entriesOf(past.absorbed.id)).toEqual([
+          {
+            storeId: ctx.storeA.id,
+            userId: null,
+            resourceType: 'customer',
+            metadata: { mergeId: past.row.id, customerDeleted: true }
+          }
+        ])
+      })
+
+      it('says that no customer was deleted for a merge that was undone', async () => {
+        const undone = await merge({
+          unmergeUntil: daysAgo(1, now),
+          unmergedAt: daysAgo(10, now),
+          stillAbsorbed: false
+        })
+
+        await cleaner.run(now)
+
+        expect((await entriesOf(undone.absorbed.id)).map(entry => entry.metadata)).toEqual([
+          { mergeId: undone.row.id, customerDeleted: false }
+        ])
+      })
+
+      it('keeps a customer whose entry cannot be written, goes on with the rest, fails the run, and takes it the next one', async () => {
+        const refused = await due()
+        const fine = await due()
+
+        await refusing(`NEW.resource_id = '${refused.absorbed.id}'`, () =>
+          expect(cleaner.run(now)).rejects.toThrow('mergedCustomers')
+        )
+
+        expect(await isThere(refused.absorbed.id)).toBe(1)
+        expect(await owner.customerMerge.count({ where: { id: refused.row.id } })).toBe(1)
+        expect(await isThere(fine.absorbed.id)).toBe(0)
+        expect(await entriesOf(fine.absorbed.id)).toHaveLength(1)
+
+        await cleaner.run(now)
+        expect(await isThere(refused.absorbed.id)).toBe(0)
+        expect(await entriesOf(refused.absorbed.id)).toHaveLength(1)
+      })
+
+      // A merge the database refuses to delete (one an earlier case left) says nothing about the audit log and does not start the count again
+      it('stops after three refused entries in a row', async () => {
+        const merges = [await due(), await due(), await due(), await due(), await due()]
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await refusing('true', () => expect(cleaner.run(now)).rejects.toThrow())
+          expect(spy).toHaveBeenCalledTimes(PlatformCleanup.MAX_RECORD_REFUSALS_IN_A_ROW)
+        } finally {
+          spy.mockRestore()
+        }
+        for (const past of merges) expect(await isThere(past.absorbed.id)).toBe(1)
+      })
+
+      it('counts only refusals in a row: a merge that is recorded between them starts again', async () => {
+        const merges = []
+        for (let at = 0; at < 8; at += 1) merges.push(await due())
+        const turn = `refuse_turn_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await owner.$executeRawUnsafe(`CREATE SEQUENCE ${turn}`)
+          await owner.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${turn} TO PUBLIC`)
+          await refusing(`nextval('${turn}') % 2 = 1`, () =>
+            expect(cleaner.run(now)).rejects.toThrow()
+          )
+          expect(spy).toHaveBeenCalledTimes(merges.length)
+        } finally {
+          spy.mockRestore()
+          await owner.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${turn}`)
+        }
+      })
+
+      // A process that is killed runs nothing after the commit that deleted
+      it('has the entry as soon as the deletion is committed, even if the process dies right then', async () => {
+        const past = await due()
+        const real = new JobContext(worker)
+        let died: () => void = () => undefined
+        const death = new Promise<void>(resolve => (died = resolve))
+        const dying = {
+          forStore: async <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+            const result = (await real.forStore(...args)) as T
+            if ((await isThere(past.absorbed.id)) !== 0) return result
+            died()
+            return new Promise<T>(() => undefined)
+          }
+        } as unknown as JobContext
+
+        void new PlatformCleaner(worker, dying, logger, app.get(AuditService), false).run(now)
+        await death
+
+        expect(await entriesOf(past.absorbed.id)).toHaveLength(1)
+      })
+    })
+
     it('keeps the audit entry of a merge: the cleanup does not reach audit_logs', async () => {
       const entry = await owner.auditLog.create({
         data: {

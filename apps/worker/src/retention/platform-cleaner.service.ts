@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
-import { AuditService } from '@platform/core/audit-module'
+import { AuditService, isAuditRecordRefusal } from '@platform/core/audit-module'
 import {
   COOKIE_CONSENT_RETENTION_ENABLED,
   DataRetentionPolicies,
@@ -35,6 +35,12 @@ export interface PlatformCleanupReport {
 }
 
 type Category = Exclude<keyof PlatformCleanupReport, 'more'>
+
+// The refused audit entries of one run of the merges, over every store
+interface Unrecorded {
+  error?: unknown
+  inARow: number
+}
 
 // What is not a store's to configure (TDD_05 §10.4, daily): the sessions past expiresAt (a consumed row stays until then,
 // because reuse detection needs it), the verification tokens that are expired or were used a day ago, the deliveries of the
@@ -271,13 +277,15 @@ export class PlatformCleaner {
   // absorbed (`mergedIntoId` set) is deleted: one that an undo brought back, or that nobody absorbed, is a live
   // customer and stays, and its merge row (already `unmergedAt`) is only history. A customer the database will not
   // delete (a conversation or an order still points to it) is left, said in the log, and tried again tomorrow; the
-  // walk by id lets the rest of the batch go on past it.
+  // walk by id lets the rest of the batch go on past it. Each merge and its audit entry are one unit: one that cannot be
+  // recorded stays, and the category fails after the other stores, or at once after a few in a row (the log and not the row)
   private async mergedCustomers(now: Date): Promise<BatchOutcome> {
     let deleted = 0
     let more = false
+    const unrecorded: Unrecorded = { inARow: 0 }
     try {
       await inEachStoreStrict(this.prisma, async storeId => {
-        const outcome = await this.mergedCustomersOfStore(storeId, now)
+        const outcome = await this.mergedCustomersOfStore(storeId, now, unrecorded)
         deleted += outcome.deleted
         more = more || outcome.more
       })
@@ -287,10 +295,15 @@ export class PlatformCleaner {
       const total = deleted + (inner?.deleted ?? 0)
       throw total > 0 ? new PartialRunError(total, inner?.original ?? error) : error
     }
+    if (unrecorded.error !== undefined) throw new PartialRunError(deleted, unrecorded.error)
     return { deleted, more }
   }
 
-  private async mergedCustomersOfStore(storeId: string, now: Date): Promise<BatchOutcome> {
+  private async mergedCustomersOfStore(
+    storeId: string,
+    now: Date,
+    unrecorded: Unrecorded
+  ): Promise<BatchOutcome> {
     let after = ''
     let deleted = 0
     let more = false
@@ -305,6 +318,7 @@ export class PlatformCleaner {
       )
       for (const merge of merges) {
         try {
+          let recorded = false
           // One context for each merge: a customer the database refuses to delete fails its own transaction, and the rest go on
           deleted += await this.jobContext.forStore(storeId, async () => {
             let removed = 0
@@ -317,13 +331,31 @@ export class PlatformCleaner {
             const rows = await this.prisma.client.customerMerge.deleteMany({
               where: { id: merge.id, storeId }
             })
+            if (removed > 0 || rows.count > 0) {
+              await this.audit.logInTransaction({
+                action: AuditAction.CUSTOMER_MERGE_PURGED,
+                actor: { system: true },
+                storeId,
+                resourceType: 'customer',
+                resourceId: merge.absorbedId,
+                metadata: { mergeId: merge.id, customerDeleted: removed > 0 }
+              })
+              recorded = true
+            }
             return merge.unmergedAt === null ? removed : rows.count
           })
+          // Only a written entry says that the log takes entries again
+          if (recorded) unrecorded.inARow = 0
         } catch (error) {
           this.logger.warn(
             { mergeId: merge.id, errorName: errorName(error) },
             'a merge past its window could not be cleaned up'
           )
+          if (!isAuditRecordRefusal(error)) continue
+          unrecorded.error = error
+          unrecorded.inARow += 1
+          if (unrecorded.inARow >= PlatformCleanup.MAX_RECORD_REFUSALS_IN_A_ROW)
+            throw new PartialRunError(deleted, error)
         }
       }
       after = merges.at(-1)?.id ?? after
