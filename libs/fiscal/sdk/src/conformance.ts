@@ -118,6 +118,8 @@ export interface ConformanceStepResult {
   readonly outcome: ConformanceOutcome
   // A code (of the provider, of the authority or of this run), never free text
   readonly code: string | null
+  // What the provider package reads of a refusal of the authority (the field it names, its notice): see `refusalNotes`
+  readonly notes?: readonly string[]
 }
 
 export interface ConformanceDocumentTotals {
@@ -170,6 +172,9 @@ export interface ConformanceOptions {
     built: BuiltDocument,
     input: FiscalBuildInput
   ) => FiscalCreditedDocument | null
+  // What the report may keep of the answer of a refusal: the provider package knows its shape and what in it is safe. The run holds each
+  // note to a length, with no long number and no address of mail, and keeps a few
+  readonly refusalNotes?: (response: Readonly<Record<string, unknown>>) => readonly string[]
 }
 
 // What a run that found a secret in its own report can still say: numbers only (they cannot carry a secret), so the person who ran it
@@ -195,6 +200,21 @@ export class ConformanceLeakError extends Error {
 const CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,60}$/
 export const safeCode = (value: unknown): string =>
   typeof value === 'string' && CODE_SHAPE.test(value) ? value : ConformanceCodes.UNREADABLE
+
+const NOTE_MAX_LENGTH = 160
+const NOTES_PER_STEP = 10
+const NOTE_FORBIDDEN = /\d{4}|@/
+function notesOf(
+  options: ConformanceOptions,
+  response: Readonly<Record<string, unknown>> | undefined
+): { notes?: readonly string[] } {
+  if (response === undefined || options.refusalNotes === undefined) return {}
+  const notes = options
+    .refusalNotes(response)
+    .filter(note => note.length <= NOTE_MAX_LENGTH && !NOTE_FORBIDDEN.test(note))
+    .slice(0, NOTES_PER_STEP)
+  return notes.length === 0 ? {} : { notes }
+}
 
 const emptyTotals = (): ConformanceDocumentTotals => ({
   planned: 0,
@@ -258,9 +278,17 @@ export async function runConformance(
     documentType: string | null,
     outcome: ConformanceOutcome,
     code: string | null,
-    succeeded: boolean
+    succeeded: boolean,
+    response?: Readonly<Record<string, unknown>>
   ): void => {
-    results.push({ id: step.id, kind: step.kind, documentType, outcome, code })
+    results.push({
+      id: step.id,
+      kind: step.kind,
+      documentType,
+      outcome,
+      code,
+      ...notesOf(options, response)
+    })
     if (code !== null) codes[code] = (codes[code] ?? 0) + 1
     for (const tag of step.tags) {
       const entry = (tags[tag] ??= { planned: 0, succeeded: 0 })
@@ -407,7 +435,14 @@ export async function runConformance(
             record(step, type, ConformanceOutcome.NOT_SENT, safeCode(sent.reason), false)
           } else {
             totals.rejected += 1
-            record(step, type, ConformanceOutcome.REJECTED, safeCode(sent.reason), false)
+            record(
+              step,
+              type,
+              ConformanceOutcome.REJECTED,
+              safeCode(sent.reason),
+              false,
+              sent.response
+            )
           }
         } else {
           totals.unavailable += 1
@@ -466,7 +501,8 @@ export async function runConformance(
             target.built.documentType,
             ConformanceOutcome.VOID_REFUSED,
             safeCode(result.reason),
-            false
+            false,
+            result.response
           )
         }
         continue
@@ -512,7 +548,10 @@ export async function runConformance(
           reported?.outcome === FiscalContingencyReportOutcome.REJECTED
             ? safeCode(reported.reason)
             : ConformanceCodes.NO_ANSWER,
-          false
+          false,
+          reported?.outcome === FiscalContingencyReportOutcome.REJECTED
+            ? reported.response
+            : undefined
         )
         continue
       }
@@ -584,7 +623,11 @@ export async function runConformance(
               sent.outcome === FiscalSubmitOutcome.REJECTED
                 ? ConformanceOutcome.REJECTED
                 : ConformanceOutcome.UNAVAILABLE,
-            code
+            code,
+            ...notesOf(
+              options,
+              sent.outcome === FiscalSubmitOutcome.REJECTED ? sent.response : undefined
+            )
           })
         }
       }
@@ -653,7 +696,11 @@ async function sendInLots(
       const sent = await submitBatch(request, context)
       if (sent.outcome === FiscalBatchSendOutcome.REJECTED) {
         for (const item of chunk) {
-          verdicts.set(item.id, { outcome: FiscalSubmitOutcome.REJECTED, reason: sent.reason })
+          verdicts.set(item.id, {
+            outcome: FiscalSubmitOutcome.REJECTED,
+            reason: sent.reason,
+            ...(sent.response === undefined ? {} : { response: sent.response })
+          })
         }
         continue
       }

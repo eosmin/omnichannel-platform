@@ -7,7 +7,7 @@ import {
 } from '@platform/fiscal/sdk'
 
 import { buildDocument } from '../sv-build'
-import { SvContingency, SvCredentialKeys, SvDocumentTypes } from '../sv-constants'
+import { SvAddressKeys, SvContingency, SvCredentialKeys, SvDocumentTypes } from '../sv-constants'
 import { svProvider } from '../sv-provider'
 import { officialSigner } from '../sv-signer'
 import { isValidSvNationalId } from '../sv-tax-id'
@@ -38,6 +38,39 @@ const CREDENTIALS = {
 }
 const plan = (over: Partial<Parameters<typeof planSvConformance>[0]> = {}): ConformanceStep[] =>
   planSvConformance({ issuer: ISSUER, batch: 'spec', seed: 11, now: NOW, ...over })
+
+describe('the addresses of the parties of the plan', () => {
+  // A district only exists inside its department and the catalog does not say which one it is: the plan uses the place of the issuer, which
+  // the authority takes with it
+  const place = {
+    [SvAddressKeys.DEPARTMENT]: '02',
+    [SvAddressKeys.MUNICIPALITY]: '15',
+    [SvAddressKeys.DISTRICT]: '10'
+  }
+  const issuer = { ...ISSUER, address: { ...place, [SvAddressKeys.COMPLEMENT]: 'Calle real 123' } }
+
+  it('puts every receiver, recipient and seller in the department, municipality and district of the issuer, with an invented complement', () => {
+    const addresses = plan({ issuer }).flatMap(step =>
+      'input' in step && step.input.receiver.address != null
+        ? [{ id: step.id, address: step.input.receiver.address }]
+        : []
+    )
+    for (const prefix of ['CCF-', 'NR-', 'FSE-']) {
+      expect(addresses.some(one => one.id.startsWith(prefix))).toBe(true)
+    }
+    for (const { address } of addresses) {
+      expect(address).toMatchObject(place)
+      expect(address[SvAddressKeys.COMPLEMENT]).toMatch(/^Calle \d+, casa \d+$/)
+    }
+  })
+})
+
+describe('the sequence of the plan', () => {
+  it('draws for an address what it drew when it took a place and a district of its own, so a seed still repeats the amounts', () => {
+    const last = plan().findLast(step => 'input' in step)
+    expect(last).toMatchObject({ id: 'FSE-025', input: { totalCents: 31763 } })
+  })
+})
 
 describe('the plan of the minimum tests', () => {
   const steps = plan()

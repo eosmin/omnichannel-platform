@@ -81,7 +81,7 @@ interface Script {
   report?: FiscalContingencyReportOutcome
   submitThrows?: (id: string) => boolean
   // The authority takes the documents of a contingency in lots of two (D16): the lot (from 1) whose send throws
-  batch?: { throwsOnLot?: number }
+  batch?: { throwsOnLot?: number; refuses?: true }
 }
 
 function provider(
@@ -159,6 +159,13 @@ function provider(
                   if (script.batch?.throwsOnLot === lots.length) {
                     return Promise.reject(new TypeError('boom with a secret 1234567'))
                   }
+                  if (script.batch?.refuses === true) {
+                    return Promise.resolve({
+                      outcome: FiscalBatchSendOutcome.REJECTED as const,
+                      reason: '007',
+                      response: { why: 'LOT' }
+                    })
+                  }
                   return Promise.resolve({
                     outcome: FiscalBatchSendOutcome.RECEIVED as const,
                     batchCode: `LOT-${String(lots.length)}`
@@ -224,6 +231,47 @@ describe('the conformance run', () => {
     expect(report.mode).toBe('dry_run')
     expect(report.steps[0]).toMatchObject({ outcome: ConformanceOutcome.DRY_RUN_BUILT })
     expect(report.documents['T1']).toMatchObject({ built: 1, accepted: 0 })
+  })
+
+  it('keeps what the provider package reads of a refusal of the authority, and nothing that could carry a number or a contact', async () => {
+    const p = provider({
+      submit: () => ({
+        outcome: FiscalSubmitOutcome.REJECTED,
+        reason: '007',
+        response: { why: 'x' }
+      })
+    })
+    const report = await runConformance(
+      [sale(1)],
+      options(p, {
+        refusalNotes: (response: Readonly<Record<string, unknown>>) => [
+          `[a.0.b] ${String(response['why'])}`,
+          'NUMERO 1234 NO EXISTE',
+          'a@example.test',
+          'x'.repeat(161),
+          ...Array.from({ length: 20 }, (_, n) => `NOTE ${n}`)
+        ]
+      })
+    )
+    const [only] = report.steps
+    expect(only?.notes?.slice(0, 2)).toEqual(['[a.0.b] x', 'NOTE 0'])
+    expect(only?.notes).toHaveLength(10)
+  })
+
+  it('writes no notes for a refusal with no answer, with nothing read, or with no reader', async () => {
+    const silent = provider({
+      submit: () => ({ outcome: FiscalSubmitOutcome.REJECTED, reason: '007' })
+    })
+    const told = provider({
+      submit: () => ({ outcome: FiscalSubmitOutcome.REJECTED, reason: '007', response: {} })
+    })
+    for (const report of [
+      await runConformance([sale(1)], options(silent, { refusalNotes: () => ['NOTE'] })),
+      await runConformance([sale(1)], options(told, { refusalNotes: () => [] })),
+      await runConformance([sale(1)], options(told))
+    ]) {
+      expect(report.steps[0]).not.toHaveProperty('notes')
+    }
   })
 
   it('counts a refusal by the authority, a refusal before sending and a silence apart, with their codes', async () => {
@@ -451,6 +499,19 @@ describe('the documents of a contingency sent in lots (D16)', () => {
     expect(p.lots).toEqual([['doc-1', 'doc-2'], ['doc-3']])
     expect(p.sent).toEqual([])
     expect(report.contingencies).toMatchObject({ reported: 1, deferred: 3, deferredAccepted: 3 })
+  })
+
+  it('keeps the notes of a lot the authority refused whole on every document of it', async () => {
+    const p = provider({ contingency: true, batch: { refuses: true } })
+    const report = await runConformance(
+      plan,
+      options(p, {
+        ...noWait,
+        refusalNotes: (response: Readonly<Record<string, unknown>>) => [String(response['why'])]
+      })
+    )
+    const refused = report.steps.filter(step => step.outcome === ConformanceOutcome.REJECTED)
+    expect(refused.map(step => step.notes)).toEqual([['LOT'], ['LOT'], ['LOT']])
   })
 
   it('does not stop at a lot the provider breaks on: its documents have no verdict, the next lot goes, and the error is not in the report', async () => {

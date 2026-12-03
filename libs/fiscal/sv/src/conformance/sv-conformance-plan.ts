@@ -21,8 +21,6 @@ import type {
 } from '@platform/fiscal/sdk'
 
 import { ACTIVITIES } from '../catalogs/activities'
-import { DISTRICTS } from '../catalogs/districts'
-import { MUNICIPALITIES } from '../catalogs/municipalities'
 import {
   SvAddressKeys,
   SvContingency,
@@ -191,15 +189,21 @@ function rngOf(seed: number): Rng {
 
 // ---------------------------------------------------------------- receivers
 
-const places = MUNICIPALITIES.filter(row => row.department !== '00')
-const districts = DISTRICTS.filter(row => row.code !== '00')
-
-function addressOf(rng: Rng): Record<string, string> {
-  const place = rng.pick(places)
+// Every party of the plan lives where the issuer does, with a street of its own made up: the authority refuses a district outside its
+// department (and may hold it to the municipality too), the catalog states neither relation, and the place of the issuer is one it takes
+function addressOf(rng: Rng, issuer: FiscalIssuerInput): Record<string, string> {
+  const place = (key: string): string => {
+    const value = issuer.address[key]
+    return typeof value === 'string' ? value : ''
+  }
+  // The two draws a place and a district of their own took: without them every value after the first address would move, and a seed
+  // would no longer repeat the amounts and names of an earlier run
+  rng.next()
+  rng.next()
   return {
-    [SvAddressKeys.DEPARTMENT]: place.department,
-    [SvAddressKeys.MUNICIPALITY]: place.code,
-    [SvAddressKeys.DISTRICT]: rng.pick(districts).code,
+    [SvAddressKeys.DEPARTMENT]: place(SvAddressKeys.DEPARTMENT),
+    [SvAddressKeys.MUNICIPALITY]: place(SvAddressKeys.MUNICIPALITY),
+    [SvAddressKeys.DISTRICT]: place(SvAddressKeys.DISTRICT),
     [SvAddressKeys.COMPLEMENT]: `Calle ${rng.int(1, 99)}, casa ${rng.int(1, 300)}`
   }
 }
@@ -263,8 +267,11 @@ function consumerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
 
 // The person (or the company) a remission note sends the goods to: any identity document, the activity and the address the schema asks for;
 // a registration number only when it is a company
-function recipientOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
-  if (rng.chance(0.4)) return { receiver: businessOf(rng), tags: ['recipient_company'] }
+function recipientOf(
+  rng: Rng,
+  issuer: FiscalIssuerInput
+): { receiver: FiscalReceiver; tags: string[] } {
+  if (rng.chance(0.4)) return { receiver: businessOf(rng, issuer), tags: ['recipient_company'] }
   const name = personName(rng)
   const national = rng.chance(0.6)
   return {
@@ -273,7 +280,7 @@ function recipientOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
       name,
       taxId: national ? nationalIdWithCheckDigit(rng) : fakeTaxNumber(rng),
       documentType: national ? SvIdentityDocuments.NATIONAL_ID : SvIdentityDocuments.TAX_ID,
-      address: addressOf(rng),
+      address: addressOf(rng, issuer),
       economicActivity: rng.pick(ACTIVITIES).code,
       ...contact(rng, name)
     },
@@ -283,7 +290,10 @@ function recipientOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
 
 // The seller of an invoice of an excluded subject: a person with a national id, another document or a tax number, with an address (invented).
 // The kind of document is the code the purchase keeps (the annex 5 of the F-07); the provider translates it to the CAT-022 one of the DTE.
-function sellerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
+function sellerOf(
+  rng: Rng,
+  issuer: FiscalIssuerInput
+): { receiver: FiscalReceiver; tags: string[] } {
   const name = personName(rng)
   const roll = rng.next()
   const identity =
@@ -310,20 +320,20 @@ function sellerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
       name,
       taxId: identity.taxId,
       documentType: identity.documentType,
-      address: addressOf(rng),
+      address: addressOf(rng, issuer),
       ...(rng.chance(0.5) ? contact(rng, name) : {})
     },
     tags: [identity.tag]
   }
 }
 
-function businessOf(rng: Rng): FiscalReceiver {
+function businessOf(rng: Rng, issuer: FiscalIssuerInput): FiscalReceiver {
   const name = `${rng.pick(COMPANIES)} S.A. de C.V.`
   return {
     name,
     taxId: fakeTaxNumber(rng),
     registrationId: rng.digits(rng.int(2, 7)).replace(/^0/, '1'),
-    address: addressOf(rng),
+    address: addressOf(rng, issuer),
     ...contact(rng, name),
     taxpayerType: null,
     economicActivity: rng.pick(ACTIVITIES).code,
@@ -587,7 +597,7 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
       credited: null,
       ...base(id, 'taxCredit'),
       issuedAt: issuedAt(SvConformanceLimits.MAX_BACK_MINUTES),
-      receiver: businessOf(rng),
+      receiver: businessOf(rng, options.issuer),
       lines: sale.lines,
       shippingCents: sale.shippingCents,
       shippingTaxCents: sale.shippingTaxCents,
@@ -816,7 +826,7 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
     const gross = specs.reduce((sum, spec) => sum + spec.quantity * spec.unitPriceCents, 0)
     const discount = rng.chance(0.25) ? roundDiv(gross * rng.int(1, 15), 100) : 0
     const sale = compose(specs, shipping, shippingTaxed, discount, includes)
-    const recipient = recipientOf(rng)
+    const recipient = recipientOf(rng, options.issuer)
     steps.push({
       kind: 'sale',
       id,
@@ -859,7 +869,7 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
     const specs = specsOf(rng, shape).map(spec => ({ ...spec, service: false, unit: '59' }))
     const gross = specs.reduce((sum, spec) => sum + spec.quantity * spec.unitPriceCents, 0)
     const discount = rng.chance(0.3) ? roundDiv(gross * rng.int(1, 20), 100) : 0
-    const seller = sellerOf(rng)
+    const seller = sellerOf(rng, options.issuer)
     const total = gross - discount
     steps.push({
       kind: 'sale',

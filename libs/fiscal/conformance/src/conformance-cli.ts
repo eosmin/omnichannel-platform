@@ -21,6 +21,7 @@ import {
   svNextOffset,
   svDryRunCredited,
   svProvider,
+  svRefusalNotes,
   SvSandboxConfirmation,
   SvSandboxEnvNames,
   type SvConformanceCounts
@@ -307,7 +308,8 @@ async function run(
     batch,
     dryRun,
     secrets,
-    dryRunCredited: svDryRunCredited
+    dryRunCredited: svDryRunCredited,
+    refusalNotes: svRefusalNotes
   })
 
   // The minimum is counted by the buckets of the plan of the provider the targets are for; another provider has types of its own
