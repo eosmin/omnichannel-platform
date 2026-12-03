@@ -1,4 +1,4 @@
-import { categoryRunner, inBatches } from './retention-batches'
+import { categoryRunner, inBatches, PartialRunError } from './retention-batches'
 
 describe('inBatches', () => {
   it('stops at the first batch that comes back short, and says nothing more waits', async () => {
@@ -59,6 +59,18 @@ describe('inBatches', () => {
 })
 
 describe('a batch that throws after others deleted', () => {
+  it('adds what the batch itself had deleted to what the ones before it did, and keeps the real error', async () => {
+    const real = new Error('refused')
+    let batch = 0
+    const outcome = inBatches(10, 5, () => {
+      batch += 1
+      if (batch === 1) return Promise.resolve({ taken: 10, deleted: 10 })
+      return Promise.reject(new PartialRunError(4, real))
+    })
+
+    await expect(outcome).rejects.toMatchObject({ deleted: 14, original: real })
+  })
+
   it('keeps what was deleted before it in the error, and the report has it', async () => {
     let calls = 0
     const run = inBatches(2, 5, () => {

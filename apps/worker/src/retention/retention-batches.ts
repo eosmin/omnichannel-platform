@@ -33,6 +33,9 @@ export async function inBatches(
     try {
       result = await step()
     } catch (error) {
+      // A step that deleted part of its own batch says so with the same error: the counts add up and the cause stays the real one
+      if (error instanceof PartialRunError)
+        throw new PartialRunError(deleted + error.deleted, error.original)
       throw deleted > 0 ? new PartialRunError(deleted, error) : error
     }
     deleted += result.deleted

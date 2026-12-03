@@ -12,7 +12,10 @@ import {
   DataRetentionPolicies,
   orderDocumentCutoff,
   PlatformCleanup,
-  RetentionResourceTypes
+  RetentionCategory,
+  type RetentionCategoryName,
+  RetentionResourceTypes,
+  RetentionRun
 } from '@platform/core/compliance'
 import { JobContext, PrismaService, WorkerLists } from '@platform/core/database'
 import { connectionUrls, type OwnerClient } from '@platform/core/database-testing'
@@ -566,6 +569,428 @@ describe('The retention run of the worker', () => {
       await enforcer.enforce(ctx.storeA.id)
 
       expect(await owner.customer.count({ where: { id: customer.id } })).toBe(1)
+    })
+
+    // What a run deletes is recorded with each batch, in its unit (Step 7.3): the entry of the run is written at the end, and a process
+    // killed before it left deletions with no record
+    describe('the record of each batch', () => {
+      const entries = async (since: Date) =>
+        (
+          await owner.auditLog.findMany({
+            where: {
+              action: AuditAction.RETENTION_BATCH_DELETED,
+              storeId: ctx.storeA.id,
+              timestamp: { gte: since }
+            },
+            select: { userId: true, resourceId: true, metadata: true }
+          })
+        ).map(entry => entry.metadata as { category: string; count: number })
+      const countOf = async (since: Date, category: RetentionCategoryName) =>
+        (await entries(since))
+          .filter(entry => entry.category === category)
+          .reduce((sum, entry) => sum + entry.count, 0)
+
+      async function refusing<T>(
+        category: string,
+        work: () => Promise<T>,
+        also = 'true'
+      ): Promise<T> {
+        const name = `refuse_audit_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(
+            `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+          )
+          await owner.$executeRawUnsafe(
+            `CREATE TRIGGER ${name} BEFORE INSERT ON audit_logs FOR EACH ROW WHEN (NEW.action = '${AuditAction.RETENTION_BATCH_DELETED}' AND NEW.store_id = '${ctx.storeA.id}' AND NEW.metadata ->> 'category' = '${category}' AND ${also}) EXECUTE FUNCTION ${name}()`
+          )
+          return await work()
+        } finally {
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON audit_logs`)
+          await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+        }
+      }
+
+      // One thing past its window for each category, and how to know it is still there
+      const seeds: Record<RetentionCategoryName, () => Promise<() => Promise<number>>> = {
+        [RetentionCategory.CONVERSATIONS]: async () => {
+          const old = await conversationWithFile(ctx.storeA.id, {
+            status: ConversationStatus.RESOLVED,
+            lastMessageAt: daysAgo(800)
+          })
+          return () => owner.conversation.count({ where: { id: old.conversationId } })
+        },
+        [RetentionCategory.MEDIA]: async () => {
+          const live = await conversationWithFile(ctx.storeA.id, {
+            status: ConversationStatus.OPEN,
+            lastMessageAt: new Date()
+          })
+          await owner.media.update({
+            where: { id: live.mediaId },
+            data: { createdAt: daysAgo(800) }
+          })
+          return () => owner.media.count({ where: { id: live.mediaId } })
+        },
+        [RetentionCategory.ORDER_DOCUMENTS]: async () => {
+          const madeAt = new Date(orderDocumentCutoff(new Date()).getTime() - DAY_MS)
+          const order = await createOrder(owner, { storeId: ctx.storeA.id })
+          await owner.order.update({ where: { id: order.id }, data: { createdAt: madeAt } })
+          const mediaId = randomUUID()
+          const key = await putObject(StorageKeys.message(ctx.storeA.id, mediaId, 'summary.pdf'))
+          await owner.media.create({
+            data: {
+              id: mediaId,
+              storeId: ctx.storeA.id,
+              purpose: MediaPurpose.ORDER,
+              orderId: order.id,
+              key,
+              createdAt: madeAt,
+              filename: 'summary.pdf',
+              contentType: 'application/pdf',
+              fileSize: 1
+            }
+          })
+          return () => owner.media.count({ where: { id: mediaId } })
+        },
+        [RetentionCategory.ANALYTICS_EVENTS]: async () => {
+          const event = await owner.analyticsEvent.create({
+            data: { storeId: ctx.storeA.id, event: 'test.old', data: {}, date: daysAgo(500) }
+          })
+          return () => owner.analyticsEvent.count({ where: { id: event.id } })
+        },
+        [RetentionCategory.NOTIFICATIONS]: async () => {
+          const note = await owner.notification.create({
+            data: {
+              userId: ctx.adminA.id,
+              storeId: ctx.storeA.id,
+              type: 'test',
+              severity: 'info',
+              messageKey: 'test.note',
+              readAt: daysAgo(100),
+              createdAt: daysAgo(120)
+            }
+          })
+          return () => owner.notification.count({ where: { id: note.id } })
+        }
+      }
+
+      it.each(Object.values(RetentionCategory))(
+        'keeps the rows of %s whose entry cannot be written, fails the run, and deletes and records them the next one',
+        async category => {
+          await enforcer.enforce(ctx.storeA.id)
+          const left = await seeds[category]()
+          const since = new Date()
+
+          await refusing(category, () =>
+            expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow(category)
+          )
+
+          expect(await left()).toBe(1)
+          expect(await countOf(since, category)).toBe(0)
+
+          await enforcer.enforce(ctx.storeA.id)
+          expect(await left()).toBe(0)
+          expect(await countOf(since, category)).toBe(1)
+        }
+      )
+
+      it('goes on with the other categories when one cannot be recorded', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const conversation = await seeds[RetentionCategory.CONVERSATIONS]()
+        const notification = await seeds[RetentionCategory.NOTIFICATIONS]()
+        const since = new Date()
+
+        await refusing(RetentionCategory.CONVERSATIONS, () =>
+          expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow()
+        )
+
+        expect(await conversation()).toBe(1)
+        expect(await notification()).toBe(0)
+        expect(await countOf(since, RetentionCategory.NOTIFICATIONS)).toBe(1)
+      })
+
+      it('stops after three conversations in a row whose entry cannot be written', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        for (let at = 0; at < 5; at += 1) await seeds[RetentionCategory.CONVERSATIONS]()
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await refusing(RetentionCategory.CONVERSATIONS, () =>
+            expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow()
+          )
+          // The batch, and three of them alone
+          expect(spy).toHaveBeenCalledTimes(1 + RetentionRun.MAX_RECORD_REFUSALS_IN_A_ROW)
+        } finally {
+          spy.mockRestore()
+        }
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      // A success between two refusals starts the count again: only several in a row stop the batch
+      it('tries the whole batch when its refused entries do not come in a row, and fails at the end', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const old: (() => Promise<number>)[] = []
+        for (let at = 0; at < 8; at += 1) old.push(await seeds[RetentionCategory.CONVERSATIONS]())
+        const turn = `refuse_turn_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await owner.$executeRawUnsafe(`CREATE SEQUENCE ${turn}`)
+          await owner.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${turn} TO PUBLIC`)
+          // The whole batch, and every other one tried alone
+          await refusing(
+            RetentionCategory.CONVERSATIONS,
+            () => expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow(),
+            `((NEW.metadata ->> 'count')::int > 1 OR nextval('${turn}') % 2 = 1)`
+          )
+          expect(spy).toHaveBeenCalledTimes(1 + old.length)
+        } finally {
+          spy.mockRestore()
+          await owner.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${turn}`)
+        }
+        const left = await Promise.all(old.map(count => count()))
+        expect(left.reduce((sum, count) => sum + count, 0)).toBe(4)
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      // Conversations oldest first, one second apart, so the run tries them in this order
+      async function oldConversations(many: number) {
+        const made = []
+        for (let at = 0; at < many; at += 1) {
+          made.push(
+            await conversationWithFile(ctx.storeA.id, {
+              status: ConversationStatus.RESOLVED,
+              lastMessageAt: daysAgo(900),
+              createdAt: new Date(daysAgo(900).getTime() + at * 1000)
+            })
+          )
+        }
+        return made
+      }
+      async function refusingDelete<T>(conversationId: string, work: () => Promise<T>): Promise<T> {
+        const name = `refuse_delete_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(
+            `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+          )
+          await owner.$executeRawUnsafe(
+            `CREATE TRIGGER ${name} BEFORE DELETE ON conversations FOR EACH ROW WHEN (OLD.id = '${conversationId}') EXECUTE FUNCTION ${name}()`
+          )
+          return await work()
+        } finally {
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON conversations`)
+          await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+        }
+      }
+      // Refuses the entry of a whole batch, and of the conversations tried alone the ones at those turns (from 1)
+      async function refusingTurns<T>(turns: number[], work: () => Promise<T>): Promise<T> {
+        const turn = `refuse_turn_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(`CREATE SEQUENCE ${turn}`)
+          await owner.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${turn} TO PUBLIC`)
+          return await refusing(
+            RetentionCategory.CONVERSATIONS,
+            work,
+            `CASE WHEN (NEW.metadata ->> 'count')::int > 1 THEN true ELSE nextval('${turn}') IN (${turns.join(', ')}) END`
+          )
+        } finally {
+          await owner.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${turn}`)
+        }
+      }
+      const countedByTheRun = async (since: Date) => {
+        const [entry] = await waitForAuditEntries(owner, {
+          action: AuditAction.RETENTION_RUN,
+          storeId: ctx.storeA.id,
+          timestamp: { gte: since }
+        })
+        return (entry?.metadata as { counts: Record<string, number> }).counts['conversations']
+      }
+
+      it('succeeds when a conversation is refused for a reason that is not the audit log', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const [stuck, other] = await oldConversations(2)
+        await refusingDelete(stuck?.conversationId ?? '', async () => {
+          const report = await enforcer.enforce(ctx.storeA.id)
+          expect(report.conversations).toBe(1)
+        })
+        expect(await owner.conversation.count({ where: { id: other?.conversationId ?? '' } })).toBe(
+          0
+        )
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      // Alone: refused entry, refused delete (the count starts again), refused entry, refused entry, recorded
+      it('starts the count again after a conversation refused for another reason', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const made = await oldConversations(5)
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await refusingDelete(made[1]?.conversationId ?? '', () =>
+            refusingTurns([1, 3, 4], () =>
+              expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow()
+            )
+          )
+          expect(spy).toHaveBeenCalledTimes(1 + made.length)
+        } finally {
+          spy.mockRestore()
+        }
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      it('counts what was deleted before the category stopped, after three in a row', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        await oldConversations(5)
+        const since = new Date()
+
+        await refusingTurns([2, 3, 4], () =>
+          expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow()
+        )
+
+        expect(await countedByTheRun(since)).toBe(1)
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      it('counts what was deleted by a category that failed at the end', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        await oldConversations(3)
+        const since = new Date()
+
+        await refusingTurns([2], () => expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow())
+
+        expect(await countedByTheRun(since)).toBe(2)
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      // What a unit out of its time looks like: the insert fails for the whole batch and not for one of them
+      it('deletes one at a time when the entry fails for the batch only', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const first = await seeds[RetentionCategory.CONVERSATIONS]()
+        const second = await seeds[RetentionCategory.CONVERSATIONS]()
+        const since = new Date()
+
+        await refusing(
+          RetentionCategory.CONVERSATIONS,
+          () => enforcer.enforce(ctx.storeA.id),
+          `(NEW.metadata ->> 'count')::int > 1`
+        )
+
+        expect((await first()) + (await second())).toBe(0)
+        expect(await countOf(since, RetentionCategory.CONVERSATIONS)).toBe(2)
+      })
+
+      // The entry goes first: written after the deletes, every unit that ran out of time would fail on it and read as a refused audit log
+      it('writes the entry of a batch of conversations before deleting them', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const old = await conversationWithFile(ctx.storeA.id, {
+          status: ConversationStatus.RESOLVED,
+          lastMessageAt: daysAgo(800)
+        })
+        const audit = app.get(AuditService)
+        const real = audit.logInTransaction.bind(audit)
+        const seen: number[] = []
+        // Asked on the connection of the unit, which sees its own deletes
+        const spy = jest.spyOn(audit, 'logInTransaction').mockImplementation(async entry => {
+          seen.push(await worker.client.conversation.count({ where: { id: old.conversationId } }))
+          await real(entry)
+        })
+        try {
+          await enforcer.enforce(ctx.storeA.id)
+        } finally {
+          spy.mockRestore()
+        }
+
+        expect(seen[0]).toBe(1)
+        expect(await owner.conversation.count({ where: { id: old.conversationId } })).toBe(0)
+      })
+
+      // The batch is refused for a row of it, so it goes one at a time: an entry refused there must fail the category, not skip the row
+      it('fails the category when the entry of a conversation tried alone cannot be written', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const stuck = await conversationWithFile(ctx.storeA.id, {
+          status: ConversationStatus.RESOLVED,
+          lastMessageAt: daysAgo(900),
+          createdAt: daysAgo(900)
+        })
+        const other = await seeds[RetentionCategory.CONVERSATIONS]()
+        const name = `refuse_delete_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(
+            `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+          )
+          await owner.$executeRawUnsafe(
+            `CREATE TRIGGER ${name} BEFORE DELETE ON conversations FOR EACH ROW WHEN (OLD.id = '${stuck.conversationId}') EXECUTE FUNCTION ${name}()`
+          )
+
+          await refusing(
+            RetentionCategory.CONVERSATIONS,
+            () =>
+              expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow(
+                RetentionCategory.CONVERSATIONS
+              ),
+            `NEW.metadata ->> 'count' = '1'`
+          )
+
+          expect(await other()).toBe(1)
+        } finally {
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON conversations`)
+          await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+          await enforcer.enforce(ctx.storeA.id)
+        }
+      })
+
+      // A process that is killed runs nothing after the commit that deleted
+      it.each(Object.values(RetentionCategory))(
+        'has the entry of %s as soon as their deletion is committed, even if the process dies right then',
+        async category => {
+          await enforcer.enforce(ctx.storeA.id)
+          const left = await seeds[category]()
+          const since = new Date()
+          const real = new JobContext(worker)
+          let died: () => void = () => undefined
+          const death = new Promise<void>(resolve => (died = resolve))
+          const dying = {
+            forStore: async <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+              const result = (await real.forStore(...args)) as T
+              if ((await left()) !== 0) return result
+              died()
+              return new Promise<T>(() => undefined)
+            }
+          } as unknown as JobContext
+
+          void new StoreRetentionEnforcer(
+            worker,
+            storage,
+            logger,
+            dying,
+            app.get(AuditService)
+          ).enforce(ctx.storeA.id)
+          await death
+
+          expect(await countOf(since, category)).toBe(1)
+        }
+      )
+
+      it('records the category and the count, with the store and no user', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        await seeds[RetentionCategory.NOTIFICATIONS]()
+        const since = new Date()
+
+        await enforcer.enforce(ctx.storeA.id)
+
+        const written = await owner.auditLog.findMany({
+          where: {
+            action: AuditAction.RETENTION_BATCH_DELETED,
+            storeId: ctx.storeA.id,
+            timestamp: { gte: since }
+          },
+          select: { userId: true, resourceType: true, resourceId: true, metadata: true }
+        })
+        expect(written).toEqual([
+          {
+            userId: null,
+            resourceType: RetentionResourceTypes.STORE,
+            resourceId: ctx.storeA.id,
+            metadata: { category: RetentionCategory.NOTIFICATIONS, count: 1 }
+          }
+        ])
+      })
     })
 
     // The documents of an order past the legal period of the books (TDD_05 §10.3): a sweep, with the periods in calendar years
