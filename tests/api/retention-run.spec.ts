@@ -750,6 +750,114 @@ describe('The retention run of the worker', () => {
         await enforcer.enforce(ctx.storeA.id)
       })
 
+      // Conversations oldest first, one second apart, so the run tries them in this order
+      async function oldConversations(many: number) {
+        const made = []
+        for (let at = 0; at < many; at += 1) {
+          made.push(
+            await conversationWithFile(ctx.storeA.id, {
+              status: ConversationStatus.RESOLVED,
+              lastMessageAt: daysAgo(900),
+              createdAt: new Date(daysAgo(900).getTime() + at * 1000)
+            })
+          )
+        }
+        return made
+      }
+      async function refusingDelete<T>(conversationId: string, work: () => Promise<T>): Promise<T> {
+        const name = `refuse_delete_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(
+            `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+          )
+          await owner.$executeRawUnsafe(
+            `CREATE TRIGGER ${name} BEFORE DELETE ON conversations FOR EACH ROW WHEN (OLD.id = '${conversationId}') EXECUTE FUNCTION ${name}()`
+          )
+          return await work()
+        } finally {
+          await owner.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${name} ON conversations`)
+          await owner.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${name}()`)
+        }
+      }
+      // Refuses the entry of a whole batch, and of the conversations tried alone the ones at those turns (from 1)
+      async function refusingTurns<T>(turns: number[], work: () => Promise<T>): Promise<T> {
+        const turn = `refuse_turn_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+        try {
+          await owner.$executeRawUnsafe(`CREATE SEQUENCE ${turn}`)
+          await owner.$executeRawUnsafe(`GRANT USAGE ON SEQUENCE ${turn} TO PUBLIC`)
+          return await refusing(
+            RetentionCategory.CONVERSATIONS,
+            work,
+            `CASE WHEN (NEW.metadata ->> 'count')::int > 1 THEN true ELSE nextval('${turn}') IN (${turns.join(', ')}) END`
+          )
+        } finally {
+          await owner.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${turn}`)
+        }
+      }
+      const countedByTheRun = async (since: Date) => {
+        const [entry] = await waitForAuditEntries(owner, {
+          action: AuditAction.RETENTION_RUN,
+          storeId: ctx.storeA.id,
+          timestamp: { gte: since }
+        })
+        return (entry?.metadata as { counts: Record<string, number> }).counts['conversations']
+      }
+
+      it('succeeds when a conversation is refused for a reason that is not the audit log', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const [stuck, other] = await oldConversations(2)
+        await refusingDelete(stuck?.conversationId ?? '', async () => {
+          const report = await enforcer.enforce(ctx.storeA.id)
+          expect(report.conversations).toBe(1)
+        })
+        expect(await owner.conversation.count({ where: { id: other?.conversationId ?? '' } })).toBe(
+          0
+        )
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      // Alone: refused entry, refused delete (the count starts again), refused entry, refused entry, recorded
+      it('starts the count again after a conversation refused for another reason', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        const made = await oldConversations(5)
+        const spy = jest.spyOn(app.get(AuditService), 'logInTransaction')
+        try {
+          await refusingDelete(made[1]?.conversationId ?? '', () =>
+            refusingTurns([1, 3, 4], () =>
+              expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow()
+            )
+          )
+          expect(spy).toHaveBeenCalledTimes(1 + made.length)
+        } finally {
+          spy.mockRestore()
+        }
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      it('counts what was deleted before the category stopped, after three in a row', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        await oldConversations(5)
+        const since = new Date()
+
+        await refusingTurns([2, 3, 4], () =>
+          expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow()
+        )
+
+        expect(await countedByTheRun(since)).toBe(1)
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
+      it('counts what was deleted by a category that failed at the end', async () => {
+        await enforcer.enforce(ctx.storeA.id)
+        await oldConversations(3)
+        const since = new Date()
+
+        await refusingTurns([2], () => expect(enforcer.enforce(ctx.storeA.id)).rejects.toThrow())
+
+        expect(await countedByTheRun(since)).toBe(2)
+        await enforcer.enforce(ctx.storeA.id)
+      })
+
       // What a unit out of its time looks like: the insert fails for the whole batch and not for one of them
       it('deletes one at a time when the entry fails for the batch only', async () => {
         await enforcer.enforce(ctx.storeA.id)
