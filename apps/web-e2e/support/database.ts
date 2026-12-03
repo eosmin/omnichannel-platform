@@ -945,7 +945,11 @@ export async function addReadOnlySettingsUser(
 
 // A connection of a carrier the registry offers (the id comes from the registry the page read, so no carrier is named here), as
 // the owner of the database writes it: active, with its one service and no credentials, which is all the settings screens read.
-// The cases that need a carrier that pushes statuses use it; nothing here calls the carrier. Returns what removes it again.
+// The cases that need a carrier that pushes statuses use it; nothing here calls the carrier. Returns what removes it again. A
+// connection with history of the balance of guides stays, whole, in the store of its file: the movements are append-only, and
+// neither they nor the periods of the refund let their connection be deleted. Of the other records that hold a connection
+// (shipments, orders, pickups, remittances) it removes none: a case that makes one removes it first, or the removal is refused
+// and nothing is deleted.
 export async function addCarrierConnectionTo(
   storeId: string,
   carrierId: string,
@@ -956,9 +960,14 @@ export async function addCarrierConnectionTo(
   )
   return () =>
     withOwner(async owner => {
-      await owner.carrierStatusMapping.deleteMany({ where: { connectionId: made.id } })
-      await owner.carrierUnmappedStatus.deleteMany({ where: { connectionId: made.id } })
-      await owner.carrierService.deleteMany({ where: { connectionId: made.id } })
+      const where = { storeId, connectionId: made.id }
+      if (
+        (await owner.carrierGuideMovement.count({ where })) > 0 ||
+        (await owner.carrierBenefitPeriod.count({ where })) > 0
+      ) {
+        return
+      }
+      // One statement: its services and status mappings go with it (ON DELETE CASCADE), or nothing does
       await owner.carrierConnection.deleteMany({ where: { id: made.id } })
     })
 }

@@ -1,6 +1,8 @@
 /**
  * @jest-environment jsdom
  */
+import { inspect } from 'node:util'
+
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
@@ -112,10 +114,12 @@ describe('the dialog that hands over the file of a seller request and its passwo
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(PASSWORD))
     expect(await screen.findByRole('button', { name: /^copied/ })).toBeTruthy()
     expect(writeText).toHaveBeenCalledTimes(1)
+    // Each argument is read whole, at any depth: `String` hides the fields of an object, and JSON those of an error
     for (const log of logs) {
-      expect(log.mock.calls.map(call => call.map(String).join(' ')).join(' ')).not.toContain(
-        PASSWORD
-      )
+      const written = log.mock.calls
+        .flat()
+        .map(argument => inspect(argument, { depth: Infinity, showHidden: true }))
+      expect(written.join(' ')).not.toContain(PASSWORD)
       log.mockRestore()
     }
   })
