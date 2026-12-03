@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto'
+
 import type { INestApplication } from '@nestjs/common'
 
 import { ApiRoutes } from '@platform/core/api'
+import { AuditAction } from '@platform/core/audit'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   CodStatus,
@@ -8,6 +11,7 @@ import {
   OrderStatus,
   PaymentMethod,
   PaymentStatus,
+  ReadyBulkOutcomes,
   ShipmentStatus
 } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
@@ -23,6 +27,8 @@ import { api } from '../helpers/http'
 const OK = 200
 const CREATED = 201
 const CONFLICT = 409
+const BAD_REQUEST = 400
+const FORBIDDEN = 403
 const ATTEMPTS = 80
 const POLL_MS = 100
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -125,6 +131,107 @@ describe('The order follows its shipment (TDD_17 §4.9, §4.4, §4.7)', () => {
     await new Promise(resolve => setTimeout(resolve, 600))
     expect(await issuesOf(order.id)).toHaveLength(1)
     expect((await orderOf(order.id)).status).toBe(OrderStatus.SHIPPED)
+  })
+
+  it('marks many as picked up at once: each order ships with its own stock issue and audit line', async () => {
+    const orders = [await reserved(), await reserved(), await reserved()]
+    const ids: string[] = []
+    for (const order of orders) ids.push(await guide(order.id))
+    const [first, second, third] = ids as [string, string, string]
+    expect((await move(third, ShipmentStatus.IN_TRANSIT)).status).toBe(OK)
+
+    const mark = () =>
+      asAdmin()
+        .post(ApiRoutes.shipments.readyBulk)
+        .send({ shipmentIds: [first, second, third] })
+    const answer = await mark()
+    expect(answer.status).toBe(OK)
+    expect(answer.body).toEqual({
+      results: [
+        { shipmentId: first, outcome: ReadyBulkOutcomes.UPDATED },
+        { shipmentId: second, outcome: ReadyBulkOutcomes.UPDATED },
+        { shipmentId: third, outcome: ReadyBulkOutcomes.ALREADY }
+      ]
+    })
+    for (const order of orders) {
+      expect((await waitForStatus(order.id, OrderStatus.SHIPPED)).status).toBe(OrderStatus.SHIPPED)
+      expect(await issuesOf(order.id)).toHaveLength(1)
+    }
+    const trail = await until(
+      () =>
+        owner.auditLog.findMany({
+          where: {
+            resourceId: { in: [first, second] },
+            action: AuditAction.SHIPMENT_STATUS_SET_MANUALLY
+          }
+        }),
+      rows => rows.length >= 2
+    )
+    expect(trail).toHaveLength(2)
+
+    // Asked again, nothing is written
+    const written = () =>
+      owner.shipmentEvent.count({ where: { shipmentId: { in: [first, second, third] } } })
+    const before = await written()
+    expect(((await mark()).body as { results: { outcome: string }[] }).results).toEqual(
+      [first, second, third].map(shipmentId => ({ shipmentId, outcome: ReadyBulkOutcomes.ALREADY }))
+    )
+    expect(await written()).toBe(before)
+    for (const order of orders) expect(await issuesOf(order.id)).toHaveLength(1)
+  })
+
+  it('keeps the others marked when the database refuses the change of one', async () => {
+    const orders = [await reserved(), await reserved(), await reserved()]
+    const ids: string[] = []
+    for (const order of orders) ids.push(await guide(order.id))
+    const [first, broken, third] = ids as [string, string, string]
+    // The history of this one shipment cannot be written: a real failure inside its unit of work
+    const name = `refuse_${broken.replaceAll('-', '')}`
+    await owner.$executeRawUnsafe(
+      `CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`
+    )
+    await owner.$executeRawUnsafe(
+      `CREATE TRIGGER ${name} BEFORE INSERT ON shipment_events FOR EACH ROW WHEN (NEW.shipment_id = '${broken}') EXECUTE FUNCTION ${name}()`
+    )
+    try {
+      const answer = await asAdmin().post(ApiRoutes.shipments.readyBulk).send({ shipmentIds: ids })
+      expect(answer.status).toBe(OK)
+      expect(answer.body).toEqual({
+        results: [
+          { shipmentId: first, outcome: ReadyBulkOutcomes.UPDATED },
+          { shipmentId: broken, outcome: ReadyBulkOutcomes.FAILED },
+          { shipmentId: third, outcome: ReadyBulkOutcomes.UPDATED }
+        ]
+      })
+    } finally {
+      await owner.$executeRawUnsafe(`DROP TRIGGER ${name} ON shipment_events`)
+      await owner.$executeRawUnsafe(`DROP FUNCTION ${name}()`)
+    }
+    const statuses = await Promise.all(
+      ids.map(id => owner.shipment.findUniqueOrThrow({ where: { id } }).then(row => row.status))
+    )
+    expect(statuses).toEqual([
+      ShipmentStatus.PICKED_UP,
+      ShipmentStatus.LABEL_CREATED,
+      ShipmentStatus.PICKED_UP
+    ])
+    for (const order of [orders[0], orders[2]]) {
+      const id = order?.id ?? ''
+      expect((await waitForStatus(id, OrderStatus.SHIPPED)).status).toBe(OrderStatus.SHIPPED)
+    }
+  })
+
+  it('refuses a mark with an id twice, none or too many, and one by who cannot manage shipping', async () => {
+    const id = '00000000-0000-4000-8000-000000000001'
+    for (const shipmentIds of [[], [id, id], Array.from({ length: 101 }, () => randomUUID())]) {
+      expect(
+        (await asAdmin().post(ApiRoutes.shipments.readyBulk).send({ shipmentIds })).status
+      ).toBe(BAD_REQUEST)
+    }
+    const viewer = await api(app, ctx.viewerA, ctx.storeA)
+      .post(ApiRoutes.shipments.readyBulk)
+      .send({ shipmentIds: [id] })
+    expect(viewer.status).toBe(FORBIDDEN)
   })
 
   it('writes who did it and the line in the history of the order', async () => {

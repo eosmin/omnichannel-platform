@@ -290,6 +290,7 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'shipments.bulk': { step: '4.14' },
   'shipments.bulkJob': { step: '4.14' },
   'shipments.mergeLabels': { step: '4.14' },
+  'shipments.readyBulk': { step: '4.14' },
   'shipments.label': { step: '4.14' },
   'shipments.cancel': { step: '4.14' },
   'shipments.status': { step: '4.14' },

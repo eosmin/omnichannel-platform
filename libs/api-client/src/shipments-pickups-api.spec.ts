@@ -12,6 +12,7 @@ import {
   checkShipmentWithCarrier,
   fetchShipment,
   fetchShipmentList,
+  markShipmentsReady,
   markShipmentVoided,
   setShipmentStatus
 } from './shipments-api'
@@ -163,6 +164,19 @@ describe('shipments api', () => {
       status: 'label_created',
       guideNumber: 'G-9'
     })
+  })
+})
+
+describe('ready for delivery in bulk', () => {
+  it('sends the ids and reads one result for each', async () => {
+    const results = [{ shipmentId: 'sh1', outcome: 'updated' }]
+    const { client, fetchImpl } = setup(json(200, { results }))
+    expect(await markShipmentsReady(client, 's1', ['sh1'])).toEqual({ results })
+    const { url, init, headers } = callOf(fetchImpl)
+    expect(url).toContain('/shipments/ready-bulk')
+    expect(init.method).toBe('POST')
+    expect(bodyOf(init)).toEqual({ shipmentIds: ['sh1'] })
+    expect(headers.get('X-Store-Id')).toBe('s1')
   })
 })
 

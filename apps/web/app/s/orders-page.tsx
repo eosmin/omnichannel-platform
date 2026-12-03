@@ -33,7 +33,7 @@ import { OrderBulkPanel } from '../../components/orders/lazy-bulk'
 import { useOrderDrawer } from '../../components/orders/order-drawer-context'
 import { useStore } from '../../components/providers/store-context'
 import { Button } from '../../components/ui/button'
-import { SELECT_CLASS } from '../../components/ui/field-classes'
+import { CHECKBOX_CLASS, SELECT_CLASS } from '../../components/ui/field-classes'
 import { Input } from '../../components/ui/input'
 import { Label } from '../../components/ui/label'
 import type { BulkConnection } from '../../lib/orders/order-bulk'
@@ -58,7 +58,6 @@ import { toast } from '../../lib/toast'
 import { useDebouncedValue } from '../../lib/use-debounced-value'
 
 const SEARCH_DELAY_MS = 300
-const CHECKBOX_CLASS = 'size-4 accent-current pointer-coarse:size-5'
 
 // A day of the store ('YYYY-MM-DD') as text: built at UTC and written at UTC, so the day never moves with the zone of the
 // person (it is a calendar day, not a moment)

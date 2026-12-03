@@ -6314,6 +6314,27 @@
       "noMatches": "No shipment matches the filters.",
       "loadMore": "Load more"
     },
+    "ready": {
+      "selectShipment": "Select shipment {guide}",
+      "selectAll": "Select all shipments that can be marked as picked up",
+      "limit": "At most {count} are marked at a time.",
+      "action": "Mark as picked up ({count})",
+      "title": "Mark {count, plural, one {# shipment} other {# shipments}} as picked up",
+      "description": "This does what marking each one by hand does: its order is marked as shipped, the stock leaves the warehouse and the customer may receive the shipping message, if the store sends it. If the store makes the sale document at dispatch, it is made now. It cannot be undone from here.",
+      "after": "This is what happened.",
+      "confirm": "Mark as picked up",
+      "back": "Back",
+      "close": "Close",
+      "updated": "Marked as picked up: {count}",
+      "already": "Had already left, nothing changed: {count}",
+      "pending": "Not marked: {count}",
+      "pendingLine": "{guide}: {reason}",
+      "outcome": {
+        "not_eligible": "its status does not allow it",
+        "not_found": "it was not found",
+        "failed": "it could not be marked, try again"
+      }
+    },
     "detail": {
       "title": "Shipment {guide}",
       "description": "The guide's data, its history and what you can do with it.",

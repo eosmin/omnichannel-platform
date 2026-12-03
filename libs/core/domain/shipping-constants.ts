@@ -507,6 +507,20 @@ export const BulkLabelLimits = {
   JOB_ATTEMPTS: 2
 } as const
 
+// What happened to one shipment of a bulk "ready for delivery" mark
+export const ReadyBulkOutcomes = {
+  // Marked as picked up now, with everything that follows a manual change
+  UPDATED: 'updated',
+  // It had already left: nothing was written
+  ALREADY: 'already',
+  // Its status (or its kind) does not let it be marked as picked up
+  NOT_ELIGIBLE: 'not_eligible',
+  NOT_FOUND: 'not_found',
+  // It could not be marked; the others are not affected and it can be asked again
+  FAILED: 'failed'
+} as const
+export type ReadyBulkOutcome = (typeof ReadyBulkOutcomes)[keyof typeof ReadyBulkOutcomes]
+
 // What happened to one order of a bulk run
 export const BulkOrderOutcomes = {
   // A guide was made in this run

@@ -665,6 +665,7 @@ export const PLUGIN_API_COVERAGE: Readonly<Record<string, PluginApiCoverage>> = 
   'shipments.bulk': { scope: 'shipments:write' },
   'shipments.bulkJob': { scope: 'shipments:read' },
   'shipments.mergeLabels': { scope: 'shipments:write' },
+  'shipments.readyBulk': { scope: 'shipments:write' },
   'shipments.label': { scope: ['shipments:read', 'shipments:write'] },
   'shipments.cancel': { scope: 'shipments:write' },
   'shipments.status': { scope: 'shipments:write' },

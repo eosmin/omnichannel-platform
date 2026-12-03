@@ -1,4 +1,4 @@
-import type { ShipmentStatus } from '@platform/core/domain'
+import type { ReadyBulkOutcome, ShipmentStatus } from '@platform/core/domain'
 
 // What the api says of a shipment (TDD_17 §2, §6). The address, the phones and the guide's cost stay out of an event but
 // the screens of the shipping team read them here: `SHIPPING_VIEW` is the permission of the route.
@@ -170,4 +170,8 @@ export interface LabelLinkView {
 export interface CheckResultView {
   found: boolean
   shipment: ShipmentView
+}
+
+export interface ReadyBulkView {
+  results: { shipmentId: string; outcome: ReadyBulkOutcome }[]
 }

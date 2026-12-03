@@ -21,6 +21,8 @@ export class ShipmentEffectsListener implements OnModuleDestroy {
   // half-way by a restart that did not let them finish)
   private readonly pending = new Set<Promise<void>>()
   private closing = false
+  // The end of the line of each store that has effects running or waiting
+  private readonly lines = new Map<string, Promise<void>>()
 
   constructor(private readonly effects: OrderShipmentEffects) {}
 
@@ -44,7 +46,7 @@ export class ShipmentEffectsListener implements OnModuleDestroy {
     const justLeft = !ShipmentLeftStatuses.includes(from) && ShipmentLeftStatuses.includes(to)
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await this.effects.follow(storeId, shipmentId, actor, justLeft)
+        await this.inLine(storeId, () => this.effects.follow(storeId, shipmentId, actor, justLeft))
         return
       } catch (error) {
         const pause = RETRY_PAUSES_MS[attempt]
@@ -55,5 +57,21 @@ export class ShipmentEffectsListener implements OnModuleDestroy {
         await wait(pause)
       }
     }
+  }
+
+  // One at a time per store, in this process: the stock issue takes a lock of the whole store, so many packages that leave at
+  // once (a bulk mark) would each hold a database connection while waiting for it, until the pool and the transaction timeouts
+  // give up. Other stores are not held. A pause before a retry is outside the line.
+  private inLine(storeId: string, work: () => Promise<unknown>): Promise<void> {
+    const turn = (this.lines.get(storeId) ?? Promise.resolve()).then(async () => {
+      await work()
+    })
+    const end = turn
+      .catch(() => undefined)
+      .then(() => {
+        if (this.lines.get(storeId) === end) this.lines.delete(storeId)
+      })
+    this.lines.set(storeId, end)
+    return turn
   }
 }

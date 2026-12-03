@@ -41,6 +41,7 @@
     "shipments.label",
     "shipments.markVoided",
     "shipments.mergeLabels",
+    "shipments.readyBulk",
     "shipments.status",
     "warehouses.create",
     "warehouses.stores"

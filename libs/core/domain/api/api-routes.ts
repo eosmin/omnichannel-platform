@@ -431,6 +431,7 @@ export const ApiRoutes = {
     bulk: '/shipments/bulk', // At most 100 ids, answers 202 with the job id
     bulkJob: (jobId: string) => `/shipments/bulk/${jobId}`,
     mergeLabels: '/shipments/labels/merge',
+    readyBulk: '/shipments/ready-bulk', // Mark many as picked up; one result per shipment
     label: (id: string) => `/shipments/${id}/label`,
     cancel: (id: string) => `/shipments/${id}/cancel`,
     status: (id: string) => `/shipments/${id}/status`, // A manual event

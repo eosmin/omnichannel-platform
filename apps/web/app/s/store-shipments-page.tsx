@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useFormatter, useTranslations } from 'next-intl'
-import { type ReactElement, useMemo, useState } from 'react'
+import { type ReactElement, useMemo, useRef, useState } from 'react'
 
 import { AppPaths, type ShipmentListFilter, type ShipmentRowView } from '@platform/api-client'
 import { ClientPermissions } from '@platform/core/auth'
@@ -14,30 +14,65 @@ import { useStore } from '../../components/providers/store-context'
 import { LoadFailed, PageLoading, PermissionDenied } from '../../components/settings/states'
 import { ShipmentStatusText } from '../../components/shipping/shipment-status-text'
 import { Button } from '../../components/ui/button'
-import { SELECT_CLASS } from '../../components/ui/field-classes'
+import { CHECKBOX_CLASS, SELECT_CLASS } from '../../components/ui/field-classes'
 import { Input } from '../../components/ui/input'
 import { Label } from '../../components/ui/label'
 import { dayRangeToMoments } from '../../lib/shipping/day-range'
+import {
+  areAllTicked,
+  canBeMarkedReady,
+  MAX_READY,
+  readySelectionOf,
+  ticksAfter,
+  toggleAllTicked,
+  toggleTicked
+} from '../../lib/shipping/ready-selection'
 import { useConnectionViews, useShipmentList } from '../../lib/shipping/use-shipping-screens'
 
-import { LazyShipmentDetail } from './lazy-shipping'
+import { LazyReadyBulkDialog, LazyShipmentDetail } from './lazy-shipping'
 
 const ALL = ''
 const NONE: readonly never[] = []
 
 function Row({
   shipment,
-  onOpen
+  onOpen,
+  isSelectable,
+  isTicked,
+  isTickDisabled,
+  onTick
 }: {
   shipment: ShipmentRowView
   onOpen: () => void
+  // Whether the list has the column of ticks at all
+  isSelectable: boolean
+  isTicked: boolean
+  isTickDisabled: boolean
+  onTick: () => void
 }): ReactElement {
   const t = useTranslations('shipments.list')
+  const tReady = useTranslations('shipments.ready')
   const format = useFormatter()
   const { storeId } = useStore()
   const made = new Date(shipment.createdAt)
   return (
     <tr className="border-b align-top">
+      {isSelectable ? (
+        <td className="py-2 pr-3">
+          {canBeMarkedReady(shipment) ? (
+            <input
+              type="checkbox"
+              className={CHECKBOX_CLASS}
+              checked={isTicked}
+              disabled={isTickDisabled}
+              onChange={onTick}
+              aria-label={tReady('selectShipment', {
+                guide: shipment.guideNumber ?? shipment.orderNumber
+              })}
+            />
+          ) : null}
+        </td>
+      ) : null}
       <td className="py-2 pr-3 text-sm whitespace-nowrap">
         {shipment.guideNumber ?? <span className="text-muted-foreground">{t('guidePending')}</span>}
       </td>
@@ -86,6 +121,11 @@ export function StoreShipmentsPage(): ReactElement {
   const [from, setFrom] = useState(ALL)
   const [to, setTo] = useState(ALL)
   const [openId, setOpenId] = useState<string | null>(null)
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set<string>())
+  const [asked, setAsked] = useState<readonly ShipmentRowView[] | null>(null)
+  const tReady = useTranslations('shipments.ready')
+  const canManage = can(ClientPermissions.SHIPPING_MANAGE)
+  const heading = useRef<HTMLHeadingElement>(null)
   const connections = useConnectionViews(storeId, canView)
   const filter = useMemo<ShipmentListFilter>(() => {
     const range = dayRangeToMoments(from, to)
@@ -103,10 +143,15 @@ export function StoreShipmentsPage(): ReactElement {
   const capabilitiesOf = (id: string): readonly string[] | null =>
     connections.find(connection => connection.id === id)?.capabilities ?? null
 
+  const selection = readySelectionOf(ticked, rows)
+  const isSelectable = canManage && rows.some(canBeMarkedReady)
+
   if (!canView) return <PermissionDenied permission={ClientPermissions.SHIPPING_VIEW} />
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">{t('title')}</h1>
+      <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold">
+        {t('title')}
+      </h1>
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1">
           <Label htmlFor="shipments-status">{t('filters.status')}</Label>
@@ -190,6 +235,20 @@ export function StoreShipmentsPage(): ReactElement {
       {list.isSuccess && rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">{isFiltered ? t('noMatches') : t('empty')}</p>
       ) : null}
+      {selection.length >= MAX_READY ? (
+        <p className="text-muted-foreground text-sm">{tReady('limit', { count: MAX_READY })}</p>
+      ) : null}
+      {selection.length === 0 ? null : (
+        <Button
+          size="sm"
+          className="self-start"
+          // The rows on screen are those of the filter before this one until its answer arrives
+          disabled={list.isPlaceholderData}
+          onClick={() => setAsked(selection)}
+        >
+          {tReady('action', { count: selection.length })}
+        </Button>
+      )}
       {rows.length === 0 ? null : (
         <div
           className={list.isPlaceholderData ? 'overflow-x-auto opacity-60' : 'overflow-x-auto'}
@@ -198,6 +257,18 @@ export function StoreShipmentsPage(): ReactElement {
           <table className="w-full text-left">
             <thead>
               <tr className="border-b text-sm">
+                {isSelectable ? (
+                  <th className="py-2 pr-3 font-medium">
+                    <input
+                      type="checkbox"
+                      className={CHECKBOX_CLASS}
+                      checked={areAllTicked(ticked, rows)}
+                      disabled={list.isPlaceholderData}
+                      onChange={() => setTicked(current => toggleAllTicked(current, rows))}
+                      aria-label={tReady('selectAll')}
+                    />
+                  </th>
+                ) : null}
                 <th className="py-2 pr-3 font-medium">{t('columns.guide')}</th>
                 <th className="py-2 pr-3 font-medium">{t('columns.status')}</th>
                 <th className="py-2 pr-3 font-medium">{t('columns.carrier')}</th>
@@ -210,7 +281,18 @@ export function StoreShipmentsPage(): ReactElement {
             </thead>
             <tbody>
               {rows.map(shipment => (
-                <Row key={shipment.id} shipment={shipment} onOpen={() => setOpenId(shipment.id)} />
+                <Row
+                  key={shipment.id}
+                  shipment={shipment}
+                  onOpen={() => setOpenId(shipment.id)}
+                  isSelectable={isSelectable}
+                  isTicked={ticked.has(shipment.id)}
+                  isTickDisabled={
+                    list.isPlaceholderData ||
+                    (selection.length >= MAX_READY && !ticked.has(shipment.id))
+                  }
+                  onTick={() => setTicked(current => toggleTicked(current, shipment.id, rows))}
+                />
               ))}
             </tbody>
           </table>
@@ -227,6 +309,18 @@ export function StoreShipmentsPage(): ReactElement {
           {t('loadMore')}
         </Button>
       ) : null}
+      {asked === null ? null : (
+        <LazyReadyBulkDialog
+          storeId={storeId}
+          shipments={asked}
+          onClose={results => {
+            setAsked(null)
+            if (results === null) return
+            setTicked(ticksAfter(results))
+          }}
+          onFocusAfterRun={() => heading.current?.focus()}
+        />
+      )}
       {openId === null ? null : (
         <LazyShipmentDetail
           shipmentId={openId}

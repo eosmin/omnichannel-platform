@@ -1627,6 +1627,11 @@ printing included, is `SHIPPING_MANAGE`. A guide the carrier refused answers `40
 the carrier's line in the metadata; one whose outcome is unknown answers `409 SHIPPING_OUTCOME_UNKNOWN` with `shipmentId`. Bulk,
 merge and pickups are Steps 4.10 and 4.11.
 
+**As built (bulk mark, owner request 2026-12-03).** `POST /shipments/ready-bulk` (`shipmentIds`, unique, at most 100;
+`SHIPPING_MANAGE`) marks each outbound shipment in `label_created` as picked up through the manual status change, one unit of
+work each, and answers 200 with one `outcome` per id: `updated`, `already`, `not_eligible`, `not_found` (another store's too)
+or `failed`.
+
 **As built (Step 4.8 PR B2; the checklist wins where this differs):** the `carriers` group is `GET /carriers`, `GET /carriers/:id`,
 `GET /carriers/registry` (`SHIPPING_VIEW`) and `POST /carriers` (the body names `carrierId` and its `credentials`), `PATCH /carriers/:id`,
 `POST /carriers/:id/test`, `POST /carriers/:id/disconnect` (`SETTINGS_MANAGE_CARRIERS`). `PATCH` takes the settings of the connection, the
