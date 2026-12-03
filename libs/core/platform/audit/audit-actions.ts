@@ -73,6 +73,8 @@ export const AuditAction = {
   CUSTOMER_ERASED_DATA_BATCH_CLEARED: 'customer.erased_data_batch_cleared',
   CUSTOMER_MERGED: 'customer.merged',
   CUSTOMER_UNMERGED: 'customer.unmerged',
+  // The nightly cleanup removed a merge past its window, and with it the absorbed customer unless the merge was undone (ids only)
+  CUSTOMER_MERGE_PURGED: 'customer.merge_purged',
   CUSTOMER_NOTE_DELETED: 'customer.note_deleted',
   CUSTOMER_CAUTION_SET: 'customer.caution_set',
   CUSTOMER_CAUTION_CLEARED: 'customer.caution_cleared',
