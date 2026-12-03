@@ -304,7 +304,7 @@ describe('the representation of an accepted document', () => {
       }
     })
 
-    it('replaces the dash by the document it relates to, and shows the doctor and the domicile when there are some', () => {
+    it('replaces the dash by the document it relates to, and leaves off the optional doctor and domicile', () => {
       const rep = representDocument(
         withPayload({
           documentoRelacionado: [
@@ -330,15 +330,49 @@ describe('the representation of an accepted document', () => {
       expect(section(rep, 'Documentos relacionados')?.rows).toHaveLength(3)
       expect(section(rep, 'Venta por cuenta de terceros')?.rows).toEqual([
         { label: 'NIT (Tercero)', value: '-' },
-        { label: 'Nombre (Tercero)', value: 'Tercero Demo' },
-        { label: 'Domicilio fiscal (Tercero)', value: '1' }
+        { label: 'Nombre (Tercero)', value: 'Tercero Demo' }
       ])
-      expect(section(rep, 'Otros documentos asociados')?.rows.slice(3)).toEqual([
-        { label: 'Nombre de médico', value: 'Médico Demo' },
-        { label: 'NIT de médico', value: '06140101011011' },
-        { label: 'Documento de identificación de médico', value: 'DOC-1' },
-        { label: 'Código del servicio realizado', value: '2' }
+      expect(section(rep, 'Otros documentos asociados')?.rows).toEqual([
+        { label: 'Documento asociado', value: '3' },
+        { label: 'Identificación del documento', value: '-' },
+        { label: 'Descripción del documento', value: '-' }
       ])
+    })
+
+    // The fields the annex marks C are left off the paper of the parcel; the other types keep them
+    it('leaves the optional fields of the issuer and the receiver off the invoice only', () => {
+      const issuer = {
+        nombre: 'Tienda Demo',
+        nombreComercial: 'La Demo',
+        codEstable: 'M001',
+        codPuntoVenta: 'P001'
+      }
+      const receiver = {
+        nombre: 'Cliente Demo',
+        nombreComercial: 'El Cliente',
+        descActividad: 'Comercio',
+        telefono: '7000-0000'
+      }
+      const rep = representDocument(withPayload({ emisor: issuer, receptor: receiver }))
+      const labels = (heading: string) => section(rep, heading)?.rows.map(row => row.label)
+      expect(labels('Emisor')).toContain('Nombre comercial')
+      expect(labels('Emisor')).toContain('Actividad económica')
+      for (const label of ['Código de establecimiento', 'Código de punto de venta']) {
+        expect(labels('Emisor')).not.toContain(label)
+      }
+      for (const label of ['Nombre comercial', 'Actividad económica', 'Teléfono']) {
+        expect(labels('Receptor')).not.toContain(label)
+      }
+      const other = taxCredit()
+      const kept = representDocument({
+        ...other,
+        payload: { ...other.payload, emisor: issuer, receptor: receiver }
+      })
+      const of = (heading: string) => section(kept, heading)?.rows.map(row => row.label)
+      expect(of('Emisor')).toContain('Código de establecimiento')
+      expect(of('Receptor')).toEqual(
+        expect.arrayContaining(['Nombre comercial', 'Actividad económica', 'Teléfono'])
+      )
     })
 
     // A whole row of each sales table, with a different amount under each heading

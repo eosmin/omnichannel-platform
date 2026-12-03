@@ -267,23 +267,14 @@ function otherDocuments(value: unknown): FiscalRepresentationSection {
     heading: SvRepresentation.OTHER_DOCUMENTS,
     rows: documents.flatMap((doc, index) => {
       const suffix = documents.length > 1 ? ` ${index + 1}` : ''
-      const doctor = isRecord(doc['medico']) ? doc['medico'] : {}
       return [
-        ...[
-          ['Documento asociado', text(doc['codDocAsociado'])],
-          ['Identificación del documento', text(doc['descDocumento'])],
-          ['Descripción del documento', text(doc['detalleDocumento'])]
-        ].map(([label, shown]) => ({
-          label: `${label}${suffix}`,
-          value: shown ?? SvRepresentation.EMPTY
-        })),
-        ...rows([
-          [`Nombre de médico${suffix}`, text(doctor['nombre'])],
-          [`NIT de médico${suffix}`, text(doctor['nit'])],
-          [`Documento de identificación de médico${suffix}`, text(doctor['docIdentificacion'])],
-          [`Código del servicio realizado${suffix}`, text(doctor['tipoServicio'])]
-        ])
-      ]
+        ['Documento asociado', text(doc['codDocAsociado'])],
+        ['Identificación del documento', text(doc['descDocumento'])],
+        ['Descripción del documento', text(doc['detalleDocumento'])]
+      ].map(([label, shown]) => ({
+        label: `${label}${suffix}`,
+        value: shown ?? SvRepresentation.EMPTY
+      }))
     })
   }
 }
@@ -294,10 +285,16 @@ function thirdPartySale(value: unknown): FiscalRepresentationSection {
     heading: SvRepresentation.THIRD_PARTY_SALE,
     rows: [
       { label: 'NIT (Tercero)', value: text(value['nit']) ?? SvRepresentation.EMPTY },
-      { label: 'Nombre (Tercero)', value: text(value['nombre']) ?? SvRepresentation.EMPTY },
-      ...rows([['Domicilio fiscal (Tercero)', text(value['codDomiciliado'])]])
+      { label: 'Nombre (Tercero)', value: text(value['nombre']) ?? SvRepresentation.EMPTY }
     ]
   }
+}
+
+// The fields of the invoice that the annex marks C (optional): left off the paper that goes inside the parcel, which is as short as it can
+// be. The other types keep them.
+const INVOICE_OMITTED: Readonly<Record<'Emisor' | 'Receptor', ReadonlySet<string>>> = {
+  Emisor: new Set(['Código de establecimiento', 'Código de punto de venta']),
+  Receptor: new Set(['Nombre comercial', 'Actividad económica', 'Teléfono'])
 }
 
 // `role` is the party (Emisor or Receptor); the receiver of an invoice to a final consumer has no address on the picture (the Anexo marks it
@@ -307,36 +304,39 @@ function party(
   value: unknown,
   showAddress: boolean,
   seller = false,
-  always?: ReadonlySet<string>
+  parcel = false
 ): FiscalRepresentationSection {
   const data = isRecord(value) ? value : {}
   const kind = text(data['tipoDocumento'])
+  const omitted = parcel ? INVOICE_OMITTED[role] : new Set<string>()
   return {
     heading: seller ? 'Receptor (Sujeto excluido)' : role,
     rows: rows(
-      [
-        [`Nombre (${role})`, text(data['nombre'])],
-        ['Nombre comercial', text(data['nombreComercial'])],
-        ['NIT', text(data['nit'])],
+      (
         [
-          'Tipo de documento de identificación',
-          kind === null ? null : (IDENTITY_NAMES.get(kind) ?? kind)
-        ],
-        [`Número de documento de identificación (${role})`, text(data['numDocumento'])],
-        ['NRC', text(data['nrc'])],
-        ['Actividad económica', text(data['descActividad'])],
-        ...(showAddress ? addressRows(data['direccion'], role) : []),
-        // The phone of the seller is optional (C) and a natural person's: the official layout does not draw it
-        ...(seller ? [] : ([['Teléfono', text(data['telefono'])]] as const)),
-        ['Correo electrónico', text(data['correo'])],
-        ...(role === 'Emisor'
-          ? ([
-              ['Código de establecimiento', text(data['codEstable'])],
-              ['Código de punto de venta', text(data['codPuntoVenta'])]
-            ] as const)
-          : [])
-      ],
-      always
+          [`Nombre (${role})`, text(data['nombre'])],
+          ['Nombre comercial', text(data['nombreComercial'])],
+          ['NIT', text(data['nit'])],
+          [
+            'Tipo de documento de identificación',
+            kind === null ? null : (IDENTITY_NAMES.get(kind) ?? kind)
+          ],
+          [`Número de documento de identificación (${role})`, text(data['numDocumento'])],
+          ['NRC', text(data['nrc'])],
+          ['Actividad económica', text(data['descActividad'])],
+          ...(showAddress ? addressRows(data['direccion'], role) : []),
+          // The phone of the seller is optional (C) and a natural person's: the official layout does not draw it
+          ...(seller ? [] : ([['Teléfono', text(data['telefono'])]] as const)),
+          ['Correo electrónico', text(data['correo'])],
+          ...(role === 'Emisor'
+            ? ([
+                ['Código de establecimiento', text(data['codEstable'])],
+                ['Código de punto de venta', text(data['codPuntoVenta'])]
+              ] as const)
+            : [])
+        ] as const
+      ).filter(([label]) => !omitted.has(label)),
+      parcel ? INVOICE_ALWAYS[role] : undefined
     )
   }
 }
@@ -475,17 +475,9 @@ export function representDocument(doc: StoredFiscalDocument): FiscalRepresentati
     notices: environment === '00' ? [SvRepresentation.TEST_NOTICE] : [],
     sections: [
       identification(id, seal),
-      party('Emisor', payload['emisor'], true, false, parcel ? INVOICE_ALWAYS.Emisor : undefined),
+      party('Emisor', payload['emisor'], true, false, parcel),
       ...(parcel || isRecord(payload['receptor'])
-        ? [
-            party(
-              'Receptor',
-              payload['receptor'],
-              !parcel,
-              layout.purchase === true,
-              parcel ? INVOICE_ALWAYS.Receptor : undefined
-            )
-          ]
+        ? [party('Receptor', payload['receptor'], !parcel, layout.purchase === true, parcel)]
         : []),
       ...(related === null ? [] : [related]),
       ...(parcel
