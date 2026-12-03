@@ -9,12 +9,14 @@ import type { DsrSellerExportDownloadView } from '@platform/api-client'
 import { useDsrSellerExportDownload } from '../../lib/finance/use-dsr-seller'
 import { useSubmitGuard } from '../../lib/submit-guard'
 import { useErrorText } from '../../lib/use-error-text'
+import { CopyButton } from '../settings/copy-button'
 import { Button } from '../ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog'
 
 // The file of a request for a seller's data, encrypted, and its password. Asking for it is its own action (each ask is audited and signs a new
 // link of a few minutes), so the dialog opens on a button and not on the answer. The dialog does not keep the password: it lives in the state of
-// this component only (never storage, the cache, the address or the history), the mutation drops it as soon as it ends, and it is cleared when
+// this component only (never storage, the cache, the address or the history; the person's own clipboard only when they press copy, and it stays
+// there after the dialog closes), the mutation drops it as soon as it ends, and it is cleared when
 // the page is left or the dialog closes. Asking again (until the file expires) signs a new link and gives the same password. The reviewer gives it to the seller by a channel other than the one that carries the link.
 export function DsrSellerDownloadDialog({
   storeId,
@@ -129,15 +131,19 @@ export function DsrSellerDownloadDialog({
               <span id="dsr-seller-password-label" className="text-sm font-medium">
                 {t('password')}
               </span>
-              <input
+              <textarea
                 readOnly
+                rows={3}
                 aria-labelledby="dsr-seller-password-label"
                 value={file.password}
                 autoComplete="off"
                 spellCheck={false}
-                className="bg-muted rounded-md px-3 py-2 font-mono text-sm select-all"
+                className="bg-muted resize-none rounded-md px-3 py-2 font-mono text-sm break-all select-all"
                 data-testid="dsr-seller-password"
               />
+              <div className="self-start">
+                <CopyButton text={file.password} label={t('password')} />
+              </div>
               <span className="text-muted-foreground text-xs">{t('passwordHint')}</span>
             </div>
             <p className="text-muted-foreground text-xs">

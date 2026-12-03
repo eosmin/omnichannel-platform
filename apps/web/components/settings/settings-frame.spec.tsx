@@ -63,3 +63,37 @@ describe('the entry marked as current', () => {
     expect(currentOf('/finance/elsewhere')).toEqual([])
   })
 })
+
+// jsdom has no layout: the boxes are given by hand. On a phone the navigation is one row that scrolls sideways
+describe('the current entry of a navigation wider than the phone', () => {
+  const rect = (left: number, width: number): DOMRect => ({ left, width }) as DOMRect
+
+  afterEach(() => jest.restoreAllMocks())
+
+  it('is brought into view, moving the row and nothing else', () => {
+    jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.tagName === 'UL') return rect(16, 368)
+      return this.getAttribute('aria-current') === 'page' ? rect(371, 76) : rect(0, 0)
+    })
+    jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(368)
+    pathname = '/finance/payables'
+    const frame = (
+      <SettingsFrame area={'finance'} entries={entries}>
+        <p>page</p>
+      </SettingsFrame>
+    )
+    const view = render(frame)
+    // Its centre (371 + 38) goes to the centre of the row (16 + 184)
+    expect(screen.getByRole('list').scrollLeft).toBe(209)
+    // Another page of the same frame: the row moves again (the stubbed box adds the same distance)
+    pathname = '/finance/fiscal'
+    view.rerender(
+      <SettingsFrame area={'finance'} entries={entries}>
+        <p>another page</p>
+      </SettingsFrame>
+    )
+    expect(screen.getByRole('list').scrollLeft).toBe(418)
+  })
+})

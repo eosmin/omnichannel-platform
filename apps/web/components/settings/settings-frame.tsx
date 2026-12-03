@@ -4,7 +4,14 @@ import { ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { type MouseEvent, type ReactElement, type ReactNode, useRef, useState } from 'react'
+import {
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState
+} from 'react'
 
 import type { SettingsArea, SettingsEntry } from '../../lib/settings/entries'
 import { UnsavedChangesContext } from '../../lib/settings/unsaved-changes'
@@ -52,6 +59,17 @@ export function SettingsFrame({
       (best, entry) => (best === null || entry.href.length > best.length ? entry.href : best),
       null
     )
+  // On a phone the entries are one row that scrolls sideways: the current one is brought to its middle. Only the row moves
+  // (`scrollIntoView` would move the page too)
+  const list = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    const row = list.current
+    const current = row?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!row || !current) return
+    const box = current.getBoundingClientRect()
+    row.scrollLeft +=
+      box.left - row.getBoundingClientRect().left - (row.clientWidth - box.width) / 2
+  }, [currentHref, entries.length])
   // The keys are built from the area and the entry, and a spec checks every one exists
   type MessageKey = Parameters<typeof t>[0]
   const label = (key: string): string => t(`${area}.${key}` as MessageKey)
@@ -72,7 +90,7 @@ export function SettingsFrame({
           <h2 className="text-muted-foreground mb-2 px-2 text-xs font-semibold uppercase">
             {label('title')}
           </h2>
-          <ul className="flex gap-1 overflow-x-auto md:flex-col">
+          <ul ref={list} className="flex gap-1 overflow-x-auto md:flex-col">
             {entries.map(entry => {
               // The entry whose address is the longest start of the path: a page under another entry's address is not that entry's
               const isCurrent = currentHref !== null && entry.href === currentHref

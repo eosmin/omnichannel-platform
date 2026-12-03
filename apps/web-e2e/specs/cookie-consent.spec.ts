@@ -230,6 +230,38 @@ test.describe('the cookie banner', () => {
   })
 })
 
+test.describe('the cookie banner on a phone', () => {
+  test.use({ viewport: { width: 400, height: 702 } })
+  test.beforeEach(async ({ context }) => visitorWhoHasNotAnswered(context))
+
+  test('leaves the button of the sign-in form within reach, and gives the room back once answered', async ({
+    page
+  }) => {
+    const scrollHeight = (): Promise<number> =>
+      page.evaluate(() => document.documentElement.scrollHeight)
+    await page.goto(AppPaths.login)
+    await expect(banner(page)).toBeVisible()
+    const submit = page.getByRole('button', { name: en.login.submit })
+    // The case is only worth something while the banner covers the button as the page opens
+    const covered = async (): Promise<boolean | null> => {
+      const button = await submit.boundingBox()
+      const cover = await banner(page).boundingBox()
+      return button === null || cover === null ? null : button.y + button.height > cover.y
+    }
+    await expect.poll(covered).toBe(true)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect.poll(covered).toBe(false)
+    expect((await submit.boundingBox())?.y).toBeGreaterThanOrEqual(0)
+
+    await banner(page).getByRole('button', { name: t.reject }).click()
+    await expect(banner(page)).toBeHidden()
+    const answered = await scrollHeight()
+    await page.reload()
+    await expect(page.getByRole('heading', { name: en.login.title })).toBeVisible()
+    expect(answered).toBe(await scrollHeight())
+  })
+})
+
 // The default context of `test` is a visitor who already answered (everything optional off): the page draws no banner and ships none
 // of its code, and the button fetches the panel when it is asked for
 test.describe('a visitor who already answered', () => {

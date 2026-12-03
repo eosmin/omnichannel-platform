@@ -39,7 +39,8 @@ export function TopBar({
       >
         {appTitle}
       </Link>
-      <div className="min-w-28 shrink">
+      {/* On a phone the store name gives way first, so that the name of the page beside it can be read */}
+      <div className="min-w-28 shrink max-md:min-w-20 max-md:shrink-[1000]">
         <StoreSwitcher
           memberships={profile.memberships}
           suspendedStores={profile.suspendedStores}
