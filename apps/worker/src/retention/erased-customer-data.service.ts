@@ -80,11 +80,13 @@ export class ErasedCustomerData {
       unfinished: false,
       skipped: false
     }
-    const customer = await this.jobContext.forStore(storeId, () =>
-      this.prisma.client.customer.findFirst({
-        where: { id: customerId, storeId },
-        select: { erasedAt: true, erasedDataPurgedAt: true }
-      })
+    const customer = await this.keptIfItFails(storeId, customerId, () =>
+      this.jobContext.forStore(storeId, () =>
+        this.prisma.client.customer.findFirst({
+          where: { id: customerId, storeId },
+          select: { erasedAt: true, erasedDataPurgedAt: true }
+        })
+      )
     )
     // Gone, or a customer that was not erased: nothing to clear (and nothing that this may touch)
     if (customer === null || customer.erasedAt === null) {
@@ -95,11 +97,13 @@ export class ErasedCustomerData {
     // flight at the erasure. It marks and audits only the first time
     const firstTime = customer.erasedDataPurgedAt === null
     // The sweep takes the customers tried longest ago first: one that keeps failing does not starve the others
-    await this.jobContext.forStore(storeId, () =>
-      this.prisma.client.customer.updateMany({
-        where: { id: customerId, storeId, erasedAt: { not: null } },
-        data: { erasedDataAttemptedAt: new Date() }
-      })
+    await this.keptIfItFails(storeId, customerId, () =>
+      this.jobContext.forStore(storeId, () =>
+        this.prisma.client.customer.updateMany({
+          where: { id: customerId, storeId, erasedAt: { not: null } },
+          data: { erasedDataAttemptedAt: new Date() }
+        })
+      )
     )
 
     let more = false
@@ -173,6 +177,20 @@ export class ErasedCustomerData {
       'the data of an erased customer was cleared'
     )
     return report
+  }
+
+  // A run that fails before its categories has cleared nothing of what a later write left: the customer stays in reach as well
+  private async keptIfItFails<T>(
+    storeId: string,
+    customerId: string,
+    step: () => Promise<T>
+  ): Promise<T> {
+    try {
+      return await step()
+    } catch (error) {
+      await this.keepInRecheck(storeId, customerId)
+      throw error
+    }
   }
 
   // Moves the mark to now, so the sweep takes the customer again; nothing is recorded, as nothing is cleared by it. A failure is only

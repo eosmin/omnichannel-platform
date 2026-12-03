@@ -673,6 +673,122 @@ describe('The data of an erased customer', () => {
       ).toBe(0)
     })
 
+    // A marked customer almost out of the window of the sweep, to see what moves the mark
+    async function markedLongAgo(): Promise<{ customerId: string; old: Date }> {
+      const customerId = await erasedWithText()
+      await eraser.clear(ctx.storeA.id, customerId)
+      const old = new Date(
+        Date.now() - (ComplianceConfig.ERASED_DATA_RECHECK_DAYS * DAY_MS - 60_000)
+      )
+      await owner.customer.update({ where: { id: customerId }, data: { erasedDataPurgedAt: old } })
+      return { customerId, old }
+    }
+    const fileRow = async (customerId: string, keyStoreId: string) => {
+      const id = randomUUID()
+      await owner.media.create({
+        data: {
+          id,
+          storeId: ctx.storeA.id,
+          purpose: MediaPurpose.MESSAGE,
+          customerId,
+          key: StorageKeys.message(keyStoreId, id, 'a.txt'),
+          filename: 'maria.txt',
+          contentType: 'text/plain',
+          fileSize: 1
+        }
+      })
+    }
+    const movedJustNow = async (customerId: string) => (await markOf(customerId))?.getTime() ?? 0
+
+    it('keeps a marked customer in reach when the bucket keeps a later file', async () => {
+      const { customerId } = await markedLongAgo()
+      await fileRow(customerId, ctx.storeA.id)
+      const bucket = {
+        delete: () => Promise.reject(new Error('bucket down'))
+      } as unknown as StorageService
+
+      const report = await new ErasedCustomerData(
+        worker,
+        new JobContext(worker),
+        bucket,
+        app.get(AuditService),
+        logger
+      ).clear(ctx.storeA.id, customerId)
+
+      expect(report).toMatchObject({ filesLeft: 1, cleared: false })
+      expect(await movedJustNow(customerId)).toBeGreaterThan(Date.now() - 60_000)
+    })
+
+    it('keeps a marked customer in reach when the time budget cuts its run', async () => {
+      const { customerId } = await markedLongAgo()
+      await noteOn(customerId)
+
+      const report = await eraser.clear(ctx.storeA.id, customerId, Date.now() - 1)
+
+      expect(report).toMatchObject({ unfinished: true, cleared: false })
+      expect(await movedJustNow(customerId)).toBeGreaterThan(Date.now() - 60_000)
+    })
+
+    it('records a file name taken out of a row that stays, with no row deleted', async () => {
+      const customerId = await erasedWithText()
+      // A key outside the store is never deleted
+      await fileRow(customerId, ctx.storeB.id)
+
+      await eraser.clear(ctx.storeA.id, customerId)
+
+      expect(await batchesOf(customerId)).toContainEqual({
+        category: ErasedDataCategory.FILES,
+        count: 0,
+        redacted: 1
+      })
+    })
+
+    // A caption written late on a row that stays and whose name is already gone: it must be taken out too
+    it('takes a later caption out of a kept row whose name is already gone', async () => {
+      const customerId = await erasedWithText()
+      await fileRow(customerId, ctx.storeB.id)
+      await eraser.clear(ctx.storeA.id, customerId)
+      await owner.media.updateMany({ where: { customerId }, data: { caption: SAID } })
+
+      await eraser.clear(ctx.storeA.id, customerId)
+
+      expect(
+        await owner.media.findFirstOrThrow({
+          where: { customerId },
+          select: { filename: true, caption: true }
+        })
+      ).toEqual({ filename: PLACEHOLDER, caption: null })
+    })
+
+    it.each([1, 2])(
+      'keeps a marked customer in reach when step %i before the categories fails',
+      async failing => {
+        const { customerId } = await markedLongAgo()
+        const real = new JobContext(worker)
+        let calls = 0
+        const failingFirst = {
+          forStore: <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+            calls += 1
+            return calls === failing
+              ? Promise.reject(new Error('the database is gone for a moment'))
+              : (real.forStore(...args) as Promise<T>)
+          }
+        } as unknown as JobContext
+
+        await expect(
+          new ErasedCustomerData(
+            worker,
+            failingFirst,
+            storage,
+            app.get(AuditService),
+            logger
+          ).clear(ctx.storeA.id, customerId)
+        ).rejects.toThrow('gone for a moment')
+
+        expect(await movedJustNow(customerId)).toBeGreaterThan(Date.now() - 60_000)
+      }
+    )
+
     it('records the clearing once when two runs of one customer meet', async () => {
       const customerId = await erasedWithText()
       const real = new JobContext(worker)
