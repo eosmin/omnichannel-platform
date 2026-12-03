@@ -1019,6 +1019,27 @@ describe('the sweep of the data erasures that are due', () => {
       expect(await triesOf(ids)).toEqual([1, 1, 1, 1, 1])
     })
 
+    it('starts the count again after a failure that is not about the audit log: three means three in a row', async () => {
+      const ids = await queued(5)
+      const real = erasure.erase.bind(erasure)
+      const broken = (await rowOf(ids[2] ?? '')).subjectCustomerIds
+      jest
+        .spyOn(erasure, 'erase')
+        .mockImplementation((storeId, customerId, actor) =>
+          broken.includes(customerId)
+            ? Promise.reject(new TypeError('not the audit log'))
+            : real(storeId, customerId, actor)
+        )
+
+      const report = await refusing(
+        `NEW.action = '${AuditAction.DSR_ERASURE_COMPLETED}' AND NEW.store_id = '${ctx.storeA.id}'`,
+        () => sweeper.run()
+      )
+
+      expect(report.failed).toBe(5)
+      expect(await triesOf(ids)).toEqual([1, 1, 1, 1, 1])
+    })
+
     it('does not start the count again for a request it did not take, which proves nothing about the audit log', async () => {
       const ids = await queued(5)
       type Execute = (storeId: string, requestId: string, now: Date) => Promise<unknown>
