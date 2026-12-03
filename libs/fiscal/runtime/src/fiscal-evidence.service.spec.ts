@@ -63,27 +63,30 @@ function build(
   over: { status?: FiscalDocumentStatus; existing?: unknown; row?: Record<string, unknown> } = {}
 ) {
   const put = jest.fn().mockResolvedValue(undefined)
+  const head = jest.fn().mockResolvedValue(null)
   const create = jest.fn().mockResolvedValue({})
+  const updateMany = jest.fn<Promise<unknown>, [{ data: Record<string, unknown> }]>()
+  updateMany.mockResolvedValue({ count: 1 })
   const client = {
     fiscalDocument: {
       findFirst: jest
         .fn()
         .mockResolvedValue({ ...row, status: over.status ?? row.status, ...over.row })
     },
-    media: { findFirst: jest.fn().mockResolvedValue(over.existing ?? null), create }
+    media: { findFirst: jest.fn().mockResolvedValue(over.existing ?? null), create, updateMany }
   }
   const prisma = { client, afterCommitStep: (_c: unknown, work: () => Promise<void>) => work() }
   const logger = { setContext: jest.fn(), error: jest.fn(), warn: jest.fn() }
   const service = new FiscalEvidenceService(
     prisma as never,
     {} as CredentialCipher,
-    { put, delete: jest.fn(), head: jest.fn() } as never,
+    { put, delete: jest.fn(), head } as never,
     { getJob: jest.fn(), add: jest.fn() } as never,
     logger as unknown as PinoLogger,
     { inOrganizationOrRequest: (_o: string, work: () => unknown) => work() } as never,
     { find: () => provider } as unknown as FiscalProviderRegistry
   )
-  return { service, put, create, logger }
+  return { service, put, head, create, updateMany, logger }
 }
 
 describe('the files the receiver is given', () => {
@@ -112,6 +115,41 @@ describe('the files the receiver is given', () => {
     expect(name).toMatch(/^[A-Za-z0-9._-]+$/)
     expect((put.mock.calls[0] as [string])[0]).not.toContain('..')
   })
+
+  // The bytes made again may not be the ones the row was written with: the drawing of a type can change between the two
+  it.each(['pending', 'unscannable'])(
+    'writes down the size of a file it writes again for a %s row with no object',
+    async status => {
+      const { service, put, updateMany } = build(
+        { represent: () => representation },
+        { existing: { id: 'media-1', key: 'fiscal/k.pdf', status } }
+      )
+      await service.keep('org-1', 'doc-1', FiscalEvidenceKind.REPRESENTATION)
+      const [, bytes] = put.mock.calls[0] as [string, Buffer]
+      // Before the object, whatever the status has become meanwhile, and only in the store of the document
+      expect(updateMany.mock.calls[0]?.[0]).toEqual({
+        where: { id: 'media-1', storeId: 'store-1' },
+        data: { fileSize: bytes.byteLength }
+      })
+      expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        put.mock.invocationCallOrder[0] ?? 0
+      )
+    }
+  )
+
+  it.each(['clean', 'pending'])(
+    'never writes again, nor resizes, a %s file whose object is there',
+    async status => {
+      const { service, put, head, updateMany } = build(
+        { represent: () => representation },
+        { existing: { id: 'media-1', key: 'fiscal/k.pdf', status } }
+      )
+      head.mockResolvedValue({ contentLength: 1 })
+      await service.keep('org-1', 'doc-1', FiscalEvidenceKind.REPRESENTATION)
+      expect(put).not.toHaveBeenCalled()
+      expect(updateMany).not.toHaveBeenCalled()
+    }
+  )
 
   it('keeps the picture as a PDF with the same name', async () => {
     const { service, put, create } = build({ represent: () => representation })

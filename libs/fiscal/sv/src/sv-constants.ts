@@ -554,6 +554,13 @@ export const SvRepresentation = {
   // The 40 characters of the seal are replaced by this when the document has none (a document made in contingency is sealed later)
   NO_SEAL: '-',
   EMPTY: '-',
+  // The invoice goes inside the parcel, printed by a receipt printer: one design for every copy of that type (Normativa 11.3,
+  // page 25, asks for a design that is uniform and unique for each type). The other types stay on a sheet.
+  INVOICE_ROLL_WIDTH_MM: 80,
+  // The sections of the invoice that are shown with a dash when the document has nothing for them (Anexo I, page 47)
+  RELATED_DOCUMENTS: 'Documentos relacionados',
+  OTHER_DOCUMENTS: 'Otros documentos asociados',
+  THIRD_PARTY_SALE: 'Venta por cuenta de terceros',
   // The graphic representation of the event of an invalidation (Manual Funcional v2.0, XXII, "Evento de Invalidación v3", page 71)
   VOID_TITLE: 'Evento de invalidación',
   // CAT-024 (Manual Funcional, page 16), as the authority words it

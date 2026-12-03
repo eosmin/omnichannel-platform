@@ -22,6 +22,7 @@ export const EXTERNAL_IO_PURE_TYPES: readonly ExternalIoPureType[] = [
   { name: 'Histogram', reason: OBSERVABILITY },
   { name: 'Registry', reason: OBSERVABILITY },
   { name: 'PinoLogger', reason: OBSERVABILITY },
+  { name: 'RollTextMeter', reason: 'measures text on a PDF that is never written anywhere' },
   { name: 'IssuerLogger', reason: OBSERVABILITY },
   { name: 'Redis', reason: INFRA },
   { name: 'Queue', reason: INFRA },

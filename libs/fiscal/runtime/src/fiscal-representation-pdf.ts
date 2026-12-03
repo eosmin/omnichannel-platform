@@ -1,14 +1,27 @@
 import PDFDocument from 'pdfkit'
-import { encode } from 'uqr'
 
 import { FiscalLimits } from '@platform/core/domain'
 import type { FiscalRepresentation, FiscalRepresentationRow } from '@platform/fiscal/sdk'
 
-// The picture of a document as a PDF (the graphic representation a tax authority may ask for): drawn from the model of the provider and nothing else, with the standard
-// faces every reader has (nothing is embedded). The same model gives the same bytes: the dates of the file are the one it is given.
+import { renderRollPdf } from './fiscal-representation-roll'
+import {
+  collect,
+  drawable,
+  drawQr,
+  fileInfo,
+  FONT_BOLD,
+  FONT_REGULAR,
+  INK,
+  RepresentationTooLargeError,
+  RULE
+} from './fiscal-representation-support'
 
-const FONT_REGULAR = 'Helvetica'
-const FONT_BOLD = 'Helvetica-Bold'
+export { drawable, qrModules, RepresentationTooLargeError } from './fiscal-representation-support'
+
+// The picture of a document as a PDF (the graphic representation a tax authority may ask for): drawn from the model of the provider and nothing else, with the standard
+// faces every reader has (nothing is embedded). The same model gives the same bytes: the dates of the file are the one it is given. A
+// representation that declares a roll is drawn for it (`fiscal-representation-roll`); any other on sheets of letter size.
+
 const MARGIN_PT = 36
 const TITLE_PT = 16
 const TEXT_PT = 8
@@ -16,36 +29,7 @@ const SMALL_PT = 6.5
 const GAP_PT = 4
 const LABEL_WIDTH_SHARE = 0.34
 const QR_SIZE_PT = 96
-const QR_QUIET_MODULES = 4
 const NOTICE_INK = '#b00020'
-const INK = '#000000'
-const RULE = '#999999'
-// The characters the standard faces draw (Latin-1): any other is shown as a question mark, never as a broken glyph
-const NOT_DRAWABLE = /[^\t\n\x20-\x7e\xa0-\xff]/gu
-
-export const drawable = (value: string): string => value.replace(NOT_DRAWABLE, '?')
-
-// The modules of the code of an address, dark ones as true: the picture draws exactly these (level M recovers up to 15 % of it)
-export function qrModules(url: string): boolean[][] {
-  return encode(url, { ecc: 'M' }).data
-}
-
-function drawQr(pdf: PDFKit.PDFDocument, url: string, x: number, y: number): void {
-  const modules = qrModules(url)
-  const total = modules.length + QR_QUIET_MODULES * 2
-  const cell = QR_SIZE_PT / total
-  pdf.rect(x, y, QR_SIZE_PT, QR_SIZE_PT).fill('#ffffff')
-  pdf.fillColor(INK)
-  modules.forEach((row, r) =>
-    row.forEach((dark, c) => {
-      if (dark) {
-        pdf
-          .rect(x + (c + QR_QUIET_MODULES) * cell, y + (r + QR_QUIET_MODULES) * cell, cell, cell)
-          .fill(INK)
-      }
-    })
-  )
-}
 
 function ensureRoom(pdf: PDFKit.PDFDocument, needed: number): void {
   if (pdf.y + needed > pdf.page.height - MARGIN_PT) pdf.addPage()
@@ -132,15 +116,6 @@ function drawTable(
   for (const row of table.rows) line(row, false)
 }
 
-// A representation larger than what a document holds is refused before anything is drawn: the worker's time is bounded, and a text that
-// was cut would be a wrong legal paper
-export class RepresentationTooLargeError extends Error {
-  constructor() {
-    super('the representation is larger than what is drawn')
-    this.name = 'RepresentationTooLargeError'
-  }
-}
-
 function assertWithinLimits(representation: FiscalRepresentation): void {
   const texts = [
     representation.title,
@@ -176,21 +151,13 @@ export async function renderRepresentationPdf(
   at: Date
 ): Promise<Buffer> {
   assertWithinLimits(representation)
+  if (representation.roll !== undefined) return renderRollPdf(representation, at)
   const pdf = new PDFDocument({
     size: 'LETTER',
     margin: MARGIN_PT,
-    info: {
-      Title: drawable(representation.title),
-      CreationDate: at,
-      ModDate: at
-    }
+    info: fileInfo(representation.title, at)
   })
-  const chunks: Buffer[] = []
-  pdf.on('data', (chunk: Buffer) => chunks.push(chunk))
-  const done = new Promise<Buffer>((resolve, reject) => {
-    pdf.on('end', () => resolve(Buffer.concat(chunks)))
-    pdf.on('error', reject)
-  })
+  const done = collect(pdf)
 
   const width = pdf.page.width - MARGIN_PT * 2
   for (const notice of representation.notices) {
@@ -228,7 +195,7 @@ export async function renderRepresentationPdf(
     ensureRoom(pdf, QR_SIZE_PT + 24)
     pdf.moveDown(0.8)
     const top = pdf.y
-    drawQr(pdf, representation.qrUrl, MARGIN_PT, top)
+    drawQr(pdf, representation.qrUrl, MARGIN_PT, top, QR_SIZE_PT)
     // The address under the code, for a person who has to type it
     pdf
       .font(FONT_REGULAR)

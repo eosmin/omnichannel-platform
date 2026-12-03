@@ -188,6 +188,232 @@ describe('the representation of an accepted document', () => {
     expect(representDocument(doc)).toEqual(representDocument(structuredClone(doc)))
   })
 
+  describe('the invoice that goes inside the parcel', () => {
+    const valuesOf = (rep: ReturnType<typeof representDocument>, label: string) =>
+      rep?.sections.flatMap(section => section.rows).find(row => row.label === label)?.value
+    const section = (rep: ReturnType<typeof representDocument>, heading: string) =>
+      rep?.sections.find(one => one.heading === heading)
+    const withPayload = (over: Record<string, unknown>) => {
+      const doc = invoice()
+      return { ...doc, payload: { ...doc.payload, ...over } }
+    }
+
+    it('is the only type drawn for a roll, of 80 mm', () => {
+      expect(representDocument(invoice())?.roll).toEqual({ widthMm: 80 })
+      for (const make of [taxCredit, creditNote]) {
+        expect(representDocument(make())?.roll).toBeUndefined()
+      }
+    })
+
+    it('keeps the warning that a document of the test environment has no legal value', () => {
+      expect(representDocument(invoice())?.notices).toEqual([SvRepresentation.TEST_NOTICE])
+      const identification = invoice().payload['identificacion'] as Record<string, unknown>
+      const live = withPayload({ identificacion: { ...identification, ambiente: '01' } })
+      expect(representDocument(live)?.notices).toEqual([])
+    })
+
+    it('shows the fields marked A of a receiver the document knows nothing of, with a dash', () => {
+      const rep = representDocument(invoice())
+      for (const label of [
+        'Nombre (Receptor)',
+        'Tipo de documento de identificación',
+        'Número de documento de identificación (Receptor)'
+      ]) {
+        expect(valuesOf(rep, label)).toBeDefined()
+      }
+      const none = representDocument(withPayload({ receptor: null }))
+      expect(section(none, 'Receptor')?.rows).toEqual([
+        { label: 'Nombre (Receptor)', value: '-' },
+        { label: 'Tipo de documento de identificación', value: '-' },
+        { label: 'Número de documento de identificación (Receptor)', value: '-' }
+      ])
+    })
+
+    it('shows the fields marked A of the issuer with a dash when the document has none', () => {
+      const rep = representDocument(withPayload({ emisor: { nombre: 'Tienda Demo' } }))
+      expect(section(rep, 'Emisor')?.rows).toEqual([
+        { label: 'Nombre (Emisor)', value: 'Tienda Demo' },
+        { label: 'NIT', value: '-' },
+        { label: 'Actividad económica', value: '-' },
+        { label: 'Departamento', value: '-' },
+        { label: 'Municipio', value: '-' },
+        { label: 'Dirección Distrito (Emisor)', value: '-' },
+        { label: 'Complemento', value: '-' },
+        { label: 'Teléfono', value: '-' },
+        { label: 'Correo electrónico', value: '-' }
+      ])
+    })
+
+    it('names the sections the sale has nothing for, with a dash', () => {
+      const rep = representDocument(invoice())
+      for (const heading of [
+        'Documentos relacionados',
+        'Otros documentos asociados',
+        'Venta por cuenta de terceros'
+      ]) {
+        expect(section(rep, heading)?.rows).toEqual([{ label: heading, value: '-' }])
+      }
+      expect(representDocument(taxCredit())?.sections.map(one => one.heading)).not.toContain(
+        'Otros documentos asociados'
+      )
+    })
+
+    it('shows what those sections hold when the document has it', () => {
+      const rep = representDocument(
+        withPayload({
+          ventaTercero: { nit: '06140101011011', nombre: 'Tercero Demo' },
+          otrosDocumentos: [
+            { codDocAsociado: 1, descDocumento: 'Guía', detalleDocumento: 'ABC-1' },
+            { codDocAsociado: 2, descDocumento: 'Orden', detalleDocumento: null }
+          ]
+        })
+      )
+      expect(section(rep, 'Venta por cuenta de terceros')?.rows).toEqual([
+        { label: 'NIT (Tercero)', value: '06140101011011' },
+        { label: 'Nombre (Tercero)', value: 'Tercero Demo' }
+      ])
+      expect(section(rep, 'Otros documentos asociados')?.rows).toEqual([
+        { label: 'Documento asociado 1', value: '1' },
+        { label: 'Identificación del documento 1', value: 'Guía' },
+        { label: 'Descripción del documento 1', value: 'ABC-1' },
+        { label: 'Documento asociado 2', value: '2' },
+        { label: 'Identificación del documento 2', value: 'Orden' },
+        { label: 'Descripción del documento 2', value: '-' }
+      ])
+    })
+
+    it('adds the code of an item and the charges that are not taxed only when there are some', () => {
+      const plain = representDocument(invoice())?.table
+      expect(plain?.columns).not.toContain('Código')
+      expect(plain?.columns).not.toContain('Cargos / abonos que no afectan la base imponible')
+      const body = (invoice().payload['cuerpoDocumento'] as Record<string, unknown>[]).map(
+        (one, index) => (index === 0 ? { ...one, codigo: 'SKU-1', noGravado: 2.5 } : one)
+      )
+      const table = representDocument(withPayload({ cuerpoDocumento: body }))?.table
+      expect(table?.columns[table.wideColumn]).toBe('Descripción')
+      const code = table?.columns.indexOf('Código') ?? -1
+      const charge =
+        table?.columns.indexOf('Cargos / abonos que no afectan la base imponible') ?? -1
+      expect(table?.rows[0]?.[code]).toBe('SKU-1')
+      expect(table?.rows[1]?.[code]).toBe('-')
+      expect(table?.rows[0]?.[charge]).toBe('2.50')
+      expect(table?.rows[1]?.[charge]).toBe('0.00')
+      for (const column of table?.numericColumns ?? []) {
+        expect(table?.columns[column]).not.toBe('Descripción')
+        expect(table?.columns[column]).not.toBe('Código')
+      }
+    })
+
+    it('replaces the dash by the document it relates to, and shows the doctor and the domicile when there are some', () => {
+      const rep = representDocument(
+        withPayload({
+          documentoRelacionado: [
+            { tipoDocumento: '04', numeroDocumento: 'ABC-9', fechaEmision: '2026-11-16' }
+          ],
+          ventaTercero: { nit: null, nombre: 'Tercero Demo', codDomiciliado: 1 },
+          otrosDocumentos: [
+            {
+              codDocAsociado: 3,
+              descDocumento: null,
+              detalleDocumento: null,
+              medico: {
+                nombre: 'Médico Demo',
+                nit: '06140101011011',
+                docIdentificacion: 'DOC-1',
+                tipoServicio: 2
+              }
+            }
+          ]
+        })
+      )
+      expect(section(rep, 'Documentos relacionados')?.rows.map(row => row.value)).toContain('ABC-9')
+      expect(section(rep, 'Documentos relacionados')?.rows).toHaveLength(3)
+      expect(section(rep, 'Venta por cuenta de terceros')?.rows).toEqual([
+        { label: 'NIT (Tercero)', value: '-' },
+        { label: 'Nombre (Tercero)', value: 'Tercero Demo' },
+        { label: 'Domicilio fiscal (Tercero)', value: '1' }
+      ])
+      expect(section(rep, 'Otros documentos asociados')?.rows.slice(3)).toEqual([
+        { label: 'Nombre de médico', value: 'Médico Demo' },
+        { label: 'NIT de médico', value: '06140101011011' },
+        { label: 'Documento de identificación de médico', value: 'DOC-1' },
+        { label: 'Código del servicio realizado', value: '2' }
+      ])
+    })
+
+    // A whole row of each sales table, with a different amount under each heading
+    it.each([
+      ['01', invoice, 0],
+      ['05', creditNote, 1]
+    ] as const)(
+      'puts each value of an item under its own heading, type %s',
+      (_type, make, shift) => {
+        const doc = make()
+        const [first] = doc.payload['cuerpoDocumento'] as Record<string, unknown>[]
+        const table = representDocument({
+          ...doc,
+          payload: {
+            ...doc.payload,
+            cuerpoDocumento: [
+              {
+                ...first,
+                numItem: 1,
+                numeroDocumento: 'REL-1',
+                cantidad: 3,
+                uniMedida: 59,
+                codigo: null,
+                descripcion: 'Gorra',
+                precioUni: 9.5,
+                montoDescu: 0.25,
+                ventaNoSuj: 1,
+                ventaExenta: 2,
+                ventaGravada: 3,
+                noGravado: 0
+              }
+            ]
+          }
+        })?.table
+        expect(table?.columns).toEqual([
+          'N°',
+          ...(shift === 1 ? ['N° Documento relacionado'] : []),
+          'Cantidad',
+          'Unidad de Medida',
+          'Descripción',
+          'Precio Unitario',
+          'Descuento por ítem',
+          'Ventas No Sujetas',
+          'Ventas Exentas',
+          'Ventas Gravadas'
+        ])
+        expect(table?.rows).toEqual([
+          [
+            '1',
+            ...(shift === 1 ? ['REL-1'] : []),
+            '3',
+            'Unidad',
+            'Gorra',
+            '9.50',
+            '0.25',
+            '1.00',
+            '2.00',
+            '3.00'
+          ]
+        ])
+        expect(table?.numericColumns).toEqual([0, ...[1, 4, 5, 6, 7, 8].map(at => at + shift)])
+        expect(table?.wideColumn).toBe(3 + shift)
+      }
+    )
+
+    it('shows the condition of the operation with a dash when the document says none', () => {
+      const summary = invoice().payload['resumen'] as Record<string, unknown>
+      const rep = representDocument(
+        withPayload({ resumen: { ...summary, condicionOperacion: null } })
+      )
+      expect(valuesOf(rep, 'Condición de la operación')).toBeUndefined()
+      expect(rep?.footnotes).toContainEqual({ label: 'Condición de la operación', value: '-' })
+    })
+  })
+
   it('has none for a type it does not draw or a payload that is not a document', () => {
     expect(representDocument({ ...invoice(), documentType: '04' })).toBeNull()
     expect(representDocument({ ...invoice(), payload: {} })).toBeNull()

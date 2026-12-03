@@ -551,7 +551,15 @@ export interface FiscalDeliveryFile {
   readonly content: Readonly<Record<string, unknown>>
 }
 
+// The paper a representation is drawn for when it is not a sheet: a roll of this width, each page as tall as what it holds. A
+// provider says it per document; what the country asks of the paper is the provider's to know.
+export interface FiscalRollPaper {
+  readonly widthMm: number
+}
+
 export interface FiscalRepresentation {
+  // Absent: a sheet of letter size
+  readonly roll?: FiscalRollPaper
   readonly title: string
   // What the files of the document are named, without the extension (the authority names them by the code of generation)
   readonly name: string
