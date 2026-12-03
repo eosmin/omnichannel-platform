@@ -3,9 +3,11 @@ import { Injectable } from '@nestjs/common'
 import { PinoLogger } from 'nestjs-pino'
 
 import { AuditAction } from '@platform/core/audit'
-import { AuditService } from '@platform/core/audit-module'
+import { AuditService, isAuditRecordRefusal } from '@platform/core/audit-module'
 import {
   orderDocumentCutoff,
+  RetentionCategory,
+  type RetentionCategoryName,
   RetentionDefaults,
   RetentionResourceTypes,
   RetentionRun,
@@ -37,8 +39,6 @@ export interface RetentionReport {
   // Files whose row is gone and that the bucket would not delete (the orphan cleaner takes them later)
   filesLeft: number
 }
-
-type Category = 'conversations' | 'media' | 'orderDocuments' | 'analyticsEvents' | 'notifications'
 
 const FINISHED_STATUSES = [ConversationStatus.RESOLVED, ConversationStatus.ARCHIVED]
 
@@ -89,7 +89,7 @@ export class StoreRetentionEnforcer {
       more: [],
       filesLeft: 0
     }
-    const failed: Category[] = []
+    const failed: RetentionCategoryName[] = []
     const run = categoryRunner(report, failed, (category, error) => {
       this.logger.error(
         { storeId, category, errorName: errorName(error) },
@@ -97,15 +97,19 @@ export class StoreRetentionEnforcer {
       )
     })
 
-    await run('conversations', () =>
+    await run(RetentionCategory.CONVERSATIONS, () =>
       this.conversations(storeId, before('conversationDays'), report)
     )
-    await run('media', () => this.media(storeId, before('mediaDays'), report))
-    await run('orderDocuments', () =>
+    await run(RetentionCategory.MEDIA, () => this.media(storeId, before('mediaDays'), report))
+    await run(RetentionCategory.ORDER_DOCUMENTS, () =>
       this.orderDocuments(storeId, orderDocumentCutoff(now), report)
     )
-    await run('analyticsEvents', () => this.analyticsEvents(storeId, before('analyticsDays')))
-    await run('notifications', () => this.notifications(storeId, before('notificationDays')))
+    await run(RetentionCategory.ANALYTICS_EVENTS, () =>
+      this.analyticsEvents(storeId, before('analyticsDays'))
+    )
+    await run(RetentionCategory.NOTIFICATIONS, () =>
+      this.notifications(storeId, before('notificationDays'))
+    )
 
     this.logger.info({ storeId, ...report }, 'the retention run of a store finished')
     // One entry for the run, with the store: the viewer of the audit log of that store reads it. Written before the failure below, so a
@@ -128,12 +132,27 @@ export class StoreRetentionEnforcer {
     return report
   }
 
+  // Called inside the unit that deletes the rows, and throws when it cannot write: no row goes without its entry
+  private async recordBatch(storeId: string, category: RetentionCategoryName, count: number) {
+    if (count === 0) return
+    await this.audit.logInTransaction({
+      action: AuditAction.RETENTION_BATCH_DELETED,
+      actor: { system: true },
+      storeId,
+      resourceType: RetentionResourceTypes.STORE,
+      resourceId: storeId,
+      metadata: { category, count }
+    })
+  }
+
   // Resolved or archived, and quiet since the cutoff (the last message, or the creation of a conversation with none).
   // A batch the database refuses (a trigger, a timeout) is tried again one conversation at a time, and the one that
-  // fails is left for tomorrow and skipped for the rest of this run, so it never holds the ones behind it.
+  // fails is left for tomorrow and skipped for the rest of this run, so it never holds the ones behind it. One whose
+  // audit entry was refused fails the category only after the last batch, unless several come in a row.
   private async conversations(storeId: string, cutoff: Date, report: RetentionReport) {
     const skipped: string[] = []
-    return inBatches(
+    let unrecorded: unknown
+    const outcome = await inBatches(
       RetentionRun.CONVERSATION_BATCH_SIZE,
       RetentionRun.CONVERSATION_MAX_BATCHES,
       async () => {
@@ -169,10 +188,22 @@ export class StoreRetentionEnforcer {
             'a batch of conversations was refused; trying them one at a time'
           )
           let refused = 0
+          // An insert that fails is not always the audit log (a unit out of its time fails the same way), so each one is still tried alone.
+          // Refused records are never a success: the category fails, at once after a few in a row, which is the log and not the rows
+          let unrecordedInARow = 0
           for (const id of ids) {
             try {
               deleted += await this.deleteConversations(storeId, [id], cutoff, report)
+              unrecordedInARow = 0
             } catch (single) {
+              if (isAuditRecordRefusal(single)) {
+                unrecorded = single
+                unrecordedInARow += 1
+                if (unrecordedInARow >= RetentionRun.MAX_RECORD_REFUSALS_IN_A_ROW)
+                  throw new PartialRunError(deleted, single)
+              } else {
+                unrecordedInARow = 0
+              }
               refused += 1
               skipped.push(id)
               this.logger.warn(
@@ -188,6 +219,8 @@ export class StoreRetentionEnforcer {
         return { taken: batch.length, deleted }
       }
     )
+    if (unrecorded !== undefined) throw new PartialRunError(outcome.deleted, unrecorded)
+    return outcome
   }
 
   // The rows go first, in one transaction, and the files after: a delete of the database that fails leaves
@@ -221,6 +254,9 @@ export class StoreRetentionEnforcer {
             where: filesOfConversationsWhere(storeId, eligibleIds),
             select: { id: true, key: true, variants: true }
           })
+          // Written before the heavy deletes, with the rows already locked: a unit that runs out of its time fails every statement after,
+          // and with the entry written last every slow batch would count as a refused audit log, which fails the category
+          await this.recordBatch(storeId, RetentionCategory.CONVERSATIONS, eligibleIds.length)
           await tx.media.deleteMany({ where: { id: { in: files.map(file => file.id) }, storeId } })
           // An order made from the conversation keeps its own data and loses only the link (a plain column, no key)
           // (raw: the update must not move the `updated_at` of orders that are years old)
@@ -256,11 +292,13 @@ export class StoreRetentionEnforcer {
         })
       )
       if (batch.length === 0) return { taken: 0, deleted: 0 }
-      const removed = await this.jobContext.forStore(storeId, () =>
-        this.prisma.client.media.deleteMany({
+      const removed = await this.jobContext.forStore(storeId, async () => {
+        const rows = await this.prisma.client.media.deleteMany({
           where: { id: { in: batch.map(file => file.id) }, storeId, ...FILE_WITHOUT_OWNER }
         })
-      )
+        await this.recordBatch(storeId, RetentionCategory.MEDIA, rows.count)
+        return rows
+      })
       // The objects of the rows that went only: a file that was given an owner after it was read keeps its row (the filter above) and so keeps
       // its objects
       const kept = new Set(
@@ -330,8 +368,9 @@ export class StoreRetentionEnforcer {
           skipped.push(file.id)
         }
       }
-      const removed = await this.jobContext.forStore(storeId, () =>
-        this.prisma.client.media.deleteMany({
+      // The objects are gone already: a unit that cannot record leaves the rows, and the next run removes and records them
+      const removed = await this.jobContext.forStore(storeId, async () => {
+        const rows = await this.prisma.client.media.deleteMany({
           where: {
             id: { in: gone },
             storeId,
@@ -341,7 +380,9 @@ export class StoreRetentionEnforcer {
             fiscalDocumentId: null
           }
         })
-      )
+        await this.recordBatch(storeId, RetentionCategory.ORDER_DOCUMENTS, rows.count)
+        return rows
+      })
       return { taken: batch.length, deleted: removed.count }
     })
   }
@@ -408,15 +449,15 @@ export class StoreRetentionEnforcer {
   private async analyticsEvents(storeId: string, cutoff: Date) {
     const day = cutoff.toISOString().slice(0, DATE_LENGTH)
     return inBatches(RetentionRun.BATCH_SIZE, RetentionRun.MAX_BATCHES, async () => {
-      const deleted = await this.jobContext.forStore(
-        storeId,
-        () =>
-          this.prisma.client.$executeRaw`
+      const deleted = await this.jobContext.forStore(storeId, async () => {
+        const rows = await this.prisma.client.$executeRaw`
         DELETE FROM analytics_events WHERE id IN (
           SELECT id FROM analytics_events
           WHERE store_id = ${storeId} AND date < ${day}::date
           ORDER BY date LIMIT ${RetentionRun.BATCH_SIZE})`
-      )
+        await this.recordBatch(storeId, RetentionCategory.ANALYTICS_EVENTS, rows)
+        return rows
+      })
       return { taken: deleted, deleted }
     })
   }
@@ -424,16 +465,16 @@ export class StoreRetentionEnforcer {
   // Read ones only: a notification nobody has opened is still news
   private async notifications(storeId: string, cutoff: Date) {
     return inBatches(RetentionRun.BATCH_SIZE, RetentionRun.MAX_BATCHES, async () => {
-      const deleted = await this.jobContext.forStore(
-        storeId,
-        () =>
-          this.prisma.client.$executeRaw`
+      const deleted = await this.jobContext.forStore(storeId, async () => {
+        const rows = await this.prisma.client.$executeRaw`
         DELETE FROM notifications WHERE id IN (
           SELECT id FROM notifications
           WHERE store_id = ${storeId} AND read_at IS NOT NULL
             AND created_at < (${cutoff.toISOString()}::timestamptz AT TIME ZONE 'UTC')
           ORDER BY created_at LIMIT ${RetentionRun.BATCH_SIZE})`
-      )
+        await this.recordBatch(storeId, RetentionCategory.NOTIFICATIONS, rows)
+        return rows
+      })
       return { taken: deleted, deleted }
     })
   }

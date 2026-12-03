@@ -58,6 +58,8 @@ export const AuditAction = {
   // The retention run is of one store (its entry carries the store, so the viewer of that store reads it); the platform cleanup and the
   // sweep of erased customers run over the whole platform and their entries have no store (the tenant viewer does not read them)
   RETENTION_RUN: 'retention.run',
+  // One batch of that run, written in the transaction that deletes its rows: the category and how many (counts only)
+  RETENTION_BATCH_DELETED: 'retention.batch_deleted',
   PLATFORM_CLEANUP_RUN: 'platform_cleanup.run',
   ERASED_CUSTOMER_SWEEP_RUN: 'customer.erased_sweep_run',
 

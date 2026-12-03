@@ -202,6 +202,16 @@ export const ErasedDataCategory = {
 } as const
 export type ErasedDataCategoryName = (typeof ErasedDataCategory)[keyof typeof ErasedDataCategory]
 
+// The categories of the retention run of a store, as its report and its audit entries name them
+export const RetentionCategory = {
+  CONVERSATIONS: 'conversations',
+  MEDIA: 'media',
+  ORDER_DOCUMENTS: 'orderDocuments',
+  ANALYTICS_EVENTS: 'analyticsEvents',
+  NOTIFICATIONS: 'notifications'
+} as const
+export type RetentionCategoryName = (typeof RetentionCategory)[keyof typeof RetentionCategory]
+
 // The retention run of a store (TDD_05 §10.4): the hourly scheduler picks the stores whose local clock reads
 // LOCAL_HOUR, and each category takes batches of BATCH_SIZE rows up to MAX_BATCHES of them, oldest first. A
 // category that stops on a full batch says so in the log, and the next night takes the rest.
@@ -216,6 +226,8 @@ export const RetentionRun = {
   TRANSACTION_TIMEOUT_MS: 60_000,
   // A batch of at least this many conversations that the database refuses all, one by one, is the database and not the rows
   SYSTEMIC_REFUSALS: 10,
+  // Conversations tried alone whose audit entry is refused, in a row, before the category stops
+  MAX_RECORD_REFUSALS_IN_A_ROW: 3,
   // Objects of the bucket deleted at the same time
   FILE_DELETE_CONCURRENCY: 10,
   // The stores read to make the jobs of an hour, a page at a time
