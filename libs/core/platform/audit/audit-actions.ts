@@ -67,6 +67,8 @@ export const AuditAction = {
   CUSTOMER_ERASED: 'customer.erased',
   // The data that hangs from an erased customer (messages, files, names in notifications) was all cleared: the date that the erasure was done (counts only)
   CUSTOMER_ERASED_DATA_CLEARED: 'customer.erased_data_cleared',
+  // One batch of that clearing, written in the transaction of the batch: the category and how many rows (counts only)
+  CUSTOMER_ERASED_DATA_BATCH_CLEARED: 'customer.erased_data_batch_cleared',
   CUSTOMER_MERGED: 'customer.merged',
   CUSTOMER_UNMERGED: 'customer.unmerged',
   CUSTOMER_NOTE_DELETED: 'customer.note_deleted',
