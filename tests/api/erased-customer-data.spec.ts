@@ -789,6 +789,51 @@ describe('The data of an erased customer', () => {
       }
     )
 
+    // Moving the mark of a customer never marked would call it cleared: the sweep would drop it with nothing cleared and no entry
+    it.each([1, 2])(
+      'never marks an unmarked customer when step %i before the categories fails',
+      async failing => {
+        const customerId = await erasedWithText()
+        const real = new JobContext(worker)
+        let calls = 0
+        const failingOnce = {
+          forStore: <T>(...args: Parameters<JobContext['forStore']>): Promise<T> => {
+            calls += 1
+            return calls === failing
+              ? Promise.reject(new Error('the database is gone for a moment'))
+              : (real.forStore(...args) as Promise<T>)
+          }
+        } as unknown as JobContext
+
+        await expect(
+          new ErasedCustomerData(worker, failingOnce, storage, app.get(AuditService), logger).clear(
+            ctx.storeA.id,
+            customerId
+          )
+        ).rejects.toThrow('gone for a moment')
+
+        expect(await markOf(customerId)).toBeNull()
+      }
+    )
+
+    it('throws the failure of the run, not the one of moving the mark after it', async () => {
+      let calls = 0
+      const down = {
+        forStore: () => {
+          calls += 1
+          return Promise.reject(new Error(calls === 1 ? 'the first failure' : 'the second one'))
+        }
+      } as unknown as JobContext
+
+      await expect(
+        new ErasedCustomerData(worker, down, storage, app.get(AuditService), logger).clear(
+          ctx.storeA.id,
+          randomUUID()
+        )
+      ).rejects.toThrow('the first failure')
+      expect(calls).toBe(2)
+    })
+
     it('records the clearing once when two runs of one customer meet', async () => {
       const customerId = await erasedWithText()
       const real = new JobContext(worker)
