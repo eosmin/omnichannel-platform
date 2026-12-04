@@ -2,6 +2,8 @@
 // install: the job that may write packages runs no code of a third party. So it imports `node:` modules only and uses only
 // syntax Node can strip (no enum, no namespace, no parameter property).
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { closeSync, openSync, readSync } from 'node:fs'
 
 export const RELEASE_APPS = ['api', 'worker', 'web', 'ops'] as const
 
@@ -92,6 +94,21 @@ export function configDigestOfSavedImage(manifest: string): string {
   return `sha256:${hex}`
 }
 
+// In pieces: an archive is hundreds of megabytes. The same text `sha256sum` writes in the build job
+export function fileSha256(path: string): string {
+  const hash = createHash('sha256')
+  const piece = Buffer.alloc(1024 * 1024)
+  const file = openSync(path, 'r')
+  try {
+    for (let read = readSync(file, piece); read > 0; read = readSync(file, piece)) {
+      hash.update(piece.subarray(0, read))
+    }
+  } finally {
+    closeSync(file)
+  }
+  return hash.digest('hex')
+}
+
 export interface RegistryAccess {
   fetch: typeof fetch
   actor: string
@@ -127,6 +144,7 @@ export async function remoteState(
 }
 
 export interface PublishDeps extends RegistryAccess {
+  archiveSha256: (archive: string) => string
   savedManifest: (archive: string) => string
   docker: (args: string[]) => void
 }
@@ -135,14 +153,23 @@ export interface PublishRequest {
   repository: string
   tag: string
   directory: string
+  // The SHA-256 the build job gave for each archive it wrote
+  built: Partial<Record<ReleaseApp, string>>
 }
 
-// Every version is looked up before the first push: one that exists with another content stops the whole release. A second run
+// Every archive is the one its build wrote, and every version is looked up before the first push: one that exists with another content stops the whole release. A second run
 // of the same release (a push that failed half way) finds its own images and leaves them
 export async function publishImages(deps: PublishDeps, request: PublishRequest): Promise<void> {
   const problem = releaseTagProblem(request.tag)
   if (problem !== undefined) throw new Error(problem)
   const pending: { app: ReleaseApp; archive: string; reference: string }[] = []
+  for (const app of RELEASE_APPS) {
+    const archive = `${request.directory}/${app}.tar.gz`
+    const built = request.built[app]
+    if (!built || deps.archiveSha256(archive) !== built) {
+      throw new Error(`${archive} is not the archive its build wrote: nothing was pushed`)
+    }
+  }
   for (const app of RELEASE_APPS) {
     const name = imageName(request.repository, app)
     const archive = `${request.directory}/${app}.tar.gz`
@@ -213,6 +240,7 @@ async function publish(env: NodeJS.ProcessEnv): Promise<void> {
       fetch,
       actor: required(env, 'GITHUB_ACTOR'),
       token: required(env, 'GH_TOKEN'),
+      archiveSha256: fileSha256,
       savedManifest: archive =>
         execFileSync('tar', ['-xOzf', archive, 'manifest.json'], { encoding: 'utf8' }),
       docker: args => {
@@ -222,7 +250,10 @@ async function publish(env: NodeJS.ProcessEnv): Promise<void> {
     {
       repository: required(env, 'GITHUB_REPOSITORY'),
       tag: required(env, 'RELEASE_TAG'),
-      directory: required(env, 'IMAGES_DIRECTORY')
+      directory: required(env, 'IMAGES_DIRECTORY'),
+      built: Object.fromEntries(
+        RELEASE_APPS.map(app => [app, required(env, `ARCHIVE_SHA256_${app.toUpperCase()}`)])
+      )
     }
   )
 }

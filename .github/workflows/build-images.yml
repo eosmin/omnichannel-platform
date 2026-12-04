@@ -14,6 +14,16 @@ on:
         description: The NEXT_PUBLIC_* lines of the web image (public values)
         type: string
         required: true
+    outputs:
+      # The SHA-256 of each archive, empty when nothing is exported
+      api:
+        value: ${{ jobs.image.outputs.api }}
+      worker:
+        value: ${{ jobs.image.outputs.worker }}
+      web:
+        value: ${{ jobs.image.outputs.web }}
+      ops:
+        value: ${{ jobs.image.outputs.ops }}
 
 permissions:
   contents: read
@@ -26,6 +36,12 @@ jobs:
     name: image (${{ matrix.app }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Each leg sets only its own: an empty output of a leg does not replace the value of another
+    outputs:
+      api: ${{ steps.save.outputs.api }}
+      worker: ${{ steps.save.outputs.worker }}
+      web: ${{ steps.save.outputs.web }}
+      ops: ${{ steps.save.outputs.ops }}
     strategy:
       fail-fast: false
       matrix:
@@ -90,22 +106,29 @@ jobs:
           push: false
           no-cache: true
           pull: true
-      # Saved and uploaded before anything is installed on this runner: no code of a dependency runs while the bytes the release
-      # publishes are written. The release publishes only if every start and scan below passes. A push that failed half way is
-      # finished with "Re-run failed jobs" of the same run (a full re-run builds other bytes, and a published version is kept)
+      # Saved, summed and uploaded before anything is installed on this runner: no code of a dependency runs while the bytes the
+      # release publishes are written, and the sum leaves as an output of the job, which a later step cannot rewrite by the means of
+      # a workflow, so an archive replaced with the token of the artifacts is refused by publish. The release publishes only if every start and scan below passes. A leg that
+      # runs again replaces its archive (`overwrite`). A push that failed half way is finished with "Re-run failed jobs" of the
+      # same run (a full re-run builds other bytes, and a published version is kept)
       - name: Save the image as it was built
+        id: save
         if: inputs.export
         env:
           APP: ${{ matrix.app }}
         run: |
           set -o pipefail
           docker save "platform-$APP:release" | gzip > "$RUNNER_TEMP/$APP.tar.gz"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          sum=$(sha256sum "$RUNNER_TEMP/$APP.tar.gz" | cut -d ' ' -f 1)
+          echo "$APP=$sum" >> "$GITHUB_OUTPUT"
+      - name: Keep the archive for publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.export
         with:
           name: image-${{ matrix.app }}
           path: ${{ runner.temp }}/${{ matrix.app }}.tar.gz
           compression-level: 0
+          overwrite: true
           retention-days: 7
           if-no-files-found: error
       # The api writes the catalog of official plugins when it boots (D19), so it needs a migrated database

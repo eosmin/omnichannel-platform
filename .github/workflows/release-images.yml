@@ -85,4 +85,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
           IMAGES_DIRECTORY: ${{ runner.temp }}/images
+          ARCHIVE_SHA256_API: ${{ needs.build.outputs.api }}
+          ARCHIVE_SHA256_WORKER: ${{ needs.build.outputs.worker }}
+          ARCHIVE_SHA256_WEB: ${{ needs.build.outputs.web }}
+          ARCHIVE_SHA256_OPS: ${{ needs.build.outputs.ops }}
         run: node scripts/lib/release.ts publish

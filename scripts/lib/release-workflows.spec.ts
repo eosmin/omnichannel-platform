@@ -135,6 +135,34 @@ describe('the build of the images', () => {
     expect(`${smoke}\n${scan}`).not.toMatch(/^\s+if:/m)
   })
 
+  it('lets a job that runs again replace the archive it had already uploaded', () => {
+    const upload = step(build, 'Keep the archive for publish')
+
+    expect(upload).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40}/)
+    expect(upload).toContain('overwrite: true')
+  })
+
+  it('sums the archive it wrote under the name of the app', () => {
+    const save = step(build, 'Save the image as it was built')
+
+    expect(save).toContain('id: save')
+    expect(save).toContain('sum=$(sha256sum "$RUNNER_TEMP/$APP.tar.gz" | cut -d \' \' -f 1)')
+    expect(save).toContain('echo "$APP=$sum" >> "$GITHUB_OUTPUT"')
+  })
+
+  it('hands the sum of each archive to publish as an output of the job, taken before anything is installed', () => {
+    expect(build.indexOf('sha256sum')).toBeGreaterThan(build.indexOf('docker save'))
+    expect(build.indexOf('sha256sum')).toBeLessThan(build.indexOf('pnpm'))
+    const publish = block(release, '  publish:')
+    for (const app of RELEASE_APPS) {
+      expect(build).toContain(`      ${app}: \${{ steps.save.outputs.${app} }}`)
+      expect(build).toContain(`value: \${{ jobs.image.outputs.${app} }}`)
+      expect(publish).toContain(
+        `ARCHIVE_SHA256_${app.toUpperCase()}: \${{ needs.build.outputs.${app} }}`
+      )
+    }
+  })
+
   it.each([
     ['build-images', build],
     ['images-weekly', weekly]

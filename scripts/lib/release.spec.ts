@@ -1,9 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 
 import {
   ciRunProblem,
   configDigestOfSavedImage,
+  fileSha256,
   imageName,
   publishImages,
   RELEASE_APPS,
@@ -134,6 +138,21 @@ describe('configDigestOfSavedImage', () => {
   })
 })
 
+describe('fileSha256', () => {
+  it('is the sum of the whole file, also past the first piece', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'release-'))
+    try {
+      const path = join(directory, 'image.tar.gz')
+      const bytes = randomBytes(2 * 1024 * 1024 + 7)
+      writeFileSync(path, bytes)
+
+      expect(fileSha256(path)).toBe(createHash('sha256').update(bytes).digest('hex'))
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
 const answer = (status: number, body: unknown = {}): Response =>
   new Response(JSON.stringify(body), { status })
 
@@ -206,6 +225,9 @@ const hexOf = (app: ReleaseApp): string => String(RELEASE_APPS.indexOf(app) + 1)
 const held = (app: ReleaseApp): Response =>
   answer(200, { config: { digest: `sha256:${hexOf(app)}` } })
 
+// What the build job said it wrote, before anything was installed there
+const sumOf = (archive: string): string => `sum of ${archive}`
+
 describe('publishImages', () => {
   const deps = (states: Record<string, Response>) => {
     const ran: string[] = []
@@ -222,13 +244,19 @@ describe('publishImages', () => {
         const app = /([a-z]+)\.tar\.gz$/.exec(archive)?.[1] as ReleaseApp
         return JSON.stringify([{ Config: `${hexOf(app)}.json` }])
       },
+      archiveSha256: archive => sumOf(archive),
       docker: args => {
         ran.push(args.join(' '))
       }
     }
     return { value, ran }
   }
-  const request = { repository: 'O/R', tag: 'v1.0.0', directory: '/images' }
+  const request = {
+    repository: 'O/R',
+    tag: 'v1.0.0',
+    directory: '/images',
+    built: Object.fromEntries(RELEASE_APPS.map(app => [app, sumOf(`/images/${app}.tar.gz`)]))
+  }
 
   it('loads, tags and pushes every image that is not there, each under its own name', async () => {
     const { value, ran } = deps({})
@@ -260,6 +288,19 @@ describe('publishImages', () => {
     const { value, ran } = deps({ ops: answer(200, { config: { digest: OTHER } }) })
 
     await expect(publishImages(value, request)).rejects.toThrow('r-ops:v1.0.0')
+    expect(ran).toEqual([])
+  })
+
+  it.each<[string, string | undefined]>([
+    ['was replaced after the build', 'sum of other bytes'],
+    ['has no sum from the build', undefined],
+    ['has an empty sum from the build', '']
+  ])('pushes nothing when an archive %s', async (_name, sum) => {
+    const { value, ran } = deps({})
+    const built = { ...request.built, ops: sum }
+
+    await expect(publishImages(value, { ...request, built })).rejects.toThrow('ops.tar.gz')
+    expect(value.fetch).not.toHaveBeenCalled()
     expect(ran).toEqual([])
   })
 

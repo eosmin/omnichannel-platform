@@ -43,7 +43,7 @@ These are decisions, not suggestions. Every implementation choice must be consis
    Horizontally scalable, stateless services, replicable on demand.
 
 5. **Progressive scalability**
-   Start simple (Railway for the v1.2 MVP, then Cloud Run). Migrate to Kubernetes only when metrics justify it.
+   Start simple (one server with Docker for the v1.2 MVP, then Cloud Run). Migrate to Kubernetes only when metrics justify it.
    Do not pre-optimize infrastructure.
 
 6. **Security by default**
@@ -68,7 +68,7 @@ These are decisions, not suggestions. Every implementation choice must be consis
 Frontend    Next.js 16.4 (App Router) + React 19.2 + Tailwind 4.3 + shadcn/ui
 Backend     NestJS 12 + Prisma 7.10 (pg driver adapter) + PostgreSQL 18.6 + Redis 8.10 (ioredis) + BullMQ 6.3
 Realtime    Socket.io 4.8 + Redis Adapter
-Deployment  Railway (v1.2 MVP) → Google Cloud Run (SaaS phase) → Kubernetes (migration path, MATURE)
+Deployment  One server with Docker (v1.2 MVP) → Google Cloud Run (SaaS phase) → Kubernetes (migration path, MATURE)
 Monorepo    Nx 24.0 workspace
 Package mgr pnpm 11.25
 Language    TypeScript 5.9 (strict mode) — 7.x deferred until typescript-eslint, ts-jest and Nx support it
@@ -122,7 +122,7 @@ Use these terms consistently in code, comments, UI copy and commit messages.
 - Third-party plugin marketplace (SDK is built; marketplace is MATURE)
 - Native mobile apps (PWA only in Phase 1)
 - Elasticsearch (PostgreSQL FTS is sufficient)
-- Kubernetes (Railway, then Cloud Run, until metrics justify migration)
+- Kubernetes (one server, then Cloud Run, until metrics justify migration)
 - Data warehouse / BI stack (including the staff-facing cross-tenant analytics in `TDD_15_InternalAdmin.md` §10)
 - DB-backed versioned plan editor (`TDD_15_InternalAdmin.md` §5) (the v1.2 MVP has no plans at all; see `INDEX.md` → "MVP scope")
 - Third-party plugin marketplace UI and moderation queue (SDK, registry and official plugins are in scope)
