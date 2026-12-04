@@ -40,6 +40,11 @@ describe('what the report keeps of the reason of a refusal', () => {
 
   it.each([
     '[JUAN]',
+    '[juanPerez]',
+    '[maria.lopez]',
+    '[a.b]',
+    '[emisor.a.061.b.401.c.010]',
+    '[constructor.name]',
     '[a.JUAN_PEREZ]',
     '[a.Juan]',
     '[receptor.123456789]',

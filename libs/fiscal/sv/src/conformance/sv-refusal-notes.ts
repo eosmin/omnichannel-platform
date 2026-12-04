@@ -8,11 +8,29 @@ const KNOWN_NOTICES: ReadonlySet<string> = new Set([
   'DIFIERE DE LA FECHA DE ENVIO'
 ])
 
-// A path of a field: names in lower camel case, joined by dots, each with at most one place in a list after it (`.0` or `[0]`)
+// The parts of a document and of its events (the top level of the schemas of the authority): a path begins with one of them
+const ROOTS: ReadonlySet<string> = new Set([
+  'apendice',
+  'cuerpoDocumento',
+  'detalleDTE',
+  'documento',
+  'documentoRelacionado',
+  'emisor',
+  'identificacion',
+  'motivo',
+  'otrosDocumentos',
+  'receptor',
+  'resumen',
+  'ventaTercero'
+])
+
+// A path of a field: names in lower camel case, joined by dots, each with at most one place in a list after it (`.0` or `[0]`), and few
+// digits in all, so a number cannot come in pieces
 const NAME = '[a-z][A-Za-z]{0,39}'
 const SEGMENT = `${NAME}(?:\\.\\d{1,3}|\\[\\d{1,3}\\])?`
 const PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT}){0,7}$`)
 const PATH_MAX = 100
+const PATH_DIGITS_MAX = 6
 const BRACKETED = /^\[((?:[^[\]]|\[\d*\])*)\]([\s\S]*)$/
 
 const known = (words: string): string | null => (KNOWN_NOTICES.has(words) ? words : null)
@@ -21,6 +39,8 @@ function noteOf(text: string): string | null {
   if (!text.startsWith('[')) return known(text)
   const [, path = '', words = ''] = BRACKETED.exec(text) ?? []
   if (path.length > PATH_MAX || !PATH.test(path)) return null
+  const [root = ''] = path.split(/[.[]/)
+  if (!ROOTS.has(root) || path.replace(/\D/g, '').length > PATH_DIGITS_MAX) return null
   const notice = known(words.trim())
   return notice === null ? `[${path}]` : `[${path}] ${notice}`
 }
