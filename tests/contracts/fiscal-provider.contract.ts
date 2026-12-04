@@ -387,4 +387,56 @@ export function testFiscalProviderContract(
       noSecrets(after)
     })
   })
+
+  describe('the return event, when the provider declares one', () => {
+    it('is built from an accepted document without sending, and accepted when sent, telling nothing secret', async () => {
+      const provider = makeProvider()
+      const declared = provider.manifest.returnEvent
+      if (declared === undefined) {
+        expect(typeof provider.buildReturn).toBe('undefined')
+        expect(typeof provider.submitReturn).toBe('undefined')
+        return
+      }
+      const input = baseInput(fixtures, fixtures.receivers.plain, 40)
+      const built = await provider.build(input)
+      expect(declared.originalTypes).toContain(built.documentType)
+      const accepted = acceptedOf(await provider.submit(built, contextOf('contract-return-sale')))
+      const event = {
+        documentUuid: '00000000-0000-4000-8000-000000000041',
+        issuedAt: '2026-11-16T13:00:00.000Z',
+        issuer: fixtures.issuer,
+        original: {
+          documentType: built.documentType,
+          externalNumber: accepted.externalNumber,
+          providerData: accepted.providerData ?? null,
+          payload: built.payload
+        },
+        lines: [{ line: 0, quantity: 1, quantityReturnedBefore: 0 }]
+      }
+      const made = await provider.buildReturn?.(event)
+      if (made === undefined) throw new Error('a declared return event was not built')
+      expect(made.documentType).toBe(declared.eventType)
+      expect(await provider.buildReturn?.(event)).toEqual(made)
+      noSecrets(made)
+      // Never more units than the line has
+      await expect(
+        provider.buildReturn?.({
+          ...event,
+          lines: [{ line: 0, quantity: 2, quantityReturnedBefore: 1 }]
+        })
+      ).rejects.toThrow(/return/)
+      // Nor a line twice, nor part of a unit
+      const twice = { line: 0, quantity: 2, quantityReturnedBefore: 0 }
+      await expect(provider.buildReturn?.({ ...event, lines: [twice, twice] })).rejects.toThrow(
+        /return/
+      )
+      await expect(
+        provider.buildReturn?.({ ...event, lines: [{ ...twice, quantity: 0.5 }] })
+      ).rejects.toThrow(/return/)
+      const sent = await provider.submitReturn?.(made, contextOf('contract-return'))
+      if (sent === undefined) throw new Error('a declared return event was not sent')
+      expect(acceptedOf(sent).externalNumber).not.toBe('')
+      noSecrets(sent)
+    })
+  })
 }

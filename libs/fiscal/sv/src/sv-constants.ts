@@ -27,6 +27,9 @@ export const SvEndpoints: Readonly<
       // The lots of the documents of a contingency (Manual Tecnológico 4.2.2 and 4.3.2): the send and the consultation by the code of the lot
       readonly batch: string
       readonly batchConsult: string
+      // The event of return. **NOT CONFIRMED:** the technical manual V2.0 (05/2026) names no service for it. The reception of documents is
+      // what an integrator's guide says; one send of the owner in the sandbox settles it, and this is the only place that holds it
+      readonly returnReception: string
     }
   >
 > = {
@@ -38,7 +41,8 @@ export const SvEndpoints: Readonly<
     invalidation: '/fesv/anulardte',
     contingency: '/fesv/contingencia',
     batch: '/fesv/recepcionlote',
-    batchConsult: '/fesv/recepcion/consultadtelote'
+    batchConsult: '/fesv/recepcion/consultadtelote',
+    returnReception: '/fesv/recepciondte'
   },
   [FiscalEnvironment.PRODUCTION]: {
     baseUrl: 'https://api.dtes.mh.gob.sv',
@@ -48,7 +52,8 @@ export const SvEndpoints: Readonly<
     invalidation: '/fesv/anulardte',
     contingency: '/fesv/contingencia',
     batch: '/fesv/recepcionlote',
-    batchConsult: '/fesv/recepcion/consultadtelote'
+    batchConsult: '/fesv/recepcion/consultadtelote',
+    returnReception: '/fesv/recepciondte'
   }
 }
 
@@ -279,6 +284,49 @@ export const SvRejectionReasons = {
   CREDENTIALS_REJECTED: 'credentials_rejected',
   SIGNING_CREDENTIALS_REJECTED: 'signing_credentials_rejected',
   DOCUMENT_INCOMPLETE: 'document_incomplete'
+} as const
+
+// The event of return (Normativa v2.0 13.3 and Anexo V, p. 123-134; schema `fe-eret-v1`): it reports goods of an invoice, an export invoice
+// or an invoice of an excluded subject that come back, without invalidating the document. This provider builds it for the two it makes.
+export const SvReturn = {
+  // `tipoEvento` of the schema and the version of the event (also the version of its envelope, **NOT CONFIRMED**, like the address)
+  EVENT_TYPE: '18',
+  VERSION: 1,
+  // Normal transmission: model and operation 1 (an event made in contingency is not built yet)
+  MODEL_NORMAL: 1,
+  OPERATION_NORMAL: 1,
+  // The months the authority gives, counted from the date the document was generated (the stricter of the two texts of the functional
+  // manual; Anexo V field 9 rules 5 and 6). The longer term of some economic activities (rule 7) is not applied
+  TERM_MONTHS: 3,
+  // How many days after the day it is sent an event may be dated, inside the same month (Anexo V, field 9, rule 2)
+  MAX_DAYS_AHEAD: 5,
+  // The retention of income tax on a purchase from an excluded subject (Anexo V, field 86): 10 % of what comes back
+  INCOME_TAX_PERCENT: 10,
+  // Answers that prove the request was not processed (a service that is not there, or that does not take the request), when they say
+  // nothing about the event. A time-out, a limit of calls or a fault of a gateway are not among them
+  NOT_PROCESSED_STATUSES: [400, 404, 405, 415] as readonly number[],
+  // The environments where the address and the envelope of the event are confirmed enough to send: only the sandbox, where the owner's
+  // send is what confirms them. Production joins once the authority confirms both
+  SENDABLE_ENVIRONMENTS: [FiscalEnvironment.SANDBOX] as readonly FiscalEnvironment[]
+} as const
+
+// Why this provider refuses to build or send an event of return, in codes of its own
+export const SvReturnRefusals = {
+  DOCUMENT_INCOMPLETE: 'return_document_incomplete',
+  // A document of a type, or with a figure, this event is not built for yet (a withholding of VAT, a charge that does not affect the base,
+  // a global discount, a sale for a third party, a tribute apart from the VAT inside the price, a line that is a tribute)
+  DOCUMENT_UNSUPPORTED: 'return_document_unsupported',
+  ISSUER_INCOMPLETE: 'return_issuer_incomplete',
+  // Not the issuer, or not the environment, of the document
+  ISSUER_MISMATCH: 'return_issuer_mismatch',
+  LINES_INVALID: 'return_lines_invalid',
+  QUANTITY_INVALID: 'return_quantity_invalid',
+  NOTHING_TO_RETURN: 'return_nothing_to_return',
+  DATE_INVALID: 'return_date_invalid',
+  TERM_PASSED: 'return_term_passed',
+  UNCONFIRMED_ENVIRONMENT: 'return_unconfirmed_environment',
+  // Followed by the status of the answer
+  UNEXPECTED_STATUS: 'sv_return_unexpected_status_'
 } as const
 
 // The invalidation event (Manual Técnico §4.4, schema `invalidacion-schema-v3`; CAT-024 is the kind of invalidation)
@@ -534,9 +582,10 @@ export const SvBuildErrors = {
   PURCHASE_HAS_TAX: 'purchase_has_tax'
 } as const
 export type SvBuildErrorCode = (typeof SvBuildErrors)[keyof typeof SvBuildErrors]
+export type SvReturnRefusalCode = (typeof SvReturnRefusals)[keyof typeof SvReturnRefusals]
 
 export class SvBuildError extends Error {
-  constructor(readonly code: SvBuildErrorCode) {
+  constructor(readonly code: SvBuildErrorCode | SvReturnRefusalCode) {
     // The code only: a message could carry the data of a customer
     super(code)
     this.name = 'SvBuildError'

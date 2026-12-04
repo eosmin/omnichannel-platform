@@ -107,6 +107,9 @@ export interface FiscalProviderManifest {
   // What the provider's authority lets an issuer do while it cannot be reached (Step 4B.7c-7). Absent: the provider has no deferred model
   // and a document waits in the queue for the authority.
   readonly contingencyMode?: FiscalContingencyDeclaration
+  // The event that reports the return of goods of an accepted document without invalidating it. Absent: the provider has none. When present
+  // the provider has `buildReturn` and `submitReturn` (the registry refuses one that declares it and has not).
+  readonly returnEvent?: FiscalReturnDeclaration
   // The lists of values the provider's authority defines (a kind of establishment, an economic activity, a kind of identity document), by
   // the provider's own name for each list. The settings screen draws a select from one, so a person picks a code instead of typing it and
   // the screen knows no catalog of any country (Step 4B.7c-5).
@@ -122,6 +125,36 @@ export interface FiscalProviderManifest {
 export interface FiscalCatalogOption {
   readonly code: string
   readonly label: string
+}
+
+// The return event, in the provider's words: its own id (plain data core never branches on, the `documentType` of what `buildReturn` makes)
+// and the ids of the document types it may name
+export interface FiscalReturnDeclaration {
+  readonly eventType: string
+  readonly originalTypes: readonly string[]
+}
+
+// What comes back of one line of the original document
+export interface FiscalReturnLine {
+  // The position of the line in `FiscalBuildInput.lines` of the original (0 for the first)
+  readonly line: number
+  // Units that come back now, and units of this line that earlier return events of the same document reported: both whole numbers. The
+  // provider shares the amounts of the line by the running total, so partial returns add up to the line exactly. Which earlier events count,
+  // and that nothing comes back twice, is for whoever keeps them.
+  readonly quantity: number
+  readonly quantityReturnedBefore: number
+}
+
+// A return event of ONE accepted document. The amounts are never given: the provider takes them from the document as it was kept, so an
+// event never says more than the document did.
+export interface FiscalReturnInput {
+  // A stable identifier of the event, in the shape of a random UUID (version 4, lowercase): the same on every build and attempt of it
+  readonly documentUuid: string
+  // The instant the event is dated
+  readonly issuedAt: string
+  readonly issuer: FiscalIssuerInput
+  readonly original: StoredFiscalDocument
+  readonly lines: readonly FiscalReturnLine[]
 }
 
 // Contingency, in the provider's words: the reasons the authority tells apart (core keeps the one a person picks and never reads it), the
@@ -809,6 +842,12 @@ export interface FiscalDocumentProvider {
     event: FiscalContingencyEvent,
     ctx: ProviderContext
   ): Promise<ContingencyReportResult>
+  // Pure: the accepted document and what comes back of it become the return event (`documentType` is the `eventType` of the manifest). It
+  // throws a code when the event cannot be made right. Required when the manifest declares `returnEvent`.
+  buildReturn?(input: FiscalReturnInput): Promise<BuiltDocument>
+  // Signs and sends a built return event. ACCEPTED carries as `externalNumber` the identifier the authority knows the event by. A provider
+  // never answers ACCEPTED without the authority's own proof of it. Required when the manifest declares `returnEvent`.
+  submitReturn?(built: BuiltDocument, ctx: ProviderContext): Promise<SubmitResult>
   // Sends a lot of the documents of a reported contingency (D16). Idempotent by `request.sendId`: a lot the authority took already (its answer was
   // lost) is answered with the code it holds, never as a second lot. Required when the manifest declares `contingencyMode.batch`.
   submitBatch?(request: FiscalBatchRequest, ctx: ProviderContext): Promise<FiscalBatchSendResult>

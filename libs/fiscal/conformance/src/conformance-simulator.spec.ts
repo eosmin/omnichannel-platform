@@ -32,8 +32,10 @@ describe('the conformance run with the simulator', () => {
       (sum, totals) => sum + totals.accepted,
       0
     )
-    // 90 + 75 + 8 made for the invalidations + 50 credit notes + 25 debit notes + 50 remission notes + 25 purchases from excluded subjects; the deferred ones need a contingency mode
-    expect(accepted).toBe(90 + 75 + 8 + 50 + 25 + 50 + 25)
+    // 90 + 75 + 8 made for the invalidations + 50 credit notes + 25 debit notes + 50 remission notes + 25 purchases from excluded subjects + 5 invoices for the events of return and the 5 events; the deferred ones need
+    // a contingency mode
+    expect(accepted).toBe(90 + 75 + 8 + 50 + 25 + 50 + 25 + 5 + 5)
+    expect(report.minimum['return']).toEqual({ planned: 5, accepted: 5 })
     // The notes are made as the type the simulator declares for them, and fill the bucket of their own
     expect(report.documents['simulated_remission_note']).toMatchObject({
       planned: 50,
@@ -76,7 +78,7 @@ describe('the conformance run with the simulator', () => {
     expect(report.steps.filter(step => step.outcome === ConformanceOutcome.ACCEPTED)).toEqual([])
     expect(
       report.steps.filter(step => step.outcome === ConformanceOutcome.DRY_RUN_BUILT)
-    ).toHaveLength(90 + 75 + 8 + 50 + 25 + 50 + 25)
+    ).toHaveLength(90 + 75 + 8 + 50 + 25 + 50 + 25 + 5 + 5)
   })
 
   it('keeps the data of the issuer and of the receivers out of its report', async () => {

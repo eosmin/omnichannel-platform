@@ -75,11 +75,15 @@ export interface FakeAuthority {
     lastContingency: Record<string, unknown> | null
     // The last lot it received, as sent: the send id and the signed documents in order
     lastBatch: { sendId: string; documents: string[] } | null
+    // The envelope of the last event of return it received, without the signed event
+    lastEnvelope: Record<string, unknown> | null
     // What reached the address a redirect pointed to (nothing, when redirects are refused)
     capturedBodies: string[]
   }
   // The tokens issued so far stop being good (the authority renewed its keys)
   expireTokens(): void
+  // Count a document as one it received, for a spec that starts from an accepted one
+  hold(generationCode: string, type: string): void
   // Forget the documents it received (a test that reuses the number of a document does not meet a duplicate of another test)
   forgetDocuments(): void
   // Stop answering the signer, as a service that is down
@@ -89,6 +93,8 @@ export interface FakeAuthority {
   // The event of contingency: taken, refused with a code, or not answered (503)
   contingencyMode: 'normal' | 'refuse' | 'down'
   loginMode: 'normal' | 'rateLimited' | 'redirect'
+  // How the next events of return are answered: as usual, refused with a code, or with a bare status that says nothing of them
+  returnStatus: 'refuse' | number | null
   // The lots: how many consultations of a lot are answered "not finished" before it is processed, and whether the reception of lots answers 503
   batchPendingConsults: number
   batchDown: boolean
@@ -149,6 +155,7 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
     lastEvent: null,
     lastContingency: null,
     lastBatch: null,
+    lastEnvelope: null,
     capturedBodies: []
   }
   const control = {
@@ -157,7 +164,8 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
     contingencyMode: 'normal' as 'normal' | 'refuse' | 'down',
     loginMode: 'normal' as 'normal' | 'rateLimited' | 'redirect',
     batchPendingConsults: 0,
-    batchDown: false
+    batchDown: false,
+    returnStatus: null as 'refuse' | number | null
   }
   // The documents that found the authority down once: it answers them on the next attempt
   const wasDown = new Set<string>()
@@ -465,6 +473,16 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
           tipoDte?: string
         }
         stats.environments.add(String(body.ambiente))
+        const isReturn = body.tipoDte === '18'
+        if (isReturn) {
+          stats.lastEnvelope = Object.fromEntries(
+            Object.entries(body).filter(([name]) => name !== 'documento')
+          )
+          if (typeof control.returnStatus === 'number') {
+            send(response, control.returnStatus, { error: 'a page that says nothing of the event' })
+            return
+          }
+        }
         const document = verifyJws(String(body.documento))
         const refusal = (code: string): void =>
           send(response, 400, {
@@ -489,7 +507,36 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
         if (document === null) return refusal('033')
         stats.lastDocument = document
         stats.lastJws = String(body.documento)
-        const id = document['identificacion'] as { codigoGeneracion: string; tipoDte: string }
+        const id = document['identificacion'] as {
+          codigoGeneracion: string
+          tipoDte?: string
+          tipoEvento?: string
+        }
+        if (isReturn) {
+          if (id.codigoGeneracion !== body.codigoGeneracion || id.tipoEvento !== '18')
+            return refusal('027')
+          if (schemaErrors('18', document).length > 0) return refusal('006')
+          if (control.returnStatus === 'refuse') return refusal('020')
+          // An event is taken only of documents it holds (a code of OUR fake: the real one is to be confirmed in the sandbox)
+          const related = document['documentoRelacionado'] as { codigoGeneracion: string }[]
+          if (!related.every(one => received.has(one.codigoGeneracion))) return refusal('057')
+          if (received.has(id.codigoGeneracion)) return refusal('004')
+          const stamp = sealOf(id.codigoGeneracion)
+          received.set(id.codigoGeneracion, { type: '18', seal: stamp })
+          send(response, 200, {
+            version: 1,
+            ambiente: body.ambiente,
+            estado: 'PROCESADO',
+            codigoGeneracion: id.codigoGeneracion,
+            selloRecibido: stamp,
+            fhProcesamiento: '17/11/2026 09:00:00',
+            codigoMsg: '001',
+            descripcionMsg: 'RECIBIDO',
+            observaciones: []
+          })
+          return
+        }
+        if (id.tipoDte === undefined) return refusal('027')
         if (id.codigoGeneracion !== body.codigoGeneracion || id.tipoDte !== body.tipoDte)
           return refusal('027')
         if (schemaErrors(id.tipoDte, document).length > 0) return refusal('006')
@@ -658,7 +705,8 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
     invalidation: '/fesv/anulardte',
     contingency: '/fesv/contingencia',
     batch: '/fesv/recepcionlote',
-    batchConsult: '/fesv/recepcion/consultadtelote'
+    batchConsult: '/fesv/recepcion/consultadtelote',
+    returnReception: '/fesv/recepciondte'
   }
   return {
     baseUrl,
@@ -666,6 +714,9 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
     stats,
     expireTokens: () => {
       tokens = new Set()
+    },
+    hold: (generationCode: string, type: string) => {
+      received.set(generationCode, { type, seal: sealOf(generationCode) })
     },
     forgetDocuments: () => {
       received.clear()
@@ -687,6 +738,12 @@ export async function startFakeAuthority(): Promise<FakeAuthority> {
     },
     set loginMode(value: 'normal' | 'rateLimited' | 'redirect') {
       control.loginMode = value
+    },
+    get returnStatus() {
+      return control.returnStatus
+    },
+    set returnStatus(value: 'refuse' | number | null) {
+      control.returnStatus = value
     },
     get receptionDown() {
       return control.receptionDown

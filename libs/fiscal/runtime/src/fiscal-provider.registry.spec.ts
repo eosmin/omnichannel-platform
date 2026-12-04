@@ -164,6 +164,8 @@ describe('the manifest of a provider', () => {
       id: provider.id,
       manifest: {
         ...provider.manifest,
+        // The return event of the simulator names documents these lists replace
+        returnEvent: undefined,
         documentTypes: ids.map(id => ({ id, label: id, requiredReceiverFields: [] }))
       }
     } as unknown as ReturnType<typeof simulatorProvider>
@@ -184,6 +186,8 @@ describe('the manifest of a provider', () => {
         ...provider,
         manifest: {
           ...provider.manifest,
+          // The return event of the simulator names documents this list replaces
+          returnEvent: undefined,
           documentTypes: [
             {
               id: 'a',
@@ -341,6 +345,8 @@ describe('the series a provider numbers by', () => {
       countryCode: provider.countryCode,
       manifest: {
         ...provider.manifest,
+        // This copy keeps no method of the return event, so it declares none
+        returnEvent: undefined,
         requiredIssuerFields: [...provider.manifest.requiredIssuerFields, ...requires],
         sequence
       },
@@ -415,5 +421,44 @@ describe('the providers of a deployment', () => {
     expect(() =>
       officialFiscalProviders('production', { signerUrl: 'ftp://signer:8113' })
     ).toThrow()
+  })
+})
+
+describe('the return event of a provider', () => {
+  const declared = (
+    change: Record<string, unknown> | null,
+    without: 'buildReturn' | 'submitReturn' | null = null
+  ) => {
+    const provider = simulatorProvider()
+    const { buildReturn, submitReturn } = provider
+    return {
+      ...provider,
+      manifest:
+        change === null
+          ? { ...provider.manifest, returnEvent: undefined }
+          : { ...provider.manifest, returnEvent: { ...provider.manifest.returnEvent, ...change } },
+      buildReturn: without === 'buildReturn' ? undefined : buildReturn,
+      submitReturn: without === 'submitReturn' ? undefined : submitReturn
+    } as unknown as ReturnType<typeof simulatorProvider>
+  }
+
+  it('is accepted when it can build and send it, and needs nothing when it declares none', () => {
+    expect(() => new FiscalProviderRegistry([declared({})])).not.toThrow()
+    expect(() => new FiscalProviderRegistry([declared(null)])).not.toThrow()
+  })
+
+  it.each<[string, ReturnType<typeof declared>]>([
+    ['no way to build it', declared({}, 'buildReturn')],
+    ['no way to send it', declared({}, 'submitReturn')],
+    ['no name of its own', declared({ eventType: ' ' })],
+    ['the name of a document', declared({ eventType: 'simulated_consumer' })],
+    ['no document it takes', declared({ originalTypes: [] })],
+    ['a document the provider has not', declared({ originalTypes: ['nothing'] })],
+    [
+      'one it has not among those it has',
+      declared({ originalTypes: ['simulated_consumer', 'nothing'] })
+    ]
+  ])('is refused with %s', (_name, provider) => {
+    expect(() => new FiscalProviderRegistry([provider])).toThrow(/return event/)
   })
 })

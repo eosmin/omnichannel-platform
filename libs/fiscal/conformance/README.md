@@ -26,4 +26,6 @@ simulator. The plan and the runner have their own specs in the packages they liv
 
 ## Use
 
+A part not written in `--counts` keeps its minimum, the events of return included (`returns`, 5), in a dry run and in the simulator. A real send that writes `--counts` must name every part (0 for what is not to be sent) or it is refused before anything is built: a variable of the shell that lost its first lines would otherwise send every minimum. A real send with no `--counts` is the whole plan.
+
 See the header of `src/run-conformance.ts` and the section "The minimum tests of the sandbox" of `libs/fiscal/sv/README.md`.

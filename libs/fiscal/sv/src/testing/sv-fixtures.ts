@@ -168,7 +168,9 @@ const FILES: Record<string, string> = {
   // The event that invalidates a document
   invalidation: 'invalidacion-v3.json',
   // The event that reports a contingency
-  contingency: 'contingencia-v4.json'
+  contingency: 'contingencia-v4.json',
+  // The event of return
+  '18': 'fe-eret-v1.json'
 }
 
 // The validator of the authority's own schema for a type of document. `multipleOfPrecision` because a float is never an exact multiple of

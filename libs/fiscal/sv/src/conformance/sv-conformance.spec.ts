@@ -3,6 +3,7 @@ import {
   conformanceGaps,
   ConformanceOutcome,
   runConformance,
+  type BuiltDocument,
   type ConformanceStep
 } from '@platform/fiscal/sdk'
 
@@ -178,7 +179,7 @@ describe('the notes of the plan', () => {
 
 describe('the sequence of the plan', () => {
   it('draws for an address what it drew when it took a place and a district of its own, so a seed still repeats the amounts', () => {
-    const last = plan().findLast(step => 'input' in step)
+    const last = plan().find(step => step.id === 'FSE-025')
     expect(last).toMatchObject({ id: 'FSE-025', input: { totalCents: 31763 } })
   })
 })
@@ -188,7 +189,7 @@ describe('the plan of the minimum tests', () => {
   const kinds = (kind: ConformanceStep['kind']): ConformanceStep[] =>
     steps.filter(step => step.kind === kind)
 
-  it('has what the authority asks: 90 invoices, 75 tax credit documents, 50 credit notes, 25 debit notes, 50 remission notes, 25 invoices of an excluded subject, 5 invalidations and 5 contingencies', () => {
+  it('has what the authority asks: 90 invoices, 75 tax credit documents, 50 credit notes, 25 debit notes, 50 remission notes, 25 invoices of an excluded subject, 5 events of return, 5 invalidations and 5 contingencies', () => {
     const sales = kinds('sale')
     // The minimum, and the documents made for the invalidations (the ones of the minimum are never touched)
     expect(sales.filter(step => step.id.startsWith('INV-'))).toHaveLength(90)
@@ -207,7 +208,8 @@ describe('the plan of the minimum tests', () => {
         [SvConformanceBuckets.CREDIT_NOTE]: 50,
         [SvConformanceBuckets.DEBIT_NOTE]: 25,
         [SvConformanceBuckets.REMISSION_NOTE]: 50,
-        [SvConformanceBuckets.EXCLUDED_SUBJECT]: 25
+        [SvConformanceBuckets.EXCLUDED_SUBJECT]: 25,
+        [SvConformanceBuckets.RETURN]: 5
       },
       voids: 5,
       contingencies: 5
@@ -218,9 +220,10 @@ describe('the plan of the minimum tests', () => {
     const first = steps.findIndex(step => step.id.startsWith('NR-'))
     expect(first).toBeGreaterThan(0)
     expect(steps.slice(first, first + 50).every(step => step.id.startsWith('NR-'))).toBe(true)
-    // Only the invoices of an excluded subject follow them, the last of all
-    expect(steps.slice(first + 50).every(step => step.id.startsWith('FSE-'))).toBe(true)
-    expect(steps.slice(first + 50)).toHaveLength(25)
+    // Only the invoices of an excluded subject follow them, and then the events of return, each with its invoice
+    expect(steps.slice(first + 50, first + 75).every(step => step.id.startsWith('FSE-'))).toBe(true)
+    expect(steps.slice(first + 75).every(step => step.id.startsWith('RET-'))).toBe(true)
+    expect(steps.slice(first + 75)).toHaveLength(10)
   })
 
   it('makes 25 purchases from sellers who are no taxpayers, in many shapes, each stating its withholding and with no tax', () => {
@@ -271,12 +274,18 @@ describe('the plan of the minimum tests', () => {
   it('is the same for the same options and different for another seed, and never repeats a generation code or a number of a series', () => {
     expect(JSON.stringify(plan())).toBe(JSON.stringify(plan()))
     expect(JSON.stringify(plan({ seed: 12 }))).not.toBe(JSON.stringify(plan()))
-    const codes = steps.flatMap(step => ('input' in step ? [step.input.documentUuid] : []))
+    const codesOf = (planned: readonly ConformanceStep[]): string[] =>
+      planned.flatMap(step =>
+        'input' in step
+          ? [step.input.documentUuid]
+          : step.kind === 'return'
+            ? [step.event.documentUuid]
+            : []
+      )
+    const codes = codesOf(steps)
     expect(new Set(codes).size).toBe(codes.length)
     // Another batch is another set of documents for the authority
-    const other = plan({ batch: 'another' }).flatMap(step =>
-      'input' in step ? [step.input.documentUuid] : []
-    )
+    const other = codesOf(plan({ batch: 'another' }))
     expect(other.filter(code => codes.includes(code))).toEqual([])
     // The series start after the offset
     const shifted = plan({ correlativeOffset: 1000 }).find(step => step.id === 'INV-001')
@@ -408,7 +417,7 @@ describe('the plan of the minimum tests', () => {
 
   it('says the number the next run starts from, and knows the first minutes of a month of El Salvador', () => {
     // The series of the invoices holds the minimum and the documents made for the invalidations and the contingencies
-    expect(svNextOffset(steps)).toBe(90 + 5 + 3 + 10)
+    expect(svNextOffset(steps)).toBe(90 + 5 + 3 + 10 + 5)
     // 2026-12-01 00:10 in El Salvador is 06:10 UTC; an hour later is not "just started"
     expect(svMonthJustStarted(new Date('2026-12-01T06:10:00.000Z'))).toBe(true)
     expect(svMonthJustStarted(new Date('2026-12-01T07:30:00.000Z'))).toBe(false)
@@ -469,7 +478,9 @@ describe('the plan against the server that plays the authority', () => {
         fetch: (url, init) => fetch(url, init),
         timeoutMs: 5000
       }),
-      endpoints: authority.endpoints
+      endpoints: authority.endpoints,
+      // The day of the plan: the send reads the term and the date of an event of return against it, never against the clock of the machine
+      now: () => NOW.getTime()
     })
   const run = (over: Record<string, unknown> = {}) =>
     runConformance(plan(), {
@@ -718,5 +729,77 @@ describe('what is read of the environment of the owner', () => {
         '012345678'
       ])
     )
+  })
+})
+
+describe('the events of return of the plan', () => {
+  const withReturns = plan({
+    counts: {
+      invoices: 0,
+      taxCredits: 0,
+      creditNotes: 0,
+      debitNotes: 0,
+      remissionNotes: 0,
+      excludedSubjects: 0,
+      voids: 0,
+      contingencies: 0,
+      returns: 5
+    },
+    correlativeOffset: 309
+  })
+
+  it('are five, each after an invoice of its own that counts toward no minimum', () => {
+    expect(withReturns).toHaveLength(10)
+    for (let at = 0; at < withReturns.length; at += 2) {
+      const [sale, event] = [withReturns[at], withReturns[at + 1]]
+      expect(sale).toMatchObject({ kind: 'sale', bucket: null })
+      expect(event).toMatchObject({
+        kind: 'return',
+        bucket: SvConformanceBuckets.RETURN,
+        parent: sale?.id
+      })
+      if (sale?.kind !== 'sale' || event?.kind !== 'return') throw new Error('not a pair')
+      expect(Date.parse(event.event.issuedAt)).toBeGreaterThanOrEqual(
+        Date.parse(sale.input.issuedAt)
+      )
+      expect(Date.parse(event.event.issuedAt)).toBeLessThan(NOW.getTime())
+      // One unit in the odd events, the whole line in the even ones, of a line sold for something
+      const [wanted] = event.event.lines
+      const line = sale.input.lines[wanted?.line ?? -1]
+      expect(line?.totalCents).toBeGreaterThan(0)
+      expect(wanted?.quantity).toBe((at / 2) % 2 === 1 ? line?.quantity : 1)
+      expect(event.tags).toContain((at / 2) % 2 === 1 ? 'return_whole_line' : 'return_one_unit')
+    }
+    // A whole line of more than one unit reaches the sandbox too
+    expect(
+      withReturns.some(
+        step => step.kind === 'return' && step.event.lines.some(one => one.quantity > 1)
+      )
+    ).toBe(true)
+    // The events take no number of any series: only their five invoices do
+    expect(svNextOffset(withReturns)).toBe(314)
+  })
+
+  it('are built against the schema of the authority in a dry run, one unit or the whole line', async () => {
+    const provider = svProvider({
+      signer: { sign: () => Promise.reject(new Error('a dry run signs nothing')) }
+    })
+    const buildReturn = jest.spyOn(provider, 'buildReturn')
+    const report = await runConformance(withReturns, {
+      provider,
+      issuer: ISSUER,
+      credentials: {},
+      batch: 'ret',
+      dryRun: true,
+      dryRunCredited: svDryRunCredited
+    })
+    const made = await Promise.all(
+      buildReturn.mock.results.map(async result => ((await result.value) as BuiltDocument).payload)
+    )
+    expect(report.codes).toEqual({})
+    expect(report.documents['18']).toMatchObject({ planned: 5, built: 5 })
+    expect(report.unbuilt).toEqual({})
+    expect(made).toHaveLength(5)
+    expect(made.flatMap(payload => schemaErrors('18', payload))).toEqual([])
   })
 })

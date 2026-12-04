@@ -15,6 +15,7 @@ import type {
   FiscalCreditedDocument,
   FiscalDocumentProvider,
   FiscalIssuerInput,
+  FiscalReturnInput,
   FiscalVoidDetails,
   ProviderContext,
   StoredFiscalDocument,
@@ -53,6 +54,15 @@ export type ConformanceStep =
       readonly bucket: string | null
       readonly parent: string
       readonly input: FiscalBuildInput
+    }
+  // A return event of an accepted document of the plan (its `original` is filled in from what the provider accepted)
+  | {
+      readonly kind: 'return'
+      readonly id: string
+      readonly tags: readonly string[]
+      readonly bucket: string | null
+      readonly parent: string
+      readonly event: Omit<FiscalReturnInput, 'original' | 'issuer'>
     }
   // The invalidation of an accepted document of the plan, and the document of the plan that takes its place when the reason names one
   | {
@@ -101,6 +111,7 @@ export enum ConformanceOutcome {
 export const ConformanceCodes = {
   DRY_RUN: 'dry_run',
   NO_CONTINGENCY_MODE: 'no_contingency_mode',
+  NO_RETURN_EVENT: 'no_return_event',
   PARENT_MISSING: 'parent_missing',
   TARGET_MISSING: 'target_missing',
   REPLACEMENT_MISSING: 'replacement_missing',
@@ -301,12 +312,12 @@ export async function runConformance(
     safeCode(`error:${error instanceof Error ? error.name : 'unknown'}`)
 
   const build = async (
-    input: FiscalBuildInput
+    making: () => Promise<BuiltDocument>
   ): Promise<
     { ok: true; built: BuiltDocument } | { ok: false; outcome: ConformanceOutcome; code: string }
   > => {
     try {
-      const built = await options.provider.build(input)
+      const built = await making()
       if (built.missingReceiverFields.length > 0) {
         return {
           ok: false,
@@ -321,6 +332,68 @@ export async function runConformance(
         error instanceof Error && CODE_SHAPE.test(error.message) ? error.message : errorCode(error)
       return { ok: false, outcome: ConformanceOutcome.BUILD_FAILED, code }
     }
+  }
+
+  // What the answer to a document or an event that was sent says, counted in the totals of its type and in the part of the minimum
+  const settle = (
+    step: ConformanceStep,
+    type: string,
+    bucket: string | null,
+    sent: SubmitResult
+  ): void => {
+    const totals = totalsOf(type)
+    if (sent.outcome === FiscalSubmitOutcome.ACCEPTED) {
+      totals.accepted += 1
+      if (bucket !== null) {
+        const part = (minimum[bucket] ??= { planned: 0, accepted: 0 })
+        part.accepted += 1
+      }
+      record(step, type, ConformanceOutcome.ACCEPTED, null, true)
+    } else if (sent.outcome === FiscalSubmitOutcome.REJECTED) {
+      if (sent.neverSent === true) {
+        totals.notSent += 1
+        record(step, type, ConformanceOutcome.NOT_SENT, safeCode(sent.reason), false)
+      } else {
+        totals.rejected += 1
+        record(step, type, ConformanceOutcome.REJECTED, safeCode(sent.reason), false, sent.response)
+      }
+    } else {
+      totals.unavailable += 1
+      record(step, type, ConformanceOutcome.UNAVAILABLE, ConformanceCodes.NO_ANSWER, false)
+    }
+  }
+  const planned = (type: string, bucket: string | null): void => {
+    const totals = totalsOf(type)
+    totals.planned += 1
+    totals.built += 1
+    if (bucket !== null) {
+      const part = (minimum[bucket] ??= { planned: 0, accepted: 0 })
+      part.planned += 1
+    }
+  }
+  const unmade = (step: ConformanceStep, outcome: ConformanceOutcome, code: string): void => {
+    record(step, null, outcome, code, false)
+    unbuilt[step.kind] = (unbuilt[step.kind] ?? 0) + 1
+  }
+
+  // The accepted document a return event names; in a dry run, what the provider says an accepted one keeps
+  const originalOf = (parent: Held): StoredFiscalDocument | null => {
+    const kept =
+      parent.accepted ??
+      (options.dryRun
+        ? (options.dryRunCredited?.(parent.built, parent.input) ?? {
+            externalNumber: 'dry-run',
+            providerData: null
+          })
+        : null)
+    return kept === null
+      ? null
+      : {
+          documentType: parent.built.documentType,
+          externalNumber: kept.externalNumber,
+          providerData: kept.providerData,
+          payload: parent.built.payload
+        }
   }
 
   for (const step of steps) {
@@ -352,37 +425,23 @@ export async function runConformance(
             }
           }
           if (credited === null) {
-            record(step, null, ConformanceOutcome.SKIPPED, ConformanceCodes.PARENT_MISSING, false)
-            unbuilt[step.kind] = (unbuilt[step.kind] ?? 0) + 1
+            unmade(step, ConformanceOutcome.SKIPPED, ConformanceCodes.PARENT_MISSING)
             continue
           }
           input = { ...step.input, credited }
         }
         if (step.kind === 'deferred_sale' && !canDefer) {
-          record(
-            step,
-            null,
-            ConformanceOutcome.SKIPPED,
-            ConformanceCodes.NO_CONTINGENCY_MODE,
-            false
-          )
-          unbuilt[step.kind] = (unbuilt[step.kind] ?? 0) + 1
+          unmade(step, ConformanceOutcome.SKIPPED, ConformanceCodes.NO_CONTINGENCY_MODE)
           continue
         }
-        const made = await build(input)
+        const made = await build(() => options.provider.build(input))
         if (!made.ok) {
-          record(step, null, made.outcome, made.code, false)
-          unbuilt[step.kind] = (unbuilt[step.kind] ?? 0) + 1
+          unmade(step, made.outcome, made.code)
           continue
         }
         const type = made.built.documentType
+        planned(type, step.kind === 'deferred_sale' ? null : step.bucket)
         const totals = totalsOf(type)
-        totals.planned += 1
-        totals.built += 1
-        if (step.kind !== 'deferred_sale' && step.bucket !== null) {
-          const part = (minimum[step.bucket] ??= { planned: 0, accepted: 0 })
-          part.planned += 1
-        }
         const entry: Held = {
           input,
           built: made.built,
@@ -423,31 +482,42 @@ export async function runConformance(
             externalNumber: sent.externalNumber,
             providerData: sent.providerData ?? null
           }
-          totals.accepted += 1
-          if (step.bucket !== null) {
-            const part = (minimum[step.bucket] ??= { planned: 0, accepted: 0 })
-            part.accepted += 1
-          }
-          record(step, type, ConformanceOutcome.ACCEPTED, null, true)
-        } else if (sent.outcome === FiscalSubmitOutcome.REJECTED) {
-          if (sent.neverSent === true) {
-            totals.notSent += 1
-            record(step, type, ConformanceOutcome.NOT_SENT, safeCode(sent.reason), false)
-          } else {
-            totals.rejected += 1
-            record(
-              step,
-              type,
-              ConformanceOutcome.REJECTED,
-              safeCode(sent.reason),
-              false,
-              sent.response
-            )
-          }
-        } else {
-          totals.unavailable += 1
-          record(step, type, ConformanceOutcome.UNAVAILABLE, ConformanceCodes.NO_ANSWER, false)
         }
+        settle(step, type, step.bucket, sent)
+        continue
+      }
+
+      if (step.kind === 'return') {
+        const buildReturn = options.provider.buildReturn?.bind(options.provider)
+        const submitReturn = options.provider.submitReturn?.bind(options.provider)
+        if (
+          options.provider.manifest.returnEvent === undefined ||
+          buildReturn === undefined ||
+          submitReturn === undefined
+        ) {
+          unmade(step, ConformanceOutcome.SKIPPED, ConformanceCodes.NO_RETURN_EVENT)
+          continue
+        }
+        const parent = held.get(step.parent)
+        const original = parent === undefined ? null : originalOf(parent)
+        if (original === null) {
+          unmade(step, ConformanceOutcome.SKIPPED, ConformanceCodes.PARENT_MISSING)
+          continue
+        }
+        const made = await build(() =>
+          buildReturn({ ...step.event, issuer: options.issuer, original })
+        )
+        if (!made.ok) {
+          unmade(step, made.outcome, made.code)
+          continue
+        }
+        const type = made.built.documentType
+        planned(type, step.bucket)
+        if (options.dryRun) {
+          record(step, type, ConformanceOutcome.DRY_RUN_BUILT, null, true)
+          continue
+        }
+        settle(step, type, step.bucket, await submitReturn(made.built, contextOf(step.id)))
         continue
       }
 
