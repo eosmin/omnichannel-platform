@@ -6,7 +6,9 @@
 const KNOWN_NOTICES: ReadonlySet<string> = new Set([
   'VALOR NO ES PERMITIDO',
   'DIFIERE DE LA FECHA DE ENVIO',
-  'NIT CONTRIBUYENTE NO EXISTE'
+  'NIT CONTRIBUYENTE NO EXISTE',
+  'CALCULO INCORRECTO',
+  'VALOR NO VALIDO'
 ])
 
 // The parts of a document and of its events (the top level of the schemas of the authority): a path begins with one of them

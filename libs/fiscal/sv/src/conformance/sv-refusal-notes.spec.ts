@@ -13,6 +13,8 @@ describe('what the report keeps of the reason of a refusal', () => {
           '[cuerpoDocumento.0.precioUni] VALOR NO ES PERMITIDO',
           '[cuerpoDocumento[12].precioUni] VALOR NO ES PERMITIDO',
           '[receptor.nit] NIT CONTRIBUYENTE NO EXISTE',
+          '[resumen.totalIva] CALCULO INCORRECTO',
+          '[receptor.nit] VALOR NO VALIDO',
           'VALOR NO ES PERMITIDO'
         ]
       })
@@ -22,6 +24,8 @@ describe('what the report keeps of the reason of a refusal', () => {
       '[cuerpoDocumento.0.precioUni] VALOR NO ES PERMITIDO',
       '[cuerpoDocumento[12].precioUni] VALOR NO ES PERMITIDO',
       '[receptor.nit] NIT CONTRIBUYENTE NO EXISTE',
+      '[resumen.totalIva] CALCULO INCORRECTO',
+      '[receptor.nit] VALOR NO VALIDO',
       'VALOR NO ES PERMITIDO'
     ])
   })

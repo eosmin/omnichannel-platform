@@ -527,6 +527,11 @@ function netItems(input: FiscalBuildInput, items: readonly Item[]): NetItem[] {
   })
 }
 
+// The "IVA 13%" of a note, per item and in its summary, is what a note that adjusts a withholding receipt (07) states (Normativa de
+// Cumplimiento DTE v2.0, fields 96, 100 and 146). The notes made here adjust a tax credit document, whose VAT is the tribute 20: stated in
+// both places the authority refused the note (020 on resumen.totalIva; 096 on a debit note)
+const NO_RECEIPT_VAT = 0
+
 function netBody(
   type: SvDocumentType,
   input: FiscalBuildInput,
@@ -564,7 +569,7 @@ function netBody(
       ventaGravada: taxed ? dollars(row.netCents) : 0,
       tributos: taxed ? [SvVat.CODE] : null,
       ...(credit
-        ? { noGravado: 0, ivaPerci: 0, totalIva: dollars(item.taxCents), ivaRete: 0 }
+        ? { noGravado: 0, ivaPerci: 0, totalIva: NO_RECEIPT_VAT, ivaRete: 0 }
         : remission
           ? {}
           : { psv: 0, noGravado: 0 })
@@ -620,7 +625,7 @@ function netBody(
           tributos,
           montoTotalOperacion: dollars(montoTotal),
           ivaPerci: 0,
-          totalIva: dollars(input.taxCents),
+          totalIva: NO_RECEIPT_VAT,
           ivaRete: 0,
           totalNoGravado: 0,
           totalPagar: dollars(montoTotal),

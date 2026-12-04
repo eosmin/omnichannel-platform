@@ -555,8 +555,9 @@ describe('the representation of an accepted document', () => {
     expect(labels).toEqual(
       expect.arrayContaining(['Total de operaciones gravadas', 'Suma de operaciones'])
     )
-    // The totals of a note are "Total IVA ...", those of an invoice or a tax credit document "IVA ..."
-    expect(labels).toContain('Total IVA 13%')
+    // The VAT of a note of a tax credit document is its tribute; "Total IVA 13%" is of the law (B) and zero in it, so it is not drawn
+    expect(labels).toContain('Impuesto al Valor Agregado 13%')
+    expect(labels).not.toContain('Total IVA 13%')
   })
 
   it('draws a debit note like a credit note: the same fields and its related document', () => {

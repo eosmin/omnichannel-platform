@@ -224,6 +224,19 @@ describe('annex of sales to taxpayers (annex 1, columns A to T)', () => {
     expect(row?.slice(9, 16).every(cell => !cell.startsWith('-'))).toBe(true)
   })
 
+  // A note states its VAT as the tribute 20 alone (its "IVA 13%" is zero), and the annex declares it from there
+  it.each([
+    ['05', FiscalDocumentKind.CREDIT_NOTE],
+    ['06', FiscalDocumentKind.DEBIT_NOTE]
+  ])('declares the VAT of a taxed %s in the column of the tax', (type, kind) => {
+    const note = made(
+      { kind, credited: credited(), receiver: BUSINESS },
+      { uuid: U2, issuedAt: '2026-11-17T13:00:00.000Z' }
+    )
+    const row = rowsOf(build(SvAnnexIds.SALES_TAXPAYERS, NOV, [note]).content)[0]
+    expect([row?.[2], row?.[11], row?.[12], row?.[15]]).toEqual([type, '25.00', '3.25', '25.00'])
+  })
+
   it('refuses a document that has no seal yet, never a file with a hole', () => {
     const unsealed = made(
       { receiver: BUSINESS },
