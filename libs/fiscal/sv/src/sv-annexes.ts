@@ -198,7 +198,8 @@ function operationOf(taxedCents: number, otherCents: number): string {
   return taxedCents !== 0 ? SvAnnex.OPERATION_TAXED : SvAnnex.OPERATION_NOT_TAXED
 }
 
-// The VAT of a tax credit document or a note: the tribute 20 of the summary, or the total tax the notes carry
+// The VAT of a tax credit document or a note of one: the tribute 20 of the summary; with no tributes, the total tax of the summary (zero in
+// the notes made here, which state none apart from the tribute)
 function taxOf(summary: Json): number {
   const tributes = summary['tributos']
   if (Array.isArray(tributes)) {

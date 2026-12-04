@@ -46,6 +46,7 @@ Not copied: the manuals, the signing certificate, any credential, nor the enviro
 - The discount of the order is spread over the items (the field of each item); the global discounts of the summary stay empty.
 - The shipping fee is a service of its own: taxed when the order taxed it, exempt when it carried no tax.
 - An invoice holds the tax inside its prices; a tax credit document and a credit note show net prices and the tax apart.
+- A credit note and a debit note of a tax credit document state the tax as the tribute 20 only: their "IVA 13%" fields (item and summary) are for the adjustment of a withholding receipt and go in zero.
 
 ## Runbook of the sandbox (the signing service)
 

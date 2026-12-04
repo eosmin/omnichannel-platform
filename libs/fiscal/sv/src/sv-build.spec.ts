@@ -468,6 +468,28 @@ describe('the credit note (05)', () => {
     expect(p['receptor']).toMatchObject({ tipoDocumento: '36', numDocumento: '06140202021023' })
   })
 
+  // Normativa de Cumplimiento v2.0, fields 96 and 100: a note that adjusts a tax credit document states its VAT as the tribute 20; the
+  // VAT of an item and of the summary ("IVA 13%") is what a note that adjusts a withholding receipt states. Sent both ways, the authority
+  // refused every note with tax (020 on resumen.totalIva, 096 on a debit note)
+  it.each([
+    ['05', creditNote],
+    ['06', debitNote]
+  ])('states the VAT of a %s of a tax credit document as the tribute 20 alone', (type, note) => {
+    const built = build(note())
+    expect(schemaErrors(type, built.payload)).toEqual([])
+    const p = built.payload as unknown as Payload
+    expect(p['resumen']).toMatchObject({
+      totalIva: 0,
+      tributos: [{ codigo: '20', valor: 0.38 }],
+      montoTotalOperacion: 3.33,
+      totalPagar: 3.33
+    })
+    expect(p['cuerpoDocumento'].length).toBeGreaterThan(0)
+    for (const item of p['cuerpoDocumento']) {
+      expect(item).toMatchObject({ totalIva: 0, tributos: ['20'] })
+    }
+  })
+
   it('credits one unit at a time with the shares of the books: 38, 39 and 38 cents of the 115 of three units', () => {
     const units = [
       { tax: 38, net: 295 },
@@ -493,7 +515,7 @@ describe('the credit note (05)', () => {
       const resumen = (built.payload as unknown as Payload)['resumen']
       expect(resumen).toMatchObject({
         totalGravada: unit.net / 100,
-        totalIva: unit.tax / 100,
+        totalIva: 0,
         montoTotalOperacion: 3.33,
         totalPagar: 3.33
       })
@@ -518,7 +540,7 @@ describe('the credit note (05)', () => {
     expect(schemaErrors('05', all.payload)).toEqual([])
     expect((all.payload as unknown as Payload)['resumen']).toMatchObject({
       totalGravada: 8.84,
-      totalIva: 1.15,
+      totalIva: 0,
       totalPagar: 9.99
     })
   })
@@ -957,7 +979,7 @@ describe('the debit note (06)', () => {
     const summary = payloadOf(debitNote())['resumen']
     expect(summary).toMatchObject({
       totalGravada: 2.95,
-      totalIva: 0.38,
+      totalIva: 0,
       montoTotalOperacion: 3.33,
       totalPagar: 3.33,
       condicionOperacion: 1,

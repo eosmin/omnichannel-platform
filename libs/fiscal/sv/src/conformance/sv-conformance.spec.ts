@@ -147,6 +147,35 @@ describe('a taxpayer of the owner as the receiver', () => {
   })
 })
 
+describe('the notes of the plan', () => {
+  it('state the VAT of the document they adjust as the tribute 20, and none as the VAT of a withholding receipt', () => {
+    const steps = plan()
+    const parents = new Map<string, ReturnType<typeof buildDocument>>()
+    let taxed = 0
+    for (const step of steps) {
+      if (step.kind === 'sale') parents.set(step.id, buildDocument(step.input))
+      if (step.kind !== 'credit_note' && step.kind !== 'debit_note') continue
+      const parent = parents.get(step.parent)
+      const input = steps.find(one => one.id === step.parent)
+      if (parent === undefined || input === undefined || !('input' in input))
+        throw new Error(step.id)
+      const built = buildDocument({
+        ...step.input,
+        credited: svDryRunCredited(parent, input.input)
+      })
+      const payload = built.payload as {
+        cuerpoDocumento: { totalIva: number }[]
+        resumen: { totalIva: number; tributos: { valor: number }[] | null }
+      }
+      expect(payload.resumen.totalIva).toBe(0)
+      expect(payload.cuerpoDocumento.every(item => item.totalIva === 0)).toBe(true)
+      expect(payload.resumen.tributos?.[0]?.valor ?? 0).toBe(step.input.taxCents / 100)
+      if (step.input.taxCents > 0) taxed += 1
+    }
+    expect(taxed).toBeGreaterThan(0)
+  })
+})
+
 describe('the sequence of the plan', () => {
   it('draws for an address what it drew when it took a place and a district of its own, so a seed still repeats the amounts', () => {
     const last = plan().findLast(step => 'input' in step)
