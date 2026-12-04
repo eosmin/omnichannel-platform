@@ -19,5 +19,6 @@ export function serverApiUrlOf(
   if (!result.success) {
     throw new Error(`Invalid web environment variables:\n${z.prettifyError(result.error)}`)
   }
-  return result.data.API_INTERNAL_URL ?? publicUrl
+  // The path that follows brings its own slash
+  return result.data.API_INTERNAL_URL?.replace(/\/+$/, '') ?? publicUrl
 }

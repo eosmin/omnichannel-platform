@@ -42,7 +42,8 @@ export function clientHeaders(request: Request): Record<string, string> {
   return headers
 }
 
-export function callApi(
+// Async, so that an address that cannot be read fails like an api that cannot be reached
+export async function callApi(
   path: string,
   options: { body?: unknown; accessToken?: string; client: Record<string, string> }
 ): Promise<Response> {

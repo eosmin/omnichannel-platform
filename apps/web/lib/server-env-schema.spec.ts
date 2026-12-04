@@ -7,6 +7,10 @@ describe('serverApiUrlOf', () => {
     expect(serverApiUrlOf({ API_INTERNAL_URL: 'http://api:8080' }, open)).toBe('http://api:8080')
   })
 
+  it('drops a slash at the end, which would double the one of the path', () => {
+    expect(serverApiUrlOf({ API_INTERNAL_URL: 'http://api:8080//' }, open)).toBe('http://api:8080')
+  })
+
   it('is the public one with none, absent or empty', () => {
     expect(serverApiUrlOf({}, open)).toBe(open)
     expect(serverApiUrlOf({ API_INTERNAL_URL: '' }, open)).toBe(open)

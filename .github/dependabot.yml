@@ -44,7 +44,8 @@ updates:
       - dependency-name: '*'
         update-types: [version-update:semver-minor, version-update:semver-patch]
 
-  # The reverse proxy of the server is compiled here (docker/caddy.Dockerfile): its modules are pinned by go.mod
+  # The reverse proxy of the server is compiled here (docker/caddy.Dockerfile): its modules are pinned by go.mod. Minor
+  # and patch versions open a PR here, unlike above: it is how a release of Caddy with a fix is learned of
   - package-ecosystem: gomod
     directory: /docker/caddy
     schedule:
@@ -52,7 +53,3 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore(deps)
-    ignore:
-      # As above: security alerts are unaffected
-      - dependency-name: '*'
-        update-types: [version-update:semver-minor, version-update:semver-patch]

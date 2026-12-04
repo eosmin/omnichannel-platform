@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server'
 import { acceptInvitation, consumeSession, endSession, refreshSession } from './session-handlers'
 
 // Where the server of the web app reaches the api, which is not where the browser does
-jest.mock('../../lib/server-env', () => ({ serverApiUrl: () => 'http://api:8080' }))
+const serverApiUrl = jest.fn(() => 'http://api:8080')
+jest.mock('../../lib/server-env', () => ({ serverApiUrl: (): string => serverApiUrl() }))
 
 jest.mock('../../lib/env', () => ({
   isProduction: false,
@@ -56,6 +57,19 @@ function lastApiCall(): { url: string; init: RequestInit } {
   if (call === undefined) throw new Error('the api was not called')
   return { url: call[0] as string, init: call[1] ?? {} }
 }
+
+describe('an address of the api that cannot be read', () => {
+  it('is answered as an api out of reach, in its own shape and never cached', async () => {
+    serverApiUrl.mockImplementationOnce(() => {
+      throw new Error('Invalid web environment variables')
+    })
+    const response = await consumeSession(post('/auth/consume', { body: { token: 't' } }))
+    expect(response.status).toBe(500)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
 
 describe('refreshSession', () => {
   it('rotates the cookie and gives the browser the access token only', async () => {
