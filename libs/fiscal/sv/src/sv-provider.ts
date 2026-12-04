@@ -20,6 +20,7 @@ import type {
   FiscalProviderManifest,
   FiscalRepresentation,
   FiscalReceiver,
+  FiscalReturnInput,
   FiscalExcludedSubjectPurchaseInput,
   FiscalPurchaseDocumentInput,
   FiscalReceiverProblem,
@@ -57,6 +58,7 @@ import {
   type SvEndpoints,
   SvInvalidation,
   SvIssuerProblems,
+  SvReturn,
   SvTimeouts,
   SvUserAgent
 } from './sv-constants'
@@ -66,6 +68,8 @@ import { voidDeadlineOf } from './sv-invalidation'
 import { issuerProblems, receiverProblems } from './sv-parties'
 import { purchaseDocumentProblems } from './sv-purchase-document'
 import { representDocument, representVoid } from './sv-representation'
+import { buildReturnEvent } from './sv-return'
+import { submitReturnEvent } from './sv-return-transmission'
 import type { SvSigner } from './sv-signer'
 import { isPlausiblePartyTaxId } from './sv-tax-id'
 import {
@@ -190,6 +194,11 @@ export class SvProvider implements FiscalDocumentProvider {
     environments: [...SvEnabledEnvironments],
     // The control number runs by document type, establishment and point of sale (Funcional §XI)
     sequence: { perDocumentType: true, perEstablishment: true, perPointOfSale: true },
+    // The event of return of goods of an invoice, to a final consumer or from an excluded subject (the export invoice is not built)
+    returnEvent: {
+      eventType: SvReturn.EVENT_TYPE,
+      originalTypes: [SvDocumentTypes.INVOICE, SvDocumentTypes.EXCLUDED_SUBJECT]
+    },
     // The lists of the authority's catalogs a person chooses from: the economic activities of the issuer (CAT-019) and the identity
     // documents of the people of an invalidation (CAT-022)
     catalogs: {
@@ -298,6 +307,15 @@ export class SvProvider implements FiscalDocumentProvider {
     details?: FiscalVoidDetails
   ): Promise<VoidResult> {
     return voidDocument(this.deps, doc, reason, ctx, details)
+  }
+
+  buildReturn(input: FiscalReturnInput): Promise<BuiltDocument> {
+    // Like a document, an event that cannot be made right throws a code (SvBuildError)
+    return Promise.resolve().then(() => buildReturnEvent(input))
+  }
+
+  submitReturn(built: BuiltDocument, ctx: ProviderContext): Promise<SubmitResult> {
+    return submitReturnEvent(this.deps, built, ctx)
   }
 
   deferDocument(built: BuiltDocument, ctx: ProviderContext): Promise<DeferResult> {

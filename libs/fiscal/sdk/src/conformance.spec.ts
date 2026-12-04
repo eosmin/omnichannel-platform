@@ -703,3 +703,138 @@ describe('what counts toward the minimum', () => {
     })
   })
 })
+
+describe('a return event of a document of the run', () => {
+  const returnStep = (n: number, parent: string): ConformanceStep => ({
+    kind: 'return',
+    id: `r${n}`,
+    tags: ['return'],
+    bucket: 'R',
+    parent,
+    event: {
+      documentUuid: `ret-${n}`,
+      issuedAt: '2026-11-17T11:00:00.000Z',
+      lines: [{ line: 0, quantity: 1, quantityReturnedBefore: 0 }]
+    }
+  })
+  const parentStep = sale(1, ['a'], null)
+
+  function returning(
+    script: Script & { answer?: SubmitResult; buildFails?: boolean } = {}
+  ): ReturnType<typeof provider> & { inputs: unknown[] } {
+    const base = provider(script)
+    const inputs: unknown[] = []
+    return Object.assign(base, {
+      inputs,
+      manifest: { ...base.manifest, returnEvent: { eventType: 'RET', originalTypes: ['T1'] } },
+      buildReturn: (given: { documentUuid: string }) => {
+        inputs.push(given)
+        return script.buildFails === true
+          ? Promise.reject(new Error('cannot_return'))
+          : Promise.resolve({
+              documentType: 'RET',
+              payload: { id: given.documentUuid },
+              missingReceiverFields: []
+            })
+      },
+      submitReturn: (built: { payload: Readonly<Record<string, unknown>> }) => {
+        base.sent.push(String(built.payload['id']))
+        return Promise.resolve(
+          script.answer ?? {
+            outcome: FiscalSubmitOutcome.ACCEPTED as const,
+            externalNumber: 'EXT-RET'
+          }
+        )
+      }
+    })
+  }
+
+  it('names the accepted document, is sent and counts toward its own part of the minimum', async () => {
+    const p = returning()
+    const report = await runConformance([parentStep, returnStep(1, 'S1')], options(p))
+    expect(p.sent).toEqual(['doc-1', 'ret-1'])
+    expect(p.inputs).toEqual([
+      {
+        documentUuid: 'ret-1',
+        issuedAt: '2026-11-17T11:00:00.000Z',
+        lines: [{ line: 0, quantity: 1, quantityReturnedBefore: 0 }],
+        issuer: ISSUER,
+        original: {
+          documentType: 'T1',
+          externalNumber: 'EXT-doc-1',
+          providerData: null,
+          payload: { id: 'doc-1', kind: FiscalDocumentKind.SALE, credits: null }
+        }
+      }
+    ])
+    expect(report.documents['RET']).toMatchObject({ planned: 1, built: 1, accepted: 1 })
+    expect(report.minimum).toEqual({ R: { planned: 1, accepted: 1 } })
+    expect(report.steps[1]).toEqual({
+      id: 'r1',
+      kind: 'return',
+      documentType: 'RET',
+      outcome: ConformanceOutcome.ACCEPTED,
+      code: null
+    })
+  })
+
+  it('is skipped when its document was not accepted, or the provider has no return event', async () => {
+    const refused = returning({
+      submit: () => ({ outcome: FiscalSubmitOutcome.REJECTED, reason: '020' })
+    })
+    const report = await runConformance([parentStep, returnStep(1, 'S1')], options(refused))
+    expect(report.steps[1]).toMatchObject({ outcome: 'skipped', code: 'parent_missing' })
+    expect(report.unbuilt).toEqual({ return: 1 })
+
+    const without = await runConformance([parentStep, returnStep(1, 'S1')], options(provider()))
+    expect(without.steps[1]).toMatchObject({ outcome: 'skipped', code: 'no_return_event' })
+    expect(without.unbuilt).toEqual({ return: 1 })
+  })
+
+  it('says why it could not be built, was refused or got no answer', async () => {
+    const unbuildable = await runConformance(
+      [parentStep, returnStep(1, 'S1')],
+      options(returning({ buildFails: true }))
+    )
+    expect(unbuildable.steps[1]).toMatchObject({ outcome: 'build_failed', code: 'cannot_return' })
+
+    const answers: Array<[SubmitResult, string, string]> = [
+      [{ outcome: FiscalSubmitOutcome.REJECTED, reason: '020' }, 'rejected', '020'],
+      [
+        { outcome: FiscalSubmitOutcome.REJECTED, reason: 'status_404', neverSent: true },
+        'not_sent',
+        'status_404'
+      ],
+      [{ outcome: FiscalSubmitOutcome.UNAVAILABLE }, 'unavailable', 'no_answer']
+    ]
+    for (const [answer, outcome, code] of answers) {
+      const report = await runConformance(
+        [parentStep, returnStep(1, 'S1')],
+        options(returning({ answer }))
+      )
+      expect(report.steps[1]).toMatchObject({ outcome, code })
+      expect(report.minimum['R']).toEqual({ planned: 1, accepted: 0 })
+    }
+  })
+
+  it('is built and not sent in a dry run, on what the provider says an accepted document keeps', async () => {
+    const p = returning()
+    const report = await runConformance(
+      [parentStep, returnStep(1, 'S1')],
+      options(p, {
+        dryRun: true,
+        dryRunCredited: () => ({
+          documentType: 'T1',
+          externalNumber: 'DRY',
+          issuedAt: '2026-11-17T10:00:00.000Z',
+          providerData: { seal: 'x' }
+        })
+      })
+    )
+    expect(p.sent).toEqual([])
+    expect(p.inputs[0]).toMatchObject({
+      original: { externalNumber: 'DRY', providerData: { seal: 'x' } }
+    })
+    expect(report.steps[1]).toMatchObject({ outcome: 'dry_run_built', documentType: 'RET' })
+  })
+})

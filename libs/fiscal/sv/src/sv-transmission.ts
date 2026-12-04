@@ -88,14 +88,14 @@ export interface SvTransmissionDeps {
   readonly now?: () => number
 }
 
-interface Identity {
+export interface Identity {
   readonly nit: string
   readonly apiPassword: string
   readonly privateKeyPassword: string
 }
 
 // The credentials of the issuer: both passwords, as text. Missing ones are a thing a person fixes.
-function identityOf(
+export function identityOf(
   issuer: FiscalIssuerInput,
   credentials: Readonly<Record<string, unknown>>
 ): Identity | null {

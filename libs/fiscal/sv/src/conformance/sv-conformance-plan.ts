@@ -33,7 +33,7 @@ import { allocate } from '../sv-decimal'
 import { SALVADOR_OFFSET_HOURS } from '../sv-time'
 
 // The plan of the minimum tests of the sandbox (Step 4B.7c-6; Funcional §XXIV): 90 invoices, 75 tax credit documents, 50 credit notes, 25
-// debit notes, 50 remission notes and 25 invoices of an excluded subject with seal, 5 invalidations and 5 contingencies, made of invented data in many shapes (receivers, tax treatments, discounts, rounding, payments,
+// debit notes, 50 remission notes and 25 invoices of an excluded subject with seal, 5 events of return, 5 invalidations and 5 contingencies, made of invented data in many shapes (receivers, tax treatments, discounts, rounding, payments,
 // dates inside the term). Pure and deterministic: the same options give the same plan, so a run can be repeated and compared. Nothing here
 // is read from the environment and nothing is a real person: the tax numbers and the names are made up.
 
@@ -44,6 +44,8 @@ export interface SvConformanceCounts {
   readonly debitNotes: number
   readonly remissionNotes: number
   readonly excludedSubjects: number
+  // Events of return, each of an invoice made for it in the same run
+  readonly returns: number
   readonly voids: number
   readonly contingencies: number
   // Documents each contingency event lists
@@ -77,7 +79,8 @@ export const SvConformanceBuckets = {
   CREDIT_NOTE: 'credit_note',
   DEBIT_NOTE: 'debit_note',
   REMISSION_NOTE: 'remission_note',
-  EXCLUDED_SUBJECT: 'excluded_subject'
+  EXCLUDED_SUBJECT: 'excluded_subject',
+  RETURN: 'return'
 } as const
 
 export const SvConformanceLimits = {
@@ -98,6 +101,8 @@ export const SvConformanceDefaults: SvConformanceCounts = {
   remissionNotes: 50,
   // Funcional: the invoice of an excluded subject asks for 25
   excludedSubjects: 25,
+  // The portal of tests asks five events of return
+  returns: 5,
   voids: 5,
   contingencies: 5,
   deferredPerContingency: 2
@@ -948,6 +953,42 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
     })
   }
 
+  // The events of return come after everything else, for the same reason. Each takes goods back from an invoice made for it in this run (the
+  // authority takes an event only of a document with its seal), which counts toward no minimum: one unit of a line, or the whole line
+  for (let n = 1; n <= counts.returns; n += 1) {
+    const id = `RET-${String(n).padStart(3, '0')}`
+    const parentId = `${id}-INVOICE`
+    const parent = invoiceInput(parentId, issuedAt(SvConformanceLimits.MAX_BACK_MINUTES))
+    steps.push({
+      kind: 'sale',
+      id: parentId,
+      tags: ['invoice', 'return_target'],
+      bucket: null,
+      input: parent.input
+    })
+    // The first line of the order that was sold for something
+    const line = parent.input.lines.findIndex(one => one.totalCents > 0)
+    const whole = n % 2 === 0
+    steps.push({
+      kind: 'return',
+      id,
+      tags: ['return', whole ? 'return_whole_line' : 'return_one_unit'],
+      bucket: SvConformanceBuckets.RETURN,
+      parent: parentId,
+      event: {
+        documentUuid: uuidOf(options.batch, id),
+        issuedAt: issuedAt(SvConformanceLimits.MAX_BACK_MINUTES, Date.parse(parent.input.issuedAt)),
+        lines: [
+          {
+            line,
+            quantity: whole ? (parent.input.lines[line]?.quantity ?? 1) : 1,
+            quantityReturnedBefore: 0
+          }
+        ]
+      }
+    })
+  }
+
   return steps
 }
 
@@ -963,12 +1004,15 @@ export function svConformanceTargets(
       [SvConformanceBuckets.CREDIT_NOTE]: Math.min(wanted.creditNotes, wanted.taxCredits),
       [SvConformanceBuckets.DEBIT_NOTE]: Math.min(wanted.debitNotes, wanted.taxCredits),
       [SvConformanceBuckets.REMISSION_NOTE]: wanted.remissionNotes,
-      [SvConformanceBuckets.EXCLUDED_SUBJECT]: wanted.excludedSubjects
+      [SvConformanceBuckets.EXCLUDED_SUBJECT]: wanted.excludedSubjects,
+      [SvConformanceBuckets.RETURN]: wanted.returns
     },
     voids: wanted.voids,
     contingencies: wanted.contingencies
   }
 }
+
+const SvDryRunSeal = '0'.repeat(40)
 
 // A dry run has no accepted tax credit document for a note (credit or debit) to name: what the provider keeps of an accepted one is what its own build says of it
 export function svDryRunCredited(
@@ -990,7 +1034,9 @@ export function svDryRunCredited(
     providerData: {
       [SvProviderDataKeys.GENERATION_CODE]: code,
       [SvProviderDataKeys.CONTROL_NUMBER]: control,
-      [SvProviderDataKeys.ISSUE_DATE]: date
+      [SvProviderDataKeys.ISSUE_DATE]: date,
+      // A return event is only made of a document with a seal: a dry run has none, and nothing is sent with this one
+      [SvProviderDataKeys.RECEPTION_SEAL]: SvDryRunSeal
     }
   }
 }

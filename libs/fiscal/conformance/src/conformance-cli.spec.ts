@@ -315,6 +315,29 @@ describe('what the tool runs and prints', () => {
     )
   })
 
+  it('takes the count of events of return, five when not said, and refuses one above the limit', async () => {
+    const idsOf = async (counts: string): Promise<string[]> => {
+      const h = harness()
+      expect(await runConformanceCli(['--out', 'r.json', '--counts', counts], {}, h.io)).toBe(
+        ConformanceExit.OK
+      )
+      return (JSON.parse(h.files.get('r.json') ?? '{}') as { steps: { id: string }[] }).steps.map(
+        step => step.id
+      )
+    }
+    const none =
+      'invoices=0,taxCredits=0,remissionNotes=0,excludedSubjects=0,voids=0,contingencies=0'
+    expect(await idsOf(none)).toHaveLength(10)
+    expect(await idsOf(`${none},returns=1`)).toEqual(['RET-001-INVOICE', 'RET-001'])
+    expect(await idsOf(`${none.replace('invoices=0', 'invoices=1')},returns=0`)).toEqual([
+      'INV-001'
+    ])
+    const refused = harness()
+    expect(await runConformanceCli(['--counts', 'returns=21'], {}, refused.io)).toBe(
+      ConformanceExit.REFUSED
+    )
+  })
+
   it('takes the count of purchases from excluded subjects, and refuses one above the limit', async () => {
     const ok = harness()
     const code = await runConformanceCli(
@@ -373,7 +396,8 @@ const reportOf = (over: Partial<ConformanceReport> = {}): ConformanceReport => (
     credit_note: { planned: 50, accepted: 50 },
     debit_note: { planned: 25, accepted: 25 },
     remission_note: { planned: 50, accepted: 50 },
-    excluded_subject: { planned: 25, accepted: 25 }
+    excluded_subject: { planned: 25, accepted: 25 },
+    return: { planned: 5, accepted: 5 }
   },
   voids: { planned: 5, done: 5, refused: 0 },
   contingencies: { planned: 5, reported: 5, refused: 0, deferred: 10, deferredAccepted: 10 },
@@ -502,7 +526,8 @@ describe('the exit codes of a run, with a runner that sends nothing', () => {
         credit_note: { planned: 50, accepted: 50 },
         debit_note: { planned: 25, accepted: 25 },
         remission_note: { planned: 50, accepted: 50 },
-        excluded_subject: { planned: 25, accepted: 25 }
+        excluded_subject: { planned: 25, accepted: 25 },
+        return: { planned: 5, accepted: 5 }
       }
     })
     const code = await runConformanceCli(live, FULL, h.io, { runner: () => Promise.resolve(short) })

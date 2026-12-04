@@ -97,6 +97,20 @@ export class FiscalProviderRegistry {
       ) {
         throw new Error(`the contingency mode of the fiscal provider ${provider.id} is not valid`)
       }
+      // A provider that declares a return event can build and send it, names it apart from its documents and says which of them it takes
+      const returns = provider.manifest.returnEvent
+      const documentTypes = provider.manifest.documentTypes.map(type => type.id)
+      if (
+        returns !== undefined &&
+        (provider.buildReturn === undefined ||
+          provider.submitReturn === undefined ||
+          returns.eventType.trim() === '' ||
+          documentTypes.includes(returns.eventType) ||
+          returns.originalTypes.length === 0 ||
+          !returns.originalTypes.every(type => documentTypes.includes(type)))
+      ) {
+        throw new Error(`the return event of the fiscal provider ${provider.id} is not valid`)
+      }
       // A catalog is a list of distinct, non-empty codes with words, and everything that names one names one the manifest has
       const catalogs = provider.manifest.catalogs ?? {}
       for (const [name, options] of Object.entries(catalogs)) {

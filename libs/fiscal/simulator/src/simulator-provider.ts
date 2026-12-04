@@ -18,6 +18,7 @@ import type {
   FiscalReceiver,
   FiscalReceiverField,
   FiscalReceiverProblem,
+  FiscalReturnInput,
   FiscalTypeInput,
   IssuerCheck,
   ProviderContext,
@@ -43,6 +44,7 @@ export const SimulatorDocumentTypes = {
   REMISSION_NOTE: 'simulated_remission_note',
   PURCHASE: 'simulated_purchase'
 } as const
+export const SimulatorReturnEventType = 'simulated_return'
 export const SimulatorRules = {
   REJECT: 'REJECT',
   // The one class of purchase document the simulator refuses, so a test reaches the rule of a provider on it
@@ -52,6 +54,7 @@ export const SimulatorRules = {
   VOID_LOST: 'VOID_LOST',
   REJECT_REASON: 'simulated_rejection',
   VOID_REFUSED_REASON: 'simulated_void_refused',
+  RETURN_REFUSED_REASON: 'simulated_return_invalid',
   TAX_ID_WITH_SPACES: 'simulated_tax_id_has_spaces'
 } as const
 
@@ -104,7 +107,11 @@ export class SimulatorProvider implements FiscalDocumentProvider {
     ],
     requiredIssuerFields: ['legalName', 'taxId', 'address'],
     credentialKeys: ['signingKey'],
-    environments: [FiscalEnvironment.SANDBOX]
+    environments: [FiscalEnvironment.SANDBOX],
+    returnEvent: {
+      eventType: SimulatorReturnEventType,
+      originalTypes: [SimulatorDocumentTypes.CONSUMER, SimulatorDocumentTypes.BUSINESS]
+    }
   } as const
   readonly contingency = {
     description: 'The simulator keeps the document queued and answers on a later attempt.'
@@ -191,6 +198,46 @@ export class SimulatorProvider implements FiscalDocumentProvider {
     }
     return Promise.resolve({ documentType, payload, missingReceiverFields: missing })
   }
+
+  // A return event of an accepted sale: units of its lines, never more than a line has
+  // (fields, not methods: a copy of the provider keeps them together with the manifest that declares them)
+  readonly buildReturn = (input: FiscalReturnInput): Promise<BuiltDocument> => {
+    const lines = input.original.payload['lines']
+    const sold = Array.isArray(lines) ? (lines as { quantity?: number }[]) : []
+    const fits =
+      input.original.externalNumber !== null &&
+      this.manifest.returnEvent.originalTypes.some(type => type === input.original.documentType) &&
+      input.lines.length > 0 &&
+      // Each line once, in whole units
+      new Set(input.lines.map(one => one.line)).size === input.lines.length &&
+      input.lines.every(
+        one =>
+          Number.isSafeInteger(one.quantity) &&
+          Number.isSafeInteger(one.quantityReturnedBefore) &&
+          one.quantity > 0 &&
+          one.quantityReturnedBefore >= 0 &&
+          one.quantity + one.quantityReturnedBefore <= (sold[one.line]?.quantity ?? 0)
+      )
+    if (!fits) return Promise.reject(new Error(SimulatorRules.RETURN_REFUSED_REASON))
+    return Promise.resolve({
+      documentType: SimulatorReturnEventType,
+      payload: {
+        type: SimulatorReturnEventType,
+        documentUuid: input.documentUuid,
+        issuedAt: input.issuedAt,
+        returns: input.original.externalNumber,
+        // The receiver of the sale: the rules of the simulator are read from it
+        receiver: input.original.payload['receiver'],
+        lines: input.lines.map(one => ({ ...one })),
+        signature: `${FAKE_KEY}:${input.documentUuid}`
+      },
+      missingReceiverFields: []
+    })
+  }
+
+  // Answered by the same rules as a document
+  readonly submitReturn = (built: BuiltDocument, ctx: ProviderContext): Promise<SubmitResult> =>
+    this.submit(built, ctx)
 
   submit(built: BuiltDocument, ctx: ProviderContext): Promise<SubmitResult> {
     const taxId = this.taxIdOf(built)

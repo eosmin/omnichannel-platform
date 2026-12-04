@@ -26,4 +26,6 @@ simulator. The plan and the runner have their own specs in the packages they liv
 
 ## Use
 
+A part not written in `--counts` keeps its minimum, the events of return included (`returns`, 5): name as 0 every part not to be sent.
+
 See the header of `src/run-conformance.ts` and the section "The minimum tests of the sandbox" of `libs/fiscal/sv/README.md`.

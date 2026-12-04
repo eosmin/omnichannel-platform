@@ -61,6 +61,7 @@ const CountLimits: Readonly<Record<keyof SvConformanceCounts, number>> = {
   debitNotes: 500,
   remissionNotes: 500,
   excludedSubjects: 500,
+  returns: 20,
   voids: 20,
   contingencies: 20,
   deferredPerContingency: 50
