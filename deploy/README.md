@@ -20,7 +20,7 @@ Only the proxy publishes a port (443). It answers Cloudflare alone (`EDGE_PEER_R
 | `CDN_DOMAIN` | `/widget.js`                                                        |
 
 `/metrics`, `/health`, `/health/ready`, `/admin/queues` and `/docs` are not public. The proxy writes no access log, and its
-log of errors holds no query and no header.
+log of errors holds no query, no header and no token of an invitation.
 
 The ranges of Cloudflare are written in `compose.yml`: when https://www.cloudflare.com/ips/ changes, they change in a PR.
 
@@ -39,15 +39,25 @@ The ranges of Cloudflare are written in `compose.yml`: when https://www.cloudfla
 | `tls/origin.pem`, `tls/origin.key` | the origin certificate of CF  | the proxy             |
 | `signer/{NIT}.crt`                 | the certificate of the issuer | the signing service   |
 
-- Files `*.env`: owner `root`, mode `600`. Generate each secret on its own with `openssl rand -hex 32` (Compose reads `$` in
-  these files, and the passwords go into addresses). `CREDENTIALS_ENCRYPTION_KEY` also goes into the password manager: without
-  it the stored credentials are lost.
-- `tls/origin.key`: `root:10001`, mode `640` (the proxy runs as user and group 10001). `tls/origin.pem`: `644`.
+- Files `*.env`: owner `root`, mode `600`, in a directory `root` `700`. Generate each secret on its own with
+  `openssl rand -hex 32` (Compose reads `$` in these files, and the passwords go into addresses).
+  `CREDENTIALS_ENCRYPTION_KEY` also goes into the password manager: without it the stored credentials are lost.
+- `tls/`: `root:10001`, mode `750` (the proxy runs as user and group 10001 and must enter it). `tls/origin.key`:
+  `root:10001`, `640`. `tls/origin.pem`: `644`.
+- `signer/`: `root:root`, `700`, the certificate `600` (the signing service runs as root without capabilities: it reads what
+  root owns). Not tried: the service is never started by a check.
 - A file that is missing stops the composition. A secret left empty keeps its service from getting healthy and its log names
   the variable. Optional variables stay commented out.
-- A change of a file needs the containers made again (`up -d --force-recreate <service>`). Whoever can talk to Docker can read
-  the environment of a container: that is root on this server.
-- The three passwords of `ops.env` and `postgres.env` and the `DATABASE_URL` of `api.env` and `worker.env` must agree.
+- A change of a file needs the containers made again (`up -d --force-recreate <service>`), except the passwords of the
+  database, below. Whoever can talk to Docker can read the environment of a container: that is root on this server.
+
+### Changing a password of the database
+
+| Password                           | Applied by                                                                       |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `DB_APP_PASSWORD`, `DB_WORKER_...` | `ops migrate`, then `DATABASE_URL` of `api.env` / `worker.env` and recreate them |
+| `POSTGRES_PASSWORD`                | read only when the volume is made: `ALTER ROLE platform` by hand, then the files |
+| `PGBOUNCER_AUTH_PASSWORD`          | read only when the volume is made: `ALTER ROLE pgbouncer` by hand, then recreate |
 
 `env/compose.env.example` holds the host names and the images (the references **by digest** that the release printed).
 
@@ -62,6 +72,15 @@ $dc up -d --wait
 ```
 
 The first start of ClamAV takes minutes: it loads its signatures.
+
+## The protection of the bucket
+
+`ops` reaches the database alone. The script of the bucket runs in `ops-bucket`, with the credentials of the operator passed
+to the run (`docs/BUCKET_PROTECTION_RUNBOOK.md`):
+
+```sh
+$dc run --rm -e AWS_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET ops-bucket bucket-protection status
+```
 
 ## Memory (estimates, to be measured in the rehearsal)
 

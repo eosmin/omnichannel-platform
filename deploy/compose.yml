@@ -76,7 +76,7 @@ services:
   api:
     <<: *service
     image: ${API_IMAGE:?the image of the api}
-    networks: [frontend, data, egress, signer]
+    networks: [frontend, data, scan, egress, signer]
     mem_limit: 896m
     env_file:
       - ${SECRETS_DIR:?the directory of the secrets}/app.env
@@ -100,7 +100,7 @@ services:
   worker:
     <<: *service
     image: ${WORKER_IMAGE:?the image of the worker}
-    networks: [data, egress, signer]
+    networks: [data, scan, egress, signer]
     # Holds one decode and one ffmpeg child on top of the jobs (IMPLEMENTATION_PLAN.md, Step 7.1-J): to be measured in the rehearsal
     mem_limit: 1792m
     stop_grace_period: 60s
@@ -220,7 +220,8 @@ services:
     <<: *service
     image: clamav/clamav:1.5.4-debian@sha256:6982509b9e1415bf23cb49d0c55872fdd57fd2b92be33fa26d487da42d322076
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
-    networks: [data, egress]
+    # It reads hostile files: it reaches no database and no queue, and its way out is its own
+    networks: [scan, updates]
     # 3 GiB is the minimum and 4 GiB the preferred (https://docs.clamav.net/manual/Installing/Docker.html)
     mem_limit: 3584m
     environment:
@@ -246,6 +247,16 @@ services:
     env_file:
       - ${SECRETS_DIR:?the directory of the secrets}/ops.env
 
+  # The one script of the owner that talks to the bucket (docs/BUCKET_PROTECTION_RUNBOOK.md). A way out and no database; the
+  # credentials of the operator are passed to the run and kept in no file:
+  #   docker compose ... run --rm -e AWS_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET ops-bucket bucket-protection status
+  ops-bucket:
+    <<: *hardening
+    image: ${OPS_IMAGE:?the image of the operations}
+    profiles: [ops]
+    networks: [egress]
+    mem_limit: 256m
+
   # The signing service of the tax authority. DEFINED AND OFF: nothing starts it without the profile and nothing points at it
   # until electronic invoicing in production (Step 4B.7c-8). Never published, no way in or out
   firmador:
@@ -265,10 +276,14 @@ networks:
   public: {}
   # The proxy and what it serves
   frontend: { internal: true }
-  # The database, the queues and the antivirus
+  # The database and the queues
   data: { internal: true }
-  # Calls to the providers, the bucket, the mail and the signatures of the antivirus
+  # The antivirus and who asks it
+  scan: { internal: true }
+  # Calls to the providers, the bucket and the mail
   egress: {}
+  # The signatures of the antivirus
+  updates: {}
   signer: { internal: true }
 
 volumes:

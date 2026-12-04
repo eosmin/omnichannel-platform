@@ -98,6 +98,7 @@ describe('the production composition', () => {
         'clamav',
         'firmador',
         'ops',
+        'ops-bucket',
         'pgbouncer',
         'postgres',
         'redis',
@@ -121,24 +122,25 @@ describe('the production composition', () => {
     expect(composeText).not.toContain('docker.sock')
   })
 
-  it('keeps every network closed but the one of the published port and the one that calls out', () => {
+  it('keeps every network closed but the published one and the two that call out', () => {
     const open = Object.entries(compose.networks)
       .filter(([, value]) => value?.internal !== true)
       .map(([name]) => name)
 
-    expect(open.sort()).toEqual(['egress', 'public'])
+    expect(open.sort()).toEqual(['egress', 'public', 'updates'])
   })
 
   it.each([
     ['caddy', ['frontend', 'public']],
     ['web', ['frontend']],
-    ['api', ['data', 'egress', 'frontend', 'signer']],
-    ['worker', ['data', 'egress', 'signer']],
+    ['api', ['data', 'egress', 'frontend', 'scan', 'signer']],
+    ['worker', ['data', 'egress', 'scan', 'signer']],
     ['postgres', ['data']],
     ['pgbouncer', ['data']],
     ['redis', ['data']],
-    ['clamav', ['data', 'egress']],
+    ['clamav', ['scan', 'updates']],
     ['ops', ['data']],
+    ['ops-bucket', ['egress']],
     ['firmador', ['signer']]
   ])('puts %s on its networks only', (name, networks) => {
     expect([...(service(name).networks ?? [])].sort()).toEqual(networks)
@@ -154,9 +156,9 @@ describe('the production composition', () => {
     expect(composeText).not.toMatch(/^\s+FISCAL_SIGNER_URL:/m)
   })
 
-  it('runs the operations image only by hand', () => {
-    expect(service('ops').profiles).toEqual(['ops'])
-    expect(service('ops').restart).toBeUndefined()
+  it.each(['ops', 'ops-bucket'])('runs %s only by hand', name => {
+    expect(service(name).profiles).toEqual(['ops'])
+    expect(service(name).restart).toBeUndefined()
   })
 
   it('takes the images of the platform from the deploy and pins every other by digest', () => {
@@ -165,7 +167,8 @@ describe('the production composition', () => {
       web: 'WEB_IMAGE',
       api: 'API_IMAGE',
       worker: 'WORKER_IMAGE',
-      ops: 'OPS_IMAGE'
+      ops: 'OPS_IMAGE',
+      'ops-bucket': 'OPS_IMAGE'
     }
     for (const [name, value] of services) {
       const variable = own[name]
@@ -203,7 +206,7 @@ describe('the production composition', () => {
     // ClamAV asks for 3 GiB at least (docs.clamav.net, "ClamAV in Docker")
     expect(bytes(service('clamav').mem_limit ?? '')).toBeGreaterThanOrEqual(3072 * MIB)
     const lasting = services
-      .filter(([name]) => name !== 'ops')
+      .filter(([name]) => !name.startsWith('ops'))
       .reduce((sum, [, value]) => sum + bytes(value.mem_limit ?? ''), 0)
     // The rest is the agent of Step 7.6 (256 MB) and the operating system
     expect(lasting).toBeLessThanOrEqual(10_624 * MIB)
@@ -225,7 +228,7 @@ describe('the production composition', () => {
 
   it('checks the health of every lasting service but the signing one', () => {
     for (const [name, value] of services) {
-      if (name === 'ops' || name === 'firmador') continue
+      if (name.startsWith('ops') || name === 'firmador') continue
       expect([name, value.healthcheck?.test]).toEqual([name, expect.any(Array)])
       expect(value.restart).toBe('unless-stopped')
     }
@@ -251,7 +254,9 @@ describe('the secrets of the server', () => {
     expect(envFilesOf('postgres')).toEqual(['postgres', 'pooler'])
     expect(envFilesOf('pgbouncer')).toEqual(['pooler'])
     expect(envFilesOf('redis')).toEqual(['redis'])
-    for (const name of ['caddy', 'web', 'clamav', 'firmador']) expect(envFilesOf(name)).toEqual([])
+    for (const name of ['caddy', 'web', 'clamav', 'firmador', 'ops-bucket']) {
+      expect(envFilesOf(name)).toEqual([])
+    }
     for (const file of ['app', 'api', 'worker', 'redis']) {
       for (const owner of OWNER_ONLY) expect(namedKeys(file)).not.toContain(owner)
     }
@@ -274,6 +279,11 @@ describe('the secrets of the server', () => {
         expect([file, key, value]).toEqual([file, key, allowed[key] ?? ''])
       }
     }
+  })
+
+  it('keeps a filled copy of a template out of git and out of every image', () => {
+    expect(read('.gitignore').split('\n')).toContain('deploy/**/*.env')
+    expect(read('.dockerignore').split('\n')).toContain('**/*.env')
   })
 
   it('names only variables that something reads', () => {
@@ -400,9 +410,20 @@ describe('the proxy', () => {
     expect(ranges).not.toMatch(/(^| )(0\.0\.0\.0\/0|::\/0|10\.|172\.16\.|192\.168\.|127\.)/)
   })
 
-  it('writes no query and no header to a log', () => {
-    expect(caddyfile).toContain('request>uri regexp \\?.* ?REDACTED')
+  it('writes no header, no query and no token of an invitation to a log', () => {
     expect(caddyfile).toContain('request>headers delete')
+    const found = /request>uri regexp (\S+) (\S+)$/m.exec(caddyfile)
+    // The same pattern in JavaScript: its flag goes apart and the references of Go are $1 and $2
+    const pattern = new RegExp((found?.[1] ?? '').replace('(?i)', ''), 'gi')
+    const replacement = (found?.[2] ?? '').replace(/\$\{(\d)\}/g, '$$$1')
+    const redact = (uri: string): string => uri.replace(pattern, replacement)
+
+    expect(redact('/login?token=abc')).toBe('/login?REDACTED')
+    expect(redact('/invitations/abc123')).toBe('/invitations/REDACTED')
+    expect(redact('/api/v1//Invitations//abc123/accept?x=1')).toBe(
+      '/api/v1//Invitations//REDACTED/accept?REDACTED'
+    )
+    expect(redact('/api/v1/orders/7')).toBe('/api/v1/orders/7')
   })
 
   it('has no admin endpoint', () => {

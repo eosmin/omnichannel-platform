@@ -6,11 +6,12 @@
 	# The certificate is the origin one of Cloudflare, read from the server: nothing is asked of a certificate authority
 	auto_https off
 
-	# No access log. The log of errors never holds a query (the links of the emails carry tokens in it) or a header
+	# No access log. The log of errors never holds a header, a query (the links of the emails carry tokens in it) or the token
+	# of an invitation, which travels in the path (libs/core/domain/scrub-url.ts)
 	log {
 		format filter {
 			wrap json
-			request>uri regexp \?.* ?REDACTED
+			request>uri regexp (?i)(/invitations/+)[^/?]+|(\?).* ${1}${2}REDACTED
 			request>headers delete
 			resp_headers delete
 		}

@@ -5,6 +5,8 @@
 nx-cloud.env
 secrets/
 !.env.example
+# A filled copy of a template of the server (deploy/env/*.env.example)
+deploy/**/*.env
 
 # Claude Code: per-machine files
 .claude/settings.local.json

@@ -33,3 +33,4 @@ services:
 # No call of this check leaves the runner: the keys are made up
 networks:
   egress: { internal: true }
+  updates: { internal: true }

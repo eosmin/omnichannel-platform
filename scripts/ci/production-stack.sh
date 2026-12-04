@@ -83,10 +83,12 @@ put "$secrets/app.env" META_WEBHOOK_VERIFY_TOKEN "$(hex 16)"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN=platform.test' \
   -addext 'subjectAltName=DNS:app.platform.test,DNS:api.platform.test,DNS:cdn.platform.test' \
   -keyout "$secrets/tls/origin.key" -out "$secrets/tls/origin.pem" 2> /dev/null
-chmod 755 "$work" "$secrets" "$secrets/tls"
+# curl checks the proxy against its own copy: the directory is closed to the user of the runner
+cp "$secrets/tls/origin.pem" "$work/origin.pem"
 chmod 644 "$secrets/tls/origin.pem"
-sudo chgrp 10001 "$secrets/tls/origin.key"
-sudo chmod 640 "$secrets/tls/origin.key"
+chmod 640 "$secrets/tls/origin.key"
+chmod 750 "$secrets/tls"
+sudo chown root:10001 "$secrets/tls" "$secrets/tls/origin.key"
 
 trap cleanup EXIT
 compose config --quiet
@@ -137,7 +139,7 @@ published=$(docker ps --filter label=com.docker.compose.project=platform-product
 status() {
   local host=$1 path=$2
   shift 2
-  curl --silent --show-error --max-time 20 --path-as-is --cacert "$secrets/tls/origin.pem" \
+  curl --silent --show-error --max-time 20 --path-as-is --cacert "$work/origin.pem" \
     --resolve "$host:443:127.0.0.1" --output "$work/body" --write-out '%{http_code} %{size_download}' \
     "$@" "https://$host$path"
 }
@@ -197,13 +199,15 @@ answer=$(ask a6@example.com '203.0.113.6, 198.51.100.7' --header 'cf-connecting-
 answer=$(ask b1@example.com 198.51.100.8)
 [[ "$answer" =~ ^20 ]] || fail "another address was limited with the first: $answer"
 
-echo '== the log of the proxy holds no query and no header'
+echo '== the log of the proxy holds no query, no header and no token of an invitation'
 compose stop web > /dev/null
 answer=$(status app.platform.test '/login?token=query-that-must-not-be-logged' --header 'referer: header-that-must-not-be-logged')
 [[ "$answer" = 502\ * ]] || fail "with the web app stopped the proxy answered $answer"
+answer=$(status app.platform.test '//Invitations//path-that-must-not-be-logged')
+[[ "$answer" = 502\ * ]] || fail "an invitation with the web app stopped answered $answer"
 compose logs --no-color caddy > "$work/caddy.log"
-grep -q REDACTED "$work/caddy.log" || fail 'the proxy logged no failed request to read'
-if grep -q 'must-not-be-logged' "$work/caddy.log"; then fail 'the log of the proxy holds a query or a header'; fi
+grep -qi 'invitations//REDACTED' "$work/caddy.log" || fail 'the proxy logged no failed invitation to read'
+if grep -q 'must-not-be-logged' "$work/caddy.log"; then fail 'the log of the proxy holds a secret'; fi
 
 echo '== a peer that is not the edge is cut off'
 printf 'services:\n  caddy:\n    environment:\n      EDGE_PEER_RANGES: 203.0.113.0/24\n' > "$work/elsewhere.yml"

@@ -32,6 +32,8 @@
         "{workspaceRoot}/scripts/ci-verify-apt-archives.sh",
         "{workspaceRoot}/.github/workflows/*.yml",
         "{workspaceRoot}/.dockerignore",
+        "{workspaceRoot}/.gitignore",
+        "{workspaceRoot}/docker-compose.yml",
         "{workspaceRoot}/docker/*.Dockerfile",
         "{workspaceRoot}/apps/web/Dockerfile",
         "{workspaceRoot}/docker/ops-command.sh",
