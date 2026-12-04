@@ -103,6 +103,16 @@ export const SvConformanceDefaults: SvConformanceCounts = {
   deferredPerContingency: 2
 }
 
+// A taxpayer that exists, of whoever runs the plan against the real sandbox: it receives the tax credit documents, their notes and the
+// remission notes, and takes the place of the invented tax number of a final consumer (the authority looks a receiver up). The address, the
+// mail and the phone stay invented
+export interface SvConformanceTaxpayer {
+  readonly taxId: string
+  readonly registrationId: string
+  readonly name: string
+  readonly economicActivity: string
+}
+
 export interface SvConformanceOptions {
   readonly issuer: FiscalIssuerInput
   // Told apart from another run: the generation code of each document is derived from it, so a second run is not a duplicate of the first
@@ -110,6 +120,7 @@ export interface SvConformanceOptions {
   readonly seed: number
   readonly now: Date
   readonly counts?: Partial<SvConformanceCounts>
+  readonly receiver?: SvConformanceTaxpayer
   // The numbers of the series start after this many: a second run continues where the first stopped
   readonly correlativeOffset?: number
   // Who answers for the establishment in the events of contingency and who makes and asks the invalidations
@@ -237,7 +248,10 @@ const NO_RECEIVER: FiscalReceiver = {
   documentType: null
 }
 
-function consumerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
+function consumerOf(
+  rng: Rng,
+  taxpayer?: SvConformanceTaxpayer
+): { receiver: FiscalReceiver; tags: string[] } {
   const roll = rng.next()
   if (roll < 0.4) return { receiver: NO_RECEIVER, tags: ['consumer_anonymous'] }
   const name = personName(rng)
@@ -253,11 +267,12 @@ function consumerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
       tags: ['consumer_national_id']
     }
   }
+  const invented = fakeTaxNumber(rng)
   return {
     receiver: {
       ...NO_RECEIVER,
-      name,
-      taxId: fakeTaxNumber(rng),
+      name: taxpayer?.name ?? name,
+      taxId: taxpayer?.taxId ?? invented,
       documentType: SvIdentityDocuments.TAX_ID,
       ...contact(rng, name)
     },
@@ -269,9 +284,28 @@ function consumerOf(rng: Rng): { receiver: FiscalReceiver; tags: string[] } {
 // a registration number only when it is a company
 function recipientOf(
   rng: Rng,
+  issuer: FiscalIssuerInput,
+  taxpayer?: SvConformanceTaxpayer
+): { receiver: FiscalReceiver; tags: string[] } {
+  const drawn = inventedRecipientOf(rng, issuer)
+  // With a taxpayer of the owner every recipient is that one: drawn all the same, so no value of the plan moves
+  return taxpayer === undefined
+    ? drawn
+    : { receiver: asTaxpayer(drawn.receiver, taxpayer), tags: ['recipient_company'] }
+}
+
+const asTaxpayer = (drawn: FiscalReceiver, taxpayer: SvConformanceTaxpayer): FiscalReceiver => ({
+  ...drawn,
+  ...taxpayer,
+  documentType: null
+})
+
+function inventedRecipientOf(
+  rng: Rng,
   issuer: FiscalIssuerInput
 ): { receiver: FiscalReceiver; tags: string[] } {
-  if (rng.chance(0.4)) return { receiver: businessOf(rng, issuer), tags: ['recipient_company'] }
+  if (rng.chance(0.4))
+    return { receiver: inventedBusinessOf(rng, issuer), tags: ['recipient_company'] }
   const name = personName(rng)
   const national = rng.chance(0.6)
   return {
@@ -327,7 +361,16 @@ function sellerOf(
   }
 }
 
-function businessOf(rng: Rng, issuer: FiscalIssuerInput): FiscalReceiver {
+function businessOf(
+  rng: Rng,
+  issuer: FiscalIssuerInput,
+  taxpayer?: SvConformanceTaxpayer
+): FiscalReceiver {
+  const drawn = inventedBusinessOf(rng, issuer)
+  return taxpayer === undefined ? drawn : asTaxpayer(drawn, taxpayer)
+}
+
+function inventedBusinessOf(rng: Rng, issuer: FiscalIssuerInput): FiscalReceiver {
   const name = `${rng.pick(COMPANIES)} S.A. de C.V.`
   return {
     name,
@@ -515,7 +558,7 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
     contingency?: FiscalBuildInput['contingency']
   ) => {
     const shape = shapes[steps.length % shapes.length] as (typeof shapes)[number]
-    const consumer = consumerOf(rng)
+    const consumer = consumerOf(rng, options.receiver)
     let receiver = consumer.receiver
     let tags = consumer.tags
     const specs = specsOf(rng, shape)
@@ -597,7 +640,7 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
       credited: null,
       ...base(id, 'taxCredit'),
       issuedAt: issuedAt(SvConformanceLimits.MAX_BACK_MINUTES),
-      receiver: businessOf(rng, options.issuer),
+      receiver: businessOf(rng, options.issuer, options.receiver),
       lines: sale.lines,
       shippingCents: sale.shippingCents,
       shippingTaxCents: sale.shippingTaxCents,
@@ -826,7 +869,7 @@ export function planSvConformance(options: SvConformanceOptions): ConformanceSte
     const gross = specs.reduce((sum, spec) => sum + spec.quantity * spec.unitPriceCents, 0)
     const discount = rng.chance(0.25) ? roundDiv(gross * rng.int(1, 15), 100) : 0
     const sale = compose(specs, shipping, shippingTaxed, discount, includes)
-    const recipient = recipientOf(rng, options.issuer)
+    const recipient = recipientOf(rng, options.issuer, options.receiver)
     steps.push({
       kind: 'sale',
       id,

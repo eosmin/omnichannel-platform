@@ -17,7 +17,10 @@ import { ConformanceExit, runConformanceCli, signerUrlProblem } from './conforma
 const SECRETS = {
   api: 'api-password-SECRET-1',
   key: 'key-password-SECRET-2',
-  taxId: '0614-010101-101-1'
+  taxId: '0614-010101-101-1',
+  receiverTaxId: '0614-020202-102-2',
+  receiverName: 'Cliente Real S.A. de C.V.',
+  receiverRegistration: '765432-1'
 }
 const FULL: Record<string, string> = {
   [SvSandboxEnvNames.CONFIRM]: SvSandboxConfirmation,
@@ -39,8 +42,15 @@ const FULL: Record<string, string> = {
   [SvSandboxEnvNames.EMAIL]: 'yo@example.test',
   [SvSandboxEnvNames.RESPONSIBLE_NAME]: 'Ana Pérez',
   [SvSandboxEnvNames.RESPONSIBLE_ID_TYPE]: '13',
-  [SvSandboxEnvNames.RESPONSIBLE_ID_NUMBER]: '012345678'
+  [SvSandboxEnvNames.RESPONSIBLE_ID_NUMBER]: '012345678',
+  [SvSandboxEnvNames.RECEIVER_TAX_ID]: SECRETS.receiverTaxId,
+  [SvSandboxEnvNames.RECEIVER_REGISTRATION]: SECRETS.receiverRegistration,
+  [SvSandboxEnvNames.RECEIVER_NAME]: SECRETS.receiverName,
+  [SvSandboxEnvNames.RECEIVER_ACTIVITY]: '47119'
 }
+const NO_RECEIVER = Object.fromEntries(
+  Object.entries(FULL).filter(([name]) => !name.startsWith('DTE_SANDBOX_RECEIVER_'))
+)
 
 // A day in the middle of a month: no test of the gates of a real send depends on the day it runs
 const MID_MONTH = new Date('2026-12-15T18:00:00.000Z')
@@ -371,6 +381,94 @@ const reportOf = (over: Partial<ConformanceReport> = {}): ConformanceReport => (
   codes: {},
   steps: [],
   ...over
+})
+
+describe('the taxpayer that receives the documents of a real run', () => {
+  const nothingLeaks = (text: string): void => {
+    for (const value of Object.values(SECRETS)) expect(text).not.toContain(value)
+  }
+  const never = () => Promise.reject(new Error('nothing may be sent'))
+
+  it.each(['taxCredits=1', 'remissionNotes=1'])(
+    'is asked for before anything is sent when the plan holds %s, naming the variables',
+    async wanted => {
+      const h = harness()
+      const others = 'invoices=0,taxCredits=0,remissionNotes=0'
+        .split(',')
+        .filter(part => !part.startsWith(wanted.split('=')[0] ?? ''))
+      const code = await runConformanceCli(
+        ['--provider', 'sv', '--counts', [...others, wanted].join(',')],
+        NO_RECEIVER,
+        h.io,
+        { runner: never }
+      )
+      expect(code).toBe(ConformanceExit.REFUSED)
+      expect(h.err.join('')).toContain(SvSandboxEnvNames.RECEIVER_TAX_ID)
+      expect(h.err.join('')).toContain(SvSandboxEnvNames.RECEIVER_ACTIVITY)
+      nothingLeaks(h.everything())
+    }
+  )
+
+  it('is not asked for by a run with no document of a taxpayer', async () => {
+    const h = harness()
+    let sent = 0
+    await runConformanceCli(
+      ['--provider', 'sv', '--counts', 'taxCredits=0,remissionNotes=0'],
+      NO_RECEIVER,
+      h.io,
+      {
+        runner: steps => {
+          sent = steps.length
+          return Promise.resolve(reportOf())
+        }
+      }
+    )
+    expect(sent).toBeGreaterThan(0)
+  })
+
+  it('is refused when it is half written, whatever the plan holds', async () => {
+    const h = harness()
+    const code = await runConformanceCli(
+      ['--provider', 'sv', '--counts', 'taxCredits=0,remissionNotes=0'],
+      { ...NO_RECEIVER, [SvSandboxEnvNames.RECEIVER_TAX_ID]: SECRETS.receiverTaxId },
+      h.io,
+      { runner: never }
+    )
+    expect(code).toBe(ConformanceExit.REFUSED)
+    expect(h.err.join('')).toContain(SvSandboxEnvNames.RECEIVER_NAME)
+    expect(h.err.join('')).toContain('unset all of its names')
+    expect(h.err.join('')).not.toContain('--counts')
+    nothingLeaks(h.everything())
+  })
+
+  it('receives the documents of the plan, and its values are searched for in the report and never printed', async () => {
+    const h = harness()
+    let received: unknown
+    let held: readonly string[] = []
+    await runConformanceCli(['--provider', 'sv', '--json', '--out', 'r.json'], FULL, h.io, {
+      runner: (steps, options) => {
+        const step = steps.find(one => one.id === 'CCF-001')
+        received = step !== undefined && 'input' in step ? step.input.receiver.taxId : null
+        held = options.secrets ?? []
+        return Promise.resolve(reportOf())
+      }
+    })
+    expect(received).toBe(SECRETS.receiverTaxId)
+    expect(held).toEqual(
+      expect.arrayContaining([
+        SECRETS.receiverTaxId,
+        SECRETS.receiverRegistration,
+        SECRETS.receiverName
+      ])
+    )
+    nothingLeaks(h.everything())
+  })
+
+  it('is not needed by a dry run', async () => {
+    const h = harness()
+    const code = await runConformanceCli(['--provider', 'sv', '--dry-run'], NO_RECEIVER, h.io)
+    expect(code).toBe(ConformanceExit.OK)
+  })
 })
 
 describe('the exit codes of a run, with a runner that sends nothing', () => {

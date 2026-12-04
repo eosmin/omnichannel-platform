@@ -5,7 +5,8 @@
 // Notices the authority has answered with. Add one only as it was read in an answer, and only if it holds no value of a document
 const KNOWN_NOTICES: ReadonlySet<string> = new Set([
   'VALOR NO ES PERMITIDO',
-  'DIFIERE DE LA FECHA DE ENVIO'
+  'DIFIERE DE LA FECHA DE ENVIO',
+  'NIT CONTRIBUYENTE NO EXISTE'
 ])
 
 // The parts of a document and of its events (the top level of the schemas of the authority): a path begins with one of them
