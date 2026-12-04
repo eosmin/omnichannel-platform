@@ -100,6 +100,8 @@ function batchProvider(): FiscalDocumentProvider {
     countryCode: base.countryCode,
     manifest: {
       ...base.manifest,
+      // This copy builds and sends no return event, so it declares none
+      returnEvent: undefined,
       get contingencyMode() {
         return {
           reasons: [AUTHORITY_DOWN],

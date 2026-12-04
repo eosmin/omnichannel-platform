@@ -15,11 +15,12 @@
 //   --provider simulator   (default) the simulator: documents, credit notes and invalidations; it has no contingency mode, so those are skipped
 //   --provider sv --dry-run  builds every document with the rules of the provider and sends nothing (no environment needed)
 //   --provider sv          the real sandbox: needs the names listed by `--help-env` and DTE_SANDBOX_CONFIRM=send-to-sandbox
+//   --counts ...           in a real send, every part is named (0 for what is not to be sent): a command that writes only some is refused
 //   --offset N             the numbers of the series start after N: a second run uses the `next --offset` the first one printed
 //   --batch NAME           a second run with another name is not a duplicate of the first
 //
-// A count not written in `--counts` keeps its minimum: a command written to send only some parts must name every other one as 0, and one
-// written before the events of return existed must add `returns=0`, or it makes them too. Each event of return is sent with an invoice of
+// A count not written in `--counts` keeps its minimum in a dry run and in the simulator. A real send that writes `--counts` names every
+// part or is refused: one written before the events of return existed must add `returns=0`. Each event of return is sent with an invoice of
 // its own, made for it in the same run (it counts toward no minimum). The address of the event of return is not confirmed yet: send one
 // first (`returns=1`) and the rest once it has its seal.
 import { writeFileSync } from 'node:fs'

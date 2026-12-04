@@ -7,7 +7,11 @@ import {
   ConformanceOutcome,
   type ConformanceReport
 } from '@platform/fiscal/sdk'
-import { SvSandboxConfirmation, SvSandboxEnvNames } from '@platform/fiscal/sv'
+import {
+  SvConformanceDefaults,
+  SvSandboxConfirmation,
+  SvSandboxEnvNames
+} from '@platform/fiscal/sv'
 
 import { ConformanceExit, runConformanceCli, signerUrlProblem } from './conformance-cli'
 
@@ -385,6 +389,21 @@ describe('what the tool runs and prints', () => {
   })
 })
 
+// The counts of a real send name every part: the ones the spec gives, and the minimum of each other one
+const everyPart = (...given: string[]): string => {
+  const parts: Record<string, string> = {}
+  for (const [name, value] of Object.entries(SvConformanceDefaults)) {
+    if (name !== 'deferredPerContingency') parts[name] = String(value)
+  }
+  for (const part of given.join(',').split(',')) {
+    const [name = '', value = ''] = part.split('=')
+    parts[name] = value
+  }
+  return Object.entries(parts)
+    .map(([name, value]) => `${name}=${value}`)
+    .join(',')
+}
+
 const reportOf = (over: Partial<ConformanceReport> = {}): ConformanceReport => ({
   mode: 'live',
   batch: 'b1',
@@ -417,11 +436,13 @@ describe('the taxpayer that receives the documents of a real run', () => {
     'is asked for before anything is sent when the plan holds %s, naming the variables',
     async wanted => {
       const h = harness()
-      const others = 'invoices=0,taxCredits=0,remissionNotes=0'
-        .split(',')
-        .filter(part => !part.startsWith(wanted.split('=')[0] ?? ''))
       const code = await runConformanceCli(
-        ['--provider', 'sv', '--counts', [...others, wanted].join(',')],
+        [
+          '--provider',
+          'sv',
+          '--counts',
+          everyPart(`invoices=0,taxCredits=0,remissionNotes=0`, wanted)
+        ],
         NO_RECEIVER,
         h.io,
         { runner: never }
@@ -437,7 +458,7 @@ describe('the taxpayer that receives the documents of a real run', () => {
     const h = harness()
     let sent = 0
     await runConformanceCli(
-      ['--provider', 'sv', '--counts', 'taxCredits=0,remissionNotes=0'],
+      ['--provider', 'sv', '--counts', everyPart('taxCredits=0,remissionNotes=0')],
       NO_RECEIVER,
       h.io,
       {
@@ -453,7 +474,7 @@ describe('the taxpayer that receives the documents of a real run', () => {
   it('is refused when it is half written, whatever the plan holds', async () => {
     const h = harness()
     const code = await runConformanceCli(
-      ['--provider', 'sv', '--counts', 'taxCredits=0,remissionNotes=0'],
+      ['--provider', 'sv', '--counts', everyPart('taxCredits=0,remissionNotes=0')],
       { ...NO_RECEIVER, [SvSandboxEnvNames.RECEIVER_TAX_ID]: SECRETS.receiverTaxId },
       h.io,
       { runner: never }
@@ -566,7 +587,14 @@ describe('the exit codes of a run, with a runner that sends nothing', () => {
       contingencies: { planned: 0, reported: 0, refused: 0, deferred: 0, deferredAccepted: 0 }
     })
     const code = await runConformanceCli(
-      [...live, '--counts', 'invoices=1,taxCredits=1,creditNotes=1,voids=0,contingencies=0'],
+      [
+        ...live,
+        '--counts',
+        everyPart(
+          'invoices=1,taxCredits=1,creditNotes=1,debitNotes=0,remissionNotes=0',
+          'excludedSubjects=0,returns=0,voids=0,contingencies=0'
+        )
+      ],
       FULL,
       h.io,
       { runner: () => Promise.resolve(reduced) }
@@ -629,5 +657,31 @@ describe('the exit codes of a run, with a runner that sends nothing', () => {
     })
     expect(code).toBe(ConformanceExit.OK)
     expect(h.out.join('')).toContain('dry run: nothing was sent')
+  })
+})
+
+describe('a real send that names only some of its counts', () => {
+  const never = () => Promise.reject(new Error('nothing may be sent'))
+
+  // A part not written is sent whole: a variable of the shell that lost its first lines would send every minimum
+  it.each(['returns=4', 'invoices=0,returns=4', 'deferredPerContingency=1'])(
+    'is refused before anything is sent, naming what %s leaves out',
+    async counts => {
+      const h = harness()
+      const code = await runConformanceCli(['--provider', 'sv', '--counts', counts], FULL, h.io, {
+        runner: never
+      })
+      expect(code).toBe(ConformanceExit.REFUSED)
+      expect(h.err.join('')).toContain('creditNotes')
+    }
+  )
+
+  it('is taken by a dry run and by the simulator, which send nothing', async () => {
+    for (const args of [['--provider', 'sv', '--dry-run'], []]) {
+      const h = harness()
+      expect(await runConformanceCli([...args, '--counts', 'returns=1'], {}, h.io, {})).not.toBe(
+        ConformanceExit.REFUSED
+      )
+    }
   })
 })

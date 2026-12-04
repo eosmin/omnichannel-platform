@@ -49,6 +49,8 @@ function seriesProvider(): FiscalDocumentProvider {
     countryCode: base.countryCode,
     manifest: {
       ...base.manifest,
+      // This copy builds and sends no return event, so it declares none
+      returnEvent: undefined,
       requiredIssuerFields: [
         ...base.manifest.requiredIssuerFields,
         'establishmentCode',
@@ -75,7 +77,8 @@ function liarProvider(): FiscalDocumentProvider {
   return {
     ...seriesProvider(),
     id: LIAR_PROVIDER_ID,
-    manifest: { ...base.manifest, sequence: { perDocumentType: true } },
+    // This copy builds and sends no return event, so it declares none
+    manifest: { ...base.manifest, returnEvent: undefined, sequence: { perDocumentType: true } },
     build: async input => ({
       ...(await base.build(input)),
       documentType: SimulatorDocumentTypes.BUSINESS
@@ -88,7 +91,8 @@ function neverSentProvider(): FiscalDocumentProvider {
   return {
     ...seriesProvider(),
     id: NEVER_SENT_PROVIDER_ID,
-    manifest: simulatorProvider().manifest,
+    // This copy builds and sends no return event, so it declares none
+    manifest: { ...simulatorProvider().manifest, returnEvent: undefined },
     resolveDocumentType: input => simulatorProvider().resolveDocumentType(input),
     submit: () =>
       Promise.resolve({

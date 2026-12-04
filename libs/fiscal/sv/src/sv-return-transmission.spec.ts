@@ -168,6 +168,32 @@ describe('the send of an event of return', () => {
     expect(result).not.toHaveProperty('neverSent')
   })
 
+  // An earlier attempt may have arrived and its answer been lost: nothing a later one meets proves that the event never left
+  it.each([400, 404, 405, 415])('waits on a bare %p of a later attempt', async status => {
+    authority.returnStatus = status
+    expect(await provider.submitReturn(await event(), ctxOf({ attempt: 2 }))).toEqual({
+      outcome: FiscalSubmitOutcome.UNAVAILABLE
+    })
+  })
+
+  it.each<[string, Partial<ProviderContext>]>([
+    ['no credentials', { credentials: {} }],
+    [
+      'a wrong password of the API',
+      { credentials: { ...CREDENTIALS, [SvCredentialKeys.API_PASSWORD]: 'wrong' } }
+    ],
+    [
+      'a wrong password of the certificate',
+      { credentials: { ...CREDENTIALS, [SvCredentialKeys.CERTIFICATE_PASSWORD]: 'wrong' } }
+    ],
+    ['production', { issuer: { ...ISSUER_OF_FAKE, environment: FiscalEnvironment.PRODUCTION } }]
+  ])('never says a later attempt never left, with %s', async (_name, over) => {
+    expect(await provider.submitReturn(await event(), ctxOf({ ...over, attempt: 2 }))).toEqual({
+      outcome: FiscalSubmitOutcome.UNAVAILABLE
+    })
+    expect(authority.stats.receptions).toBe(0)
+  })
+
   it.each([408, 429, 500, 502, 503, 504])('waits on a %p: it proves nothing', async status => {
     authority.returnStatus = status
     expect(await provider.submitReturn(await event(), ctxOf())).toEqual({

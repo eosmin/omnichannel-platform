@@ -79,7 +79,8 @@ describe('RLS phase 5: the fiscal lifecycle of the worker runs in the context of
     return {
       id: RECORDING_PROVIDER_ID,
       countryCode: base.countryCode,
-      manifest: { ...base.manifest, sequence: { perDocumentType: true } },
+      // This copy builds and sends no return event, so it declares none
+      manifest: { ...base.manifest, returnEvent: undefined, sequence: { perDocumentType: true } },
       validateIssuer: (issuer, credentials) => base.validateIssuer(issuer, credentials),
       validateReceiver: receiver => base.validateReceiver(receiver),
       resolveDocumentType: input => base.resolveDocumentType(input),

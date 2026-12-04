@@ -78,7 +78,22 @@ function notProcessed(answer: SvHttpResult): boolean {
   )
 }
 
+// Only a first attempt never left for sure. An earlier one may have arrived and its answer been lost, so nothing a later attempt meets
+// (the day, a credential, a service that is not there) says of the event that it never left: it is asked again
 export async function submitReturnEvent(
+  deps: SvTransmissionDeps,
+  built: BuiltDocument,
+  ctx: ProviderContext
+): Promise<SubmitResult> {
+  const result = await sendReturnEvent(deps, built, ctx)
+  return ctx.attempt > 1 &&
+    result.outcome === FiscalSubmitOutcome.REJECTED &&
+    result.neverSent === true
+    ? unavailable
+    : result
+}
+
+async function sendReturnEvent(
   deps: SvTransmissionDeps,
   built: BuiltDocument,
   ctx: ProviderContext
@@ -93,8 +108,7 @@ export async function submitReturnEvent(
   if (event === null) return notSent(SvRejectionReasons.DOCUMENT_INCOMPLETE)
   const today = salvadorMoment(new Date((deps.now ?? Date.now)()).toISOString()).date
   const refusal = refusalOfDay(event, today)
-  // Only a first attempt never left for sure: an earlier one may have arrived and its answer been lost
-  if (refusal !== null) return ctx.attempt === 1 ? notSent(refusal) : unavailable
+  if (refusal !== null) return notSent(refusal)
   const endpoints = (deps.endpoints ?? SvEndpoints)[environment]
 
   // The token first: the password of the private key is not sent to the signer when the authority cannot be reached

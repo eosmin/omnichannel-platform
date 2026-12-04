@@ -237,6 +237,18 @@ async function run(
     counts[name as keyof SvConformanceCounts] = Number.parseInt(found[2] ?? '', 10)
   }
 
+  // A real send that writes some counts writes all of them: a part left out is sent whole, and a variable of the shell that lost its first
+  // lines would send every minimum to the authority
+  const unnamed = Object.keys(CountLimits).filter(
+    name => name !== 'deferredPerContingency' && !Object.hasOwn(counts, name)
+  )
+  if (!dryRun && providerName !== 'simulator' && values.has('--counts') && unnamed.length > 0) {
+    io.err(
+      `A real send with --counts names every part (0 for what is not to be sent). Missing:\n${unnamed.map(name => `  ${name}`).join('\n')}\n`
+    )
+    return ConformanceExit.REFUSED
+  }
+
   // One reading of the clock for the guard of the first minutes of a month and for the dates of the plan
   const now = io.now?.() ?? new Date()
   let provider: FiscalDocumentProvider
