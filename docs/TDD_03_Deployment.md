@@ -8,6 +8,8 @@
 
 ## 1. Phase 1 — Google Cloud Run (MVP → product-market fit)
 
+> **MVP v1.2 (owner, 2026-12-04):** not built. The MVP runs on one virtual private server with Docker, production only (D9). Google Cloud is the SaaS-phase target. `MVP_TRIM_CHECKLIST.md` §3 and §7 win over this section.
+
 ```
 Google Cloud
 ├─ Cloud Run
@@ -231,6 +233,8 @@ Total                            ~$475-500/month
 
 ## 3. Environments
 
+> **MVP v1.2 (owner, 2026-12-04):** development and production only; there is no permanent staging (D13). The rehearsal before the launch runs on the production server with made-up data, which is then erased and installed again with new keys. `MVP_TRIM_CHECKLIST.md` §3 and §7 win over this section.
+
 ### 3.1 Development (local)
 
 ```yaml
@@ -393,6 +397,8 @@ Storybook        http://localhost:6006
 ---
 
 ## 4. CI/CD workflows
+
+> **MVP v1.2 (owner, 2026-12-04):** the deployment workflows of this section are replaced by `release-images.yml`: a tag `vX.Y.Z` on a commit of `main` with a green CI builds the images from nothing, starts and scans each one and publishes them to the GitHub Container Registry; `images-weekly.yml` rebuilds them every week without publishing. Production is deployed from a published version by hand (D13). Migrations run from the operations image (`docker/ops.Dockerfile`) before the new version starts. `MVP_TRIM_CHECKLIST.md` §3 and §7 win over this section.
 
 Every third-party action is pinned to a **commit SHA** (with the tag as a comment), never a
 moving tag. Node and pnpm versions are read from `package.json` (`engines.node`,
@@ -1087,6 +1093,8 @@ expiration rule on media — the database must stay the source of truth.
 ---
 
 ## 7. Backup & disaster recovery
+
+> **MVP v1.2 (owner, 2026-12-04):** Postgres is backed up with pgBackRest (base backups and WAL archiving) to object storage outside the server, plus encrypted `pg_dump` copies; Step 7.5-D builds it and runs the restore drill. The objectives of §7.1 stand. `MVP_TRIM_CHECKLIST.md` §3 and §7 win over this section.
 
 ### 7.1 Objectives
 

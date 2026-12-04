@@ -1,0 +1,170 @@
+name: build-images
+
+# Builds the images of the platform from nothing, starts each one and scans it. Called by `release-images` (which publishes the
+# very archives this writes) and by `images-weekly` (which publishes nothing). No cache of GitHub is read: any workflow of the
+# repository can write it, and a cached layer would keep the operating system packages of the day it was built.
+on:
+  workflow_call:
+    inputs:
+      export:
+        description: Whether to keep each image as an artifact of the run
+        type: boolean
+        required: true
+      web-build-args:
+        description: The NEXT_PUBLIC_* lines of the web image (public values)
+        type: string
+        required: true
+    outputs:
+      # The SHA-256 of each archive, empty when nothing is exported
+      api:
+        value: ${{ jobs.image.outputs.api }}
+      worker:
+        value: ${{ jobs.image.outputs.worker }}
+      web:
+        value: ${{ jobs.image.outputs.web }}
+      ops:
+        value: ${{ jobs.image.outputs.ops }}
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: '0'
+
+jobs:
+  image:
+    name: image (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Each leg sets only its own: an empty output of a leg does not replace the value of another
+    outputs:
+      api: ${{ steps.save.outputs.api }}
+      worker: ${{ steps.save.outputs.worker }}
+      web: ${{ steps.save.outputs.web }}
+      ops: ${{ steps.save.outputs.ops }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: api
+            file: docker/node-service.Dockerfile
+            build-args: APP=api
+          - app: worker
+            file: docker/node-service.Dockerfile
+            build-args: APP=worker
+          - app: web
+            file: apps/web/Dockerfile
+            build-args: ${{ inputs.web-build-args }}
+          - app: ops
+            file: docker/ops.Dockerfile
+            build-args: ''
+    # Only for the check that the image starts and answers
+    services:
+      postgres:
+        image: postgres:18.6-alpine
+        env:
+          POSTGRES_USER: platform
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: platform_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U platform -d platform_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:8.10.1-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      seaweedfs:
+        image: chrislusf/seaweedfs:4.48
+        ports: ['8333:8333']
+        env:
+          AWS_ACCESS_KEY_ID: dev_access_key
+          AWS_SECRET_ACCESS_KEY: dev_secret_key
+          S3_BUCKET: platform-dev
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8333/healthz"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the ${{ matrix.app }} image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          build-args: ${{ matrix.build-args }}
+          platforms: linux/amd64
+          tags: platform-${{ matrix.app }}:release
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          load: true
+          push: false
+          no-cache: true
+          pull: true
+      # Saved, summed and uploaded before anything is installed on this runner: no code of a dependency runs while the bytes the
+      # release publishes are written, and the sum leaves as an output of the job, which a later step cannot rewrite by the means of
+      # a workflow, so an archive replaced with the token of the artifacts is refused by publish. The release publishes only if every start and scan below passes. A leg that
+      # runs again replaces its archive (`overwrite`). A push that failed half way is finished with "Re-run failed jobs" of the
+      # same run (a full re-run builds other bytes, and a published version is kept)
+      - name: Save the image as it was built
+        id: save
+        if: inputs.export
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -o pipefail
+          docker save "platform-$APP:release" | gzip > "$RUNNER_TEMP/$APP.tar.gz"
+          sum=$(sha256sum "$RUNNER_TEMP/$APP.tar.gz" | cut -d ' ' -f 1)
+          echo "$APP=$sum" >> "$GITHUB_OUTPUT"
+      - name: Keep the archive for publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.export
+        with:
+          name: image-${{ matrix.app }}
+          path: ${{ runner.temp }}/${{ matrix.app }}.tar.gz
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+          if-no-files-found: error
+      # The api writes the catalog of official plugins when it boots (D19), so it needs a migrated database
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: matrix.app == 'api' || matrix.app == 'worker'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: matrix.app == 'api' || matrix.app == 'worker'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: The ffmpeg of the worker image cleans the clips of the specs
+        if: matrix.app == 'worker'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec tsx scripts/smoke-av-image.ts platform-worker:release
+      - name: Migrate the database the api image starts against
+        if: matrix.app == 'api'
+        env:
+          DIRECT_DATABASE_URL: postgresql://platform:ci_password@localhost:5432/platform_ci
+          DB_APP_PASSWORD: ci_app_password
+          DB_WORKER_PASSWORD: ci_worker_password
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm db:migrate
+      - name: The ${{ matrix.app }} image starts and answers
+        env:
+          APP: ${{ matrix.app }}
+        run: scripts/ci/smoke-image.sh "$APP" "platform-$APP:release"
+      - name: Service log
+        if: failure() && matrix.app != 'ops'
+        run: docker logs service 2>&1 | tail -n 200 || true
+      - name: Scan the ${{ matrix.app }} image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: platform-${{ matrix.app }}:release
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+          cache: 'false'

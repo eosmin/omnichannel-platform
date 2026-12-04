@@ -9,6 +9,8 @@
 
 ## 1. Secrets management
 
+> **MVP v1.2 (owner, 2026-12-04):** neither Secret Manager nor Vault: the secrets of production are files on the server, readable only by the owner of the deployment, given to each container at run time, never in an image, a build argument or the repository; the credential of the database owner reaches only one-off runs of the operations image, never the api or the worker. The rules of §1.3 stand.
+
 ### 1.1 Phase 1 — Google Secret Manager
 
 Each Cloud Run service mounts **one** secret as an env file (`/etc/platform/env`,
@@ -284,6 +286,8 @@ metadata:
 Separate, stricter ingress rule for `/api/v1/auth/*` paths (5 rps).
 
 ### 3.3 Edge layer (Cloudflare)
+
+> **MVP v1.2 (owner, 2026-12-04):** Cloudflare is in front of the server (TLS in "Full (strict)" mode with an origin certificate on the reverse proxy; the server accepts web traffic from Cloudflare only). Which rules of this list the free plan allows is checked in Step 7.5-B, and `TRUST_PROXY_HOPS` counts both proxies.
 
 ```
 Security → Rate Limiting Rules

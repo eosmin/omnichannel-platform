@@ -5,8 +5,9 @@
 # Node.js 24.20.0, the version pinned by TDD_01 §2.4. The build runs on Debian, where the native
 # tools of the build (Rspack, SWC) ship their binaries; the service runs on Alpine, which carries
 # far fewer operating system packages to patch.
-ARG BUILD_IMAGE=node:24.20.0-bookworm-slim
-ARG RUNTIME_IMAGE=node:24.20.0-alpine
+# Pinned by digest; `images-weekly` fails when the tag moves: change both places together
+ARG BUILD_IMAGE=node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
+ARG RUNTIME_IMAGE=node:24.20.0-alpine@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf
 # Also needed here, to pick the stage with the native packages of the app (below)
 ARG APP
 

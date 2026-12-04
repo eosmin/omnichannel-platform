@@ -662,8 +662,10 @@ describe('TRUST_PROXY_HOPS in a deployed environment', () => {
     expect(() => parseEnv({ ...deployed, NODE_ENV: 'development' })).not.toThrow()
   })
 
-  it('reports it by name, with what to put on Railway', () => {
-    expect(() => parseEnv({ ...deployed, NODE_ENV: 'production' })).toThrow(/Railway/)
+  it('reports it by name, with what to count', () => {
+    expect(() => parseEnv({ ...deployed, NODE_ENV: 'production' })).toThrow(
+      /TRUST_PROXY_HOPS \(the number of proxies/
+    )
   })
 })
 

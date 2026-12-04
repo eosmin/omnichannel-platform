@@ -489,7 +489,7 @@ phase starts (YAGNI).
 | `husky` | `9.1.7` |
 | `lint-staged` | `17.4.1` |
 | `@commitlint/cli`, `@commitlint/config-conventional` | `21.2.2` |
-| `tsx` | `4.20.5` |
+| `tsx` | `4.23.15` |
 | `@eslint/js` | `10.0.1` |
 | `@next/eslint-plugin-next` | `16.4.3` |
 | `@nx/eslint`, `@nx/jest`, `@nx/js` | `24.0.4` |

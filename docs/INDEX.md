@@ -39,7 +39,7 @@ only the context needed for the current task instead of the entire specification
 | `TDD_00_Overview.md` | Vision, principles, tech stack summary, glossary | Always (context) |
 | `TDD_01_Architecture.md` | Stack detail, multi-tenancy, full Prisma schema | Data model, tenancy, modules |
 | `TDD_02_Conventions.md` | Constants, enums, error codes, env validation, naming | **Always** |
-| `TDD_03_Deployment.md` | Deployment (Railway in the v1.2 MVP; Cloud Run → K8s later), environments, migrations, cost | Infra, CI/CD, DB migrations |
+| `TDD_03_Deployment.md` | Deployment (one server with Docker in the v1.2 MVP; Cloud Run → K8s later), environments, migrations, cost | Infra, CI/CD, DB migrations |
 | `TDD_04_Observability.md` | Pino logs, Prometheus, Sentry, health, backup & DR | Logging, metrics, alerting |
 | `TDD_05_Security.md` | Secrets, network policies, rate limiting, DDoS, TLS, audit, GDPR | Auth, guards, compliance |
 | `TDD_06_Realtime.md` | WebSocket scaling, presence, in-app notifications, web push | Inbox realtime, notifications |
@@ -108,14 +108,14 @@ Steps 4.8 to 4.15), and the finance module (`TDD_18_Finance.md`, Steps 4B.1 to 4
   plan concept in code: no limit check exists to bypass.
 - A Store's inbound conversations are never blocked or metered.
 
-**Platform:** the MVP deploys on Railway; Google Cloud (`TDD_03`, `TDD_05 §1.1`, `TDD_04 §5`)
+**Platform:** the MVP deploys on one virtual private server with Docker; Google Cloud (`TDD_03`, `TDD_05 §1.1`, `TDD_04 §5`)
 is the SaaS-phase target. `MVP_TRIM_CHECKLIST.md` §3 lists what changes in those files.
 
 **Decisions:** `MVP_TRIM_CHECKLIST.md` §7 holds seventeen owner-approved decisions (D1 to D17) (magic-link
 expiry, throttle values, the seed split, the production bootstrap, e2e login through Mailpit,
-Slack alerts, PR approvals, no welcome email, Railway, integration plugins, robust inventory, Row-Level Security (roles in Step 0.4, policies in Step 7.1), shipping as carrier plugins,
-Grafana Cloud, the release flow, the configurable low-stock alert and Postgres 18 on Railway). No design decision is open; two checks happen when their steps start
-(Railway's release mechanism in Step 7.5, Grafana Cloud's limits in Step 7.6). One input is needed
+Slack alerts, PR approvals, no welcome email, the deployment platform, integration plugins, robust inventory, Row-Level Security (roles in Step 0.4, policies in Step 7.1), shipping as carrier plugins,
+Grafana Cloud, the release flow, the configurable low-stock alert and Postgres 18 in production). No design decision is open; one check happens when its step starts
+(Grafana Cloud's limits in Step 7.6). One input is needed
 from the owner before Step 4.15: the credentials of Forza and C807 Express and the Forza documentation, which their sales advisors provide
 (the C807 documentation was received on 2026-10-24) (`TDD_17 §14`); everything before it builds with the `local` carrier
 and a fake carrier.
@@ -152,7 +152,7 @@ Frontend    Next.js 16.3 (App Router) + React 19.2 + Tailwind 4.3 + shadcn/ui
 Backend     NestJS 12 + Prisma 7.10 (driver adapter) + PostgreSQL 18.6 + Redis 8.10 + BullMQ 6.3
 Realtime    Socket.io 4.8 + Redis Adapter
 Monorepo    Nx 24.0 workspace, pnpm 11.25
-Deployment  Railway (v1.2 MVP) → Google Cloud Run (SaaS phase) → Kubernetes (MATURE)
+Deployment  One server with Docker (v1.2 MVP) → Google Cloud Run (SaaS phase) → Kubernetes (MATURE)
 Storage     AWS S3 (Phase 1) → MinIO (optional Phase 2)
 Language    TypeScript 5.9 (strict)
 ```
