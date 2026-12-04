@@ -10,6 +10,7 @@ import {
   FiscalIssueOn,
   FiscalContingencyLimits,
   FiscalLimits,
+  FiscalTicketBatchLimits,
   FiscalVoidKind
 } from './fiscal-constants'
 import { PURCHASE_RECTIFICATION_REASONS } from './purchase-constants'
@@ -155,6 +156,16 @@ export const voidFiscalDocumentSchema = z
   })
   .strict()
 export type VoidFiscalDocumentBody = z.output<typeof voidFiscalDocumentSchema>
+
+// The shipments whose tickets are put in one file, in the order of the pages, each named once
+export const fiscalTicketBatchSchema = z.strictObject({
+  shipmentIds: z
+    .array(lowercasedUuidSchema)
+    .min(1)
+    .max(FiscalTicketBatchLimits.MAX_SHIPMENTS)
+    .refine(ids => new Set(ids).size === ids.length, { message: 'an id appears twice' })
+})
+export type FiscalTicketBatchBody = z.output<typeof fiscalTicketBatchSchema>
 
 // A person records that they gave the files of an accepted document, or of its invalidation (`subject`, the document's by default), to its
 // receiver by hand (the files are downloaded by the route of the evidence): how, and nothing of the receiver

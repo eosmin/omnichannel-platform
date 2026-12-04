@@ -559,8 +559,9 @@ export const SvRepresentation = {
   INVOICE_ROLL_WIDTH_MM: 80,
   // The sections of the invoice that are shown with a dash when the document has nothing for them (Anexo I, page 47)
   RELATED_DOCUMENTS: 'Documentos relacionados',
-  OTHER_DOCUMENTS: 'Otros documentos asociados',
-  THIRD_PARTY_SALE: 'Venta por cuenta de terceros',
+  // The titles of the annex; the sample layout of the functional manual (page 55) words them otherwise
+  OTHER_DOCUMENTS: 'Documentos asociados',
+  THIRD_PARTY_SALE: 'Ventas por cuenta de terceros',
   // The graphic representation of the event of an invalidation (Manual Funcional v2.0, XXII, "Evento de Invalidación v3", page 71)
   VOID_TITLE: 'Evento de invalidación',
   // CAT-024 (Manual Funcional, page 16), as the authority words it

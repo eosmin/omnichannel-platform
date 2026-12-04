@@ -207,6 +207,7 @@ export const ROUTE_COVERAGE: Readonly<Record<string, FrontendCoverage>> = {
   'fiscal.documents.replace': { step: '4B.9' },
   'fiscal.documents.evidence': { step: '4B.9' },
   'fiscal.documents.delivery': { step: '4B.9' },
+  'fiscal.documents.ticketBatch': { step: '4.14' },
   'fiscal.documents.confirmIssuerChange': { step: '4B.9' },
   'fiscal.customerData.get': { step: '4B.9' },
   'fiscal.customerData.put': { step: '4B.9' },

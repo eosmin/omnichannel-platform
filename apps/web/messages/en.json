@@ -6316,8 +6316,8 @@
     },
     "ready": {
       "selectShipment": "Select shipment {guide}",
-      "selectAll": "Select all shipments that can be marked as picked up",
-      "limit": "At most {count} are marked at a time.",
+      "selectAll": "Select all shipments in the list that allow an action",
+      "limit": "At most {count} are selected at a time.",
       "action": "Mark as picked up ({count})",
       "title": "Mark {count, plural, one {# shipment} other {# shipments}} as picked up",
       "description": "This does what marking each one by hand does: its order is marked as shipped, the stock leaves the warehouse and the customer may receive the shipping message, if the store sends it. If the store makes the sale document at dispatch, it is made now. It cannot be undone from here.",
@@ -6333,6 +6333,31 @@
         "not_eligible": "its status does not allow it",
         "not_found": "it was not found",
         "failed": "it could not be marked, try again"
+      }
+    },
+    "tickets": {
+      "action": "Print tickets ({count})",
+      "title": "Print the tickets of {count, plural, one {# shipment} other {# shipments}}",
+      "description": "The ticket of the accepted sale document of each order, as it was archived, is put into one PDF. Printing it does not deliver the document to the customer: electronic delivery stays pending if it has not been done.",
+      "confirm": "Prepare the PDF",
+      "back": "Back",
+      "close": "Close",
+      "download": "Download the PDF",
+      "fileName": "tickets.pdf",
+      "included": "Tickets in the file: {count}",
+      "leftOut": "Not in the file: {count}",
+      "leftOutLine": "{guide}: {reason}",
+      "outcome": {
+        "not_found": "it was not found",
+        "not_outbound": "it is a return",
+        "guide_not_active": "its guide is not active",
+        "order_not_followed": "the package left but its order was not marked as shipped, check the order",
+        "no_document": "its order has no sale document",
+        "not_accepted": "its sale document is not accepted",
+        "being_replaced": "its document is being corrected, print it once the correction is accepted",
+        "file_unavailable": "its file is not available yet, try again in a moment",
+        "not_a_ticket": "its document is archived in sheet size, download it from the fiscal document",
+        "batch_full": "it did not fit in this file, ask for it apart"
       }
     },
     "detail": {

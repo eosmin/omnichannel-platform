@@ -20,6 +20,7 @@ import { NotificationTypes } from '@platform/core/notifications'
 import { OrderShipmentEffects } from '../../apps/api/src/modules/orders/order-shipment-effects.service'
 import { createCarrierConnection, createInventoryLevel, createOrder } from '../builders'
 import { createTestApp } from '../helpers/app'
+import { waitForAuditEntries } from '../helpers/audit'
 import { seedTestContext, type TestContext } from '../helpers/context'
 import { cleanUp, newRunPrefix, ownerClient } from '../helpers/database'
 import { api } from '../helpers/http'
@@ -178,6 +179,51 @@ describe('The order follows its shipment (TDD_17 §4.9, §4.4, §4.7)', () => {
     )
     expect(await written()).toBe(before)
     for (const order of orders) expect(await issuesOf(order.id)).toHaveLength(1)
+  })
+
+  it('ships each order once when two runs mark the same shipments at the same time', async () => {
+    const orders = [await reserved(), await reserved(), await reserved()]
+    const ids: string[] = []
+    for (const order of orders) ids.push(await guide(order.id))
+    const mark = () => asAdmin().post(ApiRoutes.shipments.readyBulk).send({ shipmentIds: ids })
+
+    const answers = await Promise.all([mark(), mark()])
+
+    const runs = answers.map(answer => {
+      expect(answer.status).toBe(OK)
+      return (answer.body as { results: { shipmentId: string; outcome: string }[] }).results
+    })
+    ids.forEach((shipmentId, index) => {
+      const outcomes = runs.map(run => run[index]?.outcome)
+      expect(outcomes).toContain(ReadyBulkOutcomes.UPDATED)
+      for (const outcome of outcomes) {
+        expect([ReadyBulkOutcomes.UPDATED, ReadyBulkOutcomes.ALREADY]).toContain(outcome)
+      }
+      expect(runs.map(run => run[index]?.shipmentId)).toEqual([shipmentId, shipmentId])
+    })
+    for (const order of orders) {
+      expect((await waitForStatus(order.id, OrderStatus.SHIPPED)).status).toBe(OrderStatus.SHIPPED)
+    }
+    // The audit lines are written after the answer
+    for (const shipmentId of ids) {
+      await waitForAuditEntries(owner, {
+        resourceId: shipmentId,
+        action: AuditAction.SHIPMENT_STATUS_SET_MANUALLY
+      })
+    }
+    // Time for a second effect to write, if there were one
+    await new Promise(resolve => setTimeout(resolve, 600))
+    for (const order of orders) expect(await issuesOf(order.id)).toHaveLength(1)
+    for (const shipmentId of ids) {
+      expect(
+        await owner.shipmentEvent.count({ where: { shipmentId, status: ShipmentStatus.PICKED_UP } })
+      ).toBe(1)
+      expect(
+        await owner.auditLog.count({
+          where: { resourceId: shipmentId, action: AuditAction.SHIPMENT_STATUS_SET_MANUALLY }
+        })
+      ).toBe(1)
+    }
   })
 
   it('keeps the others marked when the database refuses the change of one', async () => {

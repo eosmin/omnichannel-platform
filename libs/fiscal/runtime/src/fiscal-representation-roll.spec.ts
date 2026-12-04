@@ -307,6 +307,16 @@ describe('the picture of a document on a roll', () => {
     expect(splitWords(model).filter(split => split === word)).toEqual([])
   })
 
+  // A space that does not break holds two words together: they are one word to whoever draws them
+  it('takes words joined by a space that does not break as one', () => {
+    const joined = 'MODELOXYZ0123456789\u00a0ABCDEFGHIJKLMNOPQ99'
+    const boxes = textBoxes(
+      items([[...usual(1).slice(0, 3), 'Gorra', joined, '0.00', '0.00', '0.00', '22.60']])
+    )
+    const value = boxes.find(box => box.text === joined)
+    expect(value?.height).toBeLessThan(10)
+  })
+
   it('splits no name of a column on a narrower roll', () => {
     const columns = [
       'N°',

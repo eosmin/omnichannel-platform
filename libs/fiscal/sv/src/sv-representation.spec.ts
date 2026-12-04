@@ -248,13 +248,13 @@ describe('the representation of an accepted document', () => {
       const rep = representDocument(invoice())
       for (const heading of [
         'Documentos relacionados',
-        'Otros documentos asociados',
-        'Venta por cuenta de terceros'
+        'Documentos asociados',
+        'Ventas por cuenta de terceros'
       ]) {
         expect(section(rep, heading)?.rows).toEqual([{ label: heading, value: '-' }])
       }
       expect(representDocument(taxCredit())?.sections.map(one => one.heading)).not.toContain(
-        'Otros documentos asociados'
+        'Documentos asociados'
       )
     })
 
@@ -268,17 +268,17 @@ describe('the representation of an accepted document', () => {
           ]
         })
       )
-      expect(section(rep, 'Venta por cuenta de terceros')?.rows).toEqual([
-        { label: 'NIT (Tercero)', value: '06140101011011' },
-        { label: 'Nombre (Tercero)', value: 'Tercero Demo' }
+      expect(section(rep, 'Ventas por cuenta de terceros')?.rows).toEqual([
+        { label: 'NIT por cuenta de Terceros', value: '06140101011011' },
+        { label: 'Nombre del Tercero', value: 'Tercero Demo' }
       ])
-      expect(section(rep, 'Otros documentos asociados')?.rows).toEqual([
+      expect(section(rep, 'Documentos asociados')?.rows).toEqual([
         { label: 'Documento asociado 1', value: '1' },
-        { label: 'Identificación del documento 1', value: 'Guía' },
-        { label: 'Descripción del documento 1', value: 'ABC-1' },
+        { label: 'Identificación del documento asociado 1', value: 'Guía' },
+        { label: 'Descripción de documento asociado 1', value: 'ABC-1' },
         { label: 'Documento asociado 2', value: '2' },
-        { label: 'Identificación del documento 2', value: 'Orden' },
-        { label: 'Descripción del documento 2', value: '-' }
+        { label: 'Identificación del documento asociado 2', value: 'Orden' },
+        { label: 'Descripción de documento asociado 2', value: '-' }
       ])
     })
 
@@ -328,14 +328,14 @@ describe('the representation of an accepted document', () => {
       )
       expect(section(rep, 'Documentos relacionados')?.rows.map(row => row.value)).toContain('ABC-9')
       expect(section(rep, 'Documentos relacionados')?.rows).toHaveLength(3)
-      expect(section(rep, 'Venta por cuenta de terceros')?.rows).toEqual([
-        { label: 'NIT (Tercero)', value: '-' },
-        { label: 'Nombre (Tercero)', value: 'Tercero Demo' }
+      expect(section(rep, 'Ventas por cuenta de terceros')?.rows).toEqual([
+        { label: 'NIT por cuenta de Terceros', value: '-' },
+        { label: 'Nombre del Tercero', value: 'Tercero Demo' }
       ])
-      expect(section(rep, 'Otros documentos asociados')?.rows).toEqual([
+      expect(section(rep, 'Documentos asociados')?.rows).toEqual([
         { label: 'Documento asociado', value: '3' },
-        { label: 'Identificación del documento', value: '-' },
-        { label: 'Descripción del documento', value: '-' }
+        { label: 'Identificación del documento asociado', value: '-' },
+        { label: 'Descripción de documento asociado', value: '-' }
       ])
     })
 
