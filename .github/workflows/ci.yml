@@ -859,6 +859,10 @@ jobs:
               NEXT_PUBLIC_STORAGE_URL=https://files.example.com
               NEXT_PUBLIC_WIDGET_SCRIPT_URL=https://cdn.example.com/widget.js
               NEXT_PUBLIC_VAPID_PUBLIC_KEY=BPJNI2b9XNUaMZdiMw-lw1t8o9c5IKKEydv4knzKkzklkUoVSQUsoRa2VLL7zfUv1NFEL891XQZ1zv8YSckI_k8
+          # Migrations, role passwords and the scripts of the owner (Step 7.5): checked against an empty database
+          - app: ops
+            file: docker/ops.Dockerfile
+            build-args: ''
     # Only for the check that the image starts and answers
     services:
       postgres:
@@ -958,55 +962,14 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --prefer-offline
           pnpm db:migrate
+      # The same check the release runs (build-images.yml)
       - name: The ${{ matrix.app }} image starts and answers
-        if: matrix.app != 'web'
-        run: |
-          docker run -d --name service --network host --env-file .env.example \
-            -e NODE_ENV=production -e APP_ROLE=${{ matrix.app }} -e PORT=${{ matrix.port }} \
-            -e DATABASE_URL=postgresql://platform:ci_password@localhost:5432/platform_ci \
-            -e JWT_SECRET="$(openssl rand -hex 24)" \
-            -e CREDENTIALS_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
-            -e CONSENT_HASH_KEY="test-only-$(openssl rand -hex 24)" \
-            -e UNSUBSCRIBE_TOKEN_KEY="test-only-$(openssl rand -hex 24)" \
-            -e SELLER_INDEX_KEY="test-only-$(openssl rand -hex 24)" \
-            -e RESEND_API_KEY=re_ci_placeholder \
-            -e META_APP_SECRET="$(openssl rand -hex 16)" \
-            -e META_WEBHOOK_VERIFY_TOKEN="$(openssl rand -hex 16)" \
-            -e BULL_BOARD_ENABLED=true \
-            -e FRONTEND_URL=https://app.example.com \
-            -e WIDGET_SCRIPT_URL=https://cdn.example.com/widget.js \
-            -e TRUST_PROXY_HOPS=1 \
-            platform-${{ matrix.app }}:ci
-          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
-            http://localhost:${{ matrix.port }}/health/ready
-          # Bull Board needs files of node_modules that the image copies by hand: with the flag on,
-          # the api does not start without them, and it must answer 401 (not 404) without a token
-          if [ "${{ matrix.app }}" = "api" ]; then
-            status=$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:${{ matrix.port }}/admin/queues)
-            test "$status" = "401" || { echo "Bull Board answered $status, expected 401"; exit 1; }
-          fi
+        run: scripts/ci/smoke-image.sh ${{ matrix.app }} platform-${{ matrix.app }}:ci
       # The container is the only place the reason is written: a start that fails would otherwise show only that curl
       # could not connect
-      - name: The ${{ matrix.app }} container log
-        if: failure() && matrix.app != 'web'
-        run: docker logs service 2>&1 | tail -n 200 || true
-      # The web image needs no database: it must serve a page with the CSP its proxy builds
-      - name: The web image starts and answers
-        if: matrix.app == 'web'
-        run: |
-          docker run -d --name service --network host platform-web:ci
-          curl --fail --silent --show-error --retry 20 --retry-delay 1 --retry-connrefused \
-            --dump-header "$RUNNER_TEMP/headers.txt" --output /dev/null http://localhost:3000/login
-          grep --ignore-case --quiet "^content-security-policy:.*script-src[^;]*'nonce-" "$RUNNER_TEMP/headers.txt"
-          # The service worker of web push is built into the image at build time (the runtime image
-          # has no esbuild) and must reach the whole origin, with no session and no login redirect
-          curl --fail --silent --show-error --dump-header "$RUNNER_TEMP/sw-headers.txt" \
-            --output "$RUNNER_TEMP/sw.js" http://localhost:3000/serwist/sw.js
-          grep --ignore-case --quiet '^service-worker-allowed: /' "$RUNNER_TEMP/sw-headers.txt"
-          grep --quiet 'notificationclick' "$RUNNER_TEMP/sw.js"
       - name: Service log
-        if: failure()
-        run: docker logs service
+        if: failure() && matrix.app != 'ops'
+        run: docker logs service 2>&1 | tail -n 200 || true
       # The action caches the vulnerability database between runs
       - name: Scan the ${{ matrix.app }} image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

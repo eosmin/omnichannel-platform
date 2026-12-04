@@ -415,6 +415,8 @@ export default defineConfig([
       'scripts/db-role-env.ts',
       'scripts/bucket-env.ts',
       'scripts/queue-env.ts',
+      // The gate and publication of a release: Node runs it with no install, so it reads and checks its own variables
+      'scripts/lib/release.ts',
       'libs/core/database/testing/connection-urls.ts',
       'libs/core/database/testing/replica-database.ts',
       // The switch of the suites for Row-Level Security (TEST_RLS_ENFORCE), read where the other test variables are

@@ -489,7 +489,7 @@ export const envSchema = z
       ctx.issues.push({
         code: 'custom',
         message:
-          'a deployed environment must say how many proxies are in front of it: TRUST_PROXY_HOPS (1 on Railway, 0 if the api is reached directly)',
+          'a deployed environment must say how many proxies are in front of it: TRUST_PROXY_HOPS (the number of proxies that add to X-Forwarded-For, 0 if the api is reached directly)',
         path: ['TRUST_PROXY_HOPS'],
         input: env.TRUST_PROXY_HOPS
       })

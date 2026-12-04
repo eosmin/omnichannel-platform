@@ -18,3 +18,16 @@ docs
 !**/.env.example
 **/*.tsbuildinfo
 libs/core/database/generated
+# Keys and certificates never enter an image, not even in a stage of the build
+**/*.pem
+**/*.key
+**/*.crt
+**/*.cer
+**/*.der
+**/*.p12
+**/*.pfx
+**/*.p8
+**/*.jks
+**/id_rsa*
+**/id_ed25519*
+**/.npmrc

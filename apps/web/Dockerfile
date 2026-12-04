@@ -9,8 +9,9 @@
 # The VAPID key is optional: without it the interface never offers web push.
 
 # Same Node.js and the same Debian/Alpine split as docker/node-service.Dockerfile
-ARG BUILD_IMAGE=node:24.20.0-bookworm-slim
-ARG RUNTIME_IMAGE=node:24.20.0-alpine
+# Pinned by digest; `images-weekly` fails when the tag moves: change both places together
+ARG BUILD_IMAGE=node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
+ARG RUNTIME_IMAGE=node:24.20.0-alpine@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf
 
 FROM ${BUILD_IMAGE} AS build
 # Next.js inlines NEXT_PUBLIC_* into the bundle at build time, and the CSP built in proxy.ts reads

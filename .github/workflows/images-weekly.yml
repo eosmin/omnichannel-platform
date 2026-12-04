@@ -1,0 +1,70 @@
+name: images-weekly
+
+# Rebuilds every image from nothing, starts and scans it, so that a base or a download that went bad is seen in a week with no
+# pull request. It publishes nothing and moves no tag. Also the watch of the pinned base images: Dependabot does not read the
+# `ARG` that holds them.
+on:
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    uses: ./.github/workflows/build-images.yml
+    with:
+      export: false
+      web-build-args: |
+        NEXT_PUBLIC_API_URL=https://api.example.com
+        NEXT_PUBLIC_WS_URL=https://api.example.com
+        NEXT_PUBLIC_STORAGE_URL=https://files.example.com
+        NEXT_PUBLIC_WIDGET_SCRIPT_URL=https://cdn.example.com/widget.js
+
+  pinned-bases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Every pinned base is still what its tag names
+        run: |
+          set -o pipefail
+          stale=0
+          pins=$(sed -n 's/^ARG [A-Z_]*IMAGE=//p' docker/*.Dockerfile apps/web/Dockerfile | sort -u)
+          test -n "$pins"
+          for pin in $pins; do
+            tag=${pin%@*}
+            pinned=${pin#*@}
+            current=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+            test -n "$current"
+            echo "$tag pinned=$pinned current=$current"
+            if [ "$pinned" != "$current" ]; then
+              echo "::error::$tag moved: change its digest in every Dockerfile that names it"
+              stale=1
+            fi
+          done
+          exit "$stale"
+
+  alarm:
+    needs: [rebuild, pinned-bases]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue for the owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Weekly image rebuild failed'
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq 'length')
+          if [ "$open" = "0" ]; then
+            gh issue create --title "$title" --body "Read the run: $RUN_URL"
+          fi
