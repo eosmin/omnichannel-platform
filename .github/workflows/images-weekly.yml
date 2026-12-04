@@ -30,12 +30,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Every pinned base is still what its tag names
+      - name: Every pinned base and third party image is still what its tag names
         run: |
           set -o pipefail
           stale=0
-          pins=$(sed -n 's/^ARG [A-Z_]*IMAGE=//p' docker/*.Dockerfile apps/web/Dockerfile | sort -u)
-          test -n "$pins"
+          bases=$(sed -n 's/^ARG [A-Z_]*IMAGE=//p' docker/*.Dockerfile apps/web/Dockerfile)
+          services=$(sed -n 's/^ *image: \([^$ ]*@sha256:[0-9a-f]*\)$/\1/p' deploy/compose.yml)
+          test -n "$bases"
+          test -n "$services"
+          pins=$(printf '%s\n%s\n' "$bases" "$services" | sort -u)
           for pin in $pins; do
             tag=${pin%@*}
             pinned=${pin#*@}
@@ -43,7 +46,7 @@ jobs:
             test -n "$current"
             echo "$tag pinned=$pinned current=$current"
             if [ "$pinned" != "$current" ]; then
-              echo "::error::$tag moved: change its digest in every Dockerfile that names it"
+              echo "::error::$tag moved: change its digest in every file that names it"
               stale=1
             fi
           done

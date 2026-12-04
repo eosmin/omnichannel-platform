@@ -1,0 +1,35 @@
+# Only for scripts/ci/production-stack.sh, on top of deploy/compose.yml: a bucket of our own, no way out to the providers,
+# and the gateway of the runner standing in for the edge. Never used on a server.
+services:
+  caddy:
+    environment:
+      EDGE_PEER_RANGES: 172.16.0.0/12 192.168.0.0/16 10.0.0.0/8
+
+  api:
+    environment: &bucket
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_FORCE_PATH_STYLE: 'true'
+    depends_on:
+      seaweedfs: { condition: service_healthy }
+
+  worker:
+    environment: *bucket
+    depends_on:
+      seaweedfs: { condition: service_healthy }
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    networks: [data]
+    environment:
+      AWS_ACCESS_KEY_ID: ci_access_key
+      AWS_SECRET_ACCESS_KEY: ci_secret_key
+      S3_BUCKET: platform-ci
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8333/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+# No call of this check leaves the runner: the keys are made up
+networks:
+  egress: { internal: true }

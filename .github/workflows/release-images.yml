@@ -89,4 +89,5 @@ jobs:
           ARCHIVE_SHA256_WORKER: ${{ needs.build.outputs.worker }}
           ARCHIVE_SHA256_WEB: ${{ needs.build.outputs.web }}
           ARCHIVE_SHA256_OPS: ${{ needs.build.outputs.ops }}
+          ARCHIVE_SHA256_CADDY: ${{ needs.build.outputs.caddy }}
         run: node scripts/lib/release.ts publish

@@ -354,12 +354,14 @@ export default defineConfig([
   // the api, the worker and an app against their .env.example files, the root prisma.config.ts is
   // the re-export the Prisma CLI looks for, which loads it without the tsconfig aliases, and two scripts
   // read only the constants of connection-urls: the barrel of database-testing would load the generated
-  // Prisma client into a spec of `workspace`, which the unit-tests job runs without `prisma generate`
+  // Prisma client into a spec of `workspace`, which the unit-tests job runs without `prisma generate`. The spec of the
+  // production composition checks its templates of secrets against the same schemas the env validator reads
   {
     files: [
       'scripts/validate-env-example.ts',
       'scripts/lib/dev-services.ts',
       'scripts/lib/not-valid-constraints.ts',
+      'scripts/lib/production-compose.spec.ts',
       'prisma.config.ts'
     ],
     rules: { '@nx/enforce-module-boundaries': 'off' }

@@ -221,6 +221,7 @@ apps/web/
 | Dates | `date-fns@4.1.0`, `date-fns-tz@3.2.0` | `toZonedTime`/`fromZonedTime` (v3 API) |
 | PDF | `@react-pdf/renderer@4.3.0` | Scheduled reports, order print documents |
 | Meta Graph API | `v23.0` (`META_GRAPH_API_VERSION`) | REST version string, not a package — bump with Meta's deprecation calendar (each version lives ~2 years) |
+| Reverse proxy | `caddy:2.11.9-alpine` (`docker/caddy.Dockerfile`, Step 7.5-B) | The only door of the server; serves `widget.js` |
 
 ### 2.3 Data layer
 

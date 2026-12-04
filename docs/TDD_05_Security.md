@@ -287,7 +287,7 @@ Separate, stricter ingress rule for `/api/v1/auth/*` paths (5 rps).
 
 ### 3.3 Edge layer (Cloudflare)
 
-> **MVP v1.2 (owner, 2026-12-04):** Cloudflare is in front of the server (TLS in "Full (strict)" mode with an origin certificate on the reverse proxy; the server accepts web traffic from Cloudflare only). Which rules of this list the free plan allows is checked in Step 7.5-B, and `TRUST_PROXY_HOPS` counts both proxies.
+> **MVP v1.2 (owner, 2026-12-04):** Cloudflare is in front of the server (TLS in "Full (strict)" mode with an origin certificate on the reverse proxy; the server accepts web traffic from Cloudflare only). Checked in Step 7.5-B (developers.cloudflare.com/waf/rate-limiting-rules, 2026-12-04): the free plan allows **one** rate limiting rule, matching the path, counting by IP over 10 s, so of the three below only the one of the login paths (`/api/v1/auth/*`) is set (Step 7.5-C) and the other two are left to the application's own limits. `TRUST_PROXY_HOPS` is 2: it counts both proxies, each adding to `X-Forwarded-For`; the reverse proxy keeps that header only from Cloudflare's ranges and answers no other peer.
 
 ```
 Security → Rate Limiting Rules

@@ -24,6 +24,8 @@ on:
         value: ${{ jobs.image.outputs.web }}
       ops:
         value: ${{ jobs.image.outputs.ops }}
+      caddy:
+        value: ${{ jobs.image.outputs.caddy }}
 
 permissions:
   contents: read
@@ -42,6 +44,7 @@ jobs:
       worker: ${{ steps.save.outputs.worker }}
       web: ${{ steps.save.outputs.web }}
       ops: ${{ steps.save.outputs.ops }}
+      caddy: ${{ steps.save.outputs.caddy }}
     strategy:
       fail-fast: false
       matrix:
@@ -57,6 +60,9 @@ jobs:
             build-args: ${{ inputs.web-build-args }}
           - app: ops
             file: docker/ops.Dockerfile
+            build-args: ''
+          - app: caddy
+            file: docker/caddy.Dockerfile
             build-args: ''
     # Only for the check that the image starts and answers
     services:

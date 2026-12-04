@@ -2,7 +2,7 @@
 # Starts a built image and checks that it answers, in the mode it has where it is deployed. Used by `security-scan` (ci.yml)
 # and by `build-images.yml` (releases and the weekly rebuild), so the two cannot drift apart.
 #
-#   scripts/ci/smoke-image.sh <api|worker|web|ops> <image>
+#   scripts/ci/smoke-image.sh <api|worker|web|ops|caddy> <image>
 #
 # It needs, on the host network: Postgres (platform / ci_password / platform_ci), and for api and worker Redis and the object
 # storage of .env.example. The api needs the database migrated first.
@@ -89,6 +89,28 @@ case "$app" in
     if run_ops no-such-command 2> /dev/null; then echo 'an unknown command was accepted'; exit 1; fi
     # On a line of its own: a failure inside `test "$(...)"` would pass as an empty user
     user=$(docker run --rm --entrypoint id "$image" -u)
+    [[ "$user" =~ ^[1-9][0-9]*$ ]] || { echo "the image runs as user '$user'"; exit 1; }
+    ;;
+  caddy)
+    # With a certificate made here, the proxy must start without privileges or capabilities, answer its health check and serve
+    # the widget script. The whole composition is checked by scripts/ci/production-stack.sh
+    tls=$(mktemp -d)
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN=cdn.example.com' \
+      -addext 'subjectAltName=DNS:cdn.example.com' -keyout "$tls/origin.key" -out "$tls/origin.pem" 2> /dev/null
+    chmod 755 "$tls"
+    chmod 644 "$tls/origin.key" "$tls/origin.pem"
+    # The peer of a published port is the gateway of the bridge of Docker
+    docker run -d --name service --publish 127.0.0.1:443:443 \
+      --cap-drop ALL --security-opt no-new-privileges:true --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+      -e API_DOMAIN=api.example.com -e APP_DOMAIN=app.example.com -e CDN_DOMAIN=cdn.example.com \
+      -e EDGE_PEER_RANGES=172.16.0.0/12 \
+      -v "$tls:/etc/caddy/tls:ro" "$image"
+    script=$(mktemp)
+    wait_for --retry-all-errors --cacert "$tls/origin.pem" --resolve cdn.example.com:443:127.0.0.1 \
+      --output "$script" https://cdn.example.com/widget.js
+    test -s "$script"
+    docker exec service wget -qO /dev/null http://127.0.0.1:2020/
+    user=$(docker exec service id -u)
     [[ "$user" =~ ^[1-9][0-9]*$ ]] || { echo "the image runs as user '$user'"; exit 1; }
     ;;
   *)
