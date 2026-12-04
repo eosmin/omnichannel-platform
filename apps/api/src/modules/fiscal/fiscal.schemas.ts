@@ -6,6 +6,8 @@ import {
   FiscalEvidenceKind,
   fiscalIdSchema,
   fiscalReceiverPatchSchema,
+  fiscalTicketBatchSchema,
+  type FiscalTicketBatchBody,
   fiscalDeliveryQuerySchema,
   handOverFiscalDeliverySchema,
   type IssueExcludedSubjectInvoiceBody,
@@ -40,6 +42,8 @@ export type VoidDocumentBody = VoidFiscalDocumentBody
 
 export const deliveryQuerySchema = fiscalDeliveryQuerySchema
 export type DeliveryQuery = FiscalDeliveryQuery
+export const ticketBatchSchema = fiscalTicketBatchSchema
+export type TicketBatchBody = FiscalTicketBatchBody
 export const handOverSchema = handOverFiscalDeliverySchema
 export type HandOverBody = HandOverFiscalDeliveryBody
 

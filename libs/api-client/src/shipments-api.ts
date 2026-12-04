@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { ApiRoutes } from '@platform/core/api'
-import { PaginationLimits, ReadyBulkOutcomes } from '@platform/core/domain'
+import { FiscalTicketOutcomes, PaginationLimits, ReadyBulkOutcomes } from '@platform/core/domain'
 
 import type { ApiClient } from './api-client'
 
@@ -181,4 +181,36 @@ export function markShipmentsReady(
     schema: readyBulkSchema,
     storeId
   })
+}
+
+const ticketBatchSchema = z.object({
+  data: z.object({
+    pdf: z.base64().nullable(),
+    pageCount: z.number().int().nonnegative(),
+    results: z.array(
+      z.object({
+        shipmentId: z.string(),
+        orderNumber: z.string().nullable(),
+        outcome: z.enum(FiscalTicketOutcomes),
+        documentId: z.string().nullable()
+      })
+    )
+  })
+})
+export type TicketBatchView = z.output<typeof ticketBatchSchema>['data']
+export type TicketResultView = TicketBatchView['results'][number]
+
+// The tickets of many parcels in one file to print: the api makes it for this answer and keeps it nowhere
+export async function fetchTicketBatch(
+  client: ApiClient,
+  storeId: string,
+  shipmentIds: readonly string[]
+): Promise<TicketBatchView> {
+  const answer = await client.request(ApiRoutes.fiscal.documents.ticketBatch, {
+    method: 'POST',
+    body: { shipmentIds },
+    schema: ticketBatchSchema,
+    storeId
+  })
+  return answer.data
 }

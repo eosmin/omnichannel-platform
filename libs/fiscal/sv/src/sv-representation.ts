@@ -269,8 +269,8 @@ function otherDocuments(value: unknown): FiscalRepresentationSection {
       const suffix = documents.length > 1 ? ` ${index + 1}` : ''
       return [
         ['Documento asociado', text(doc['codDocAsociado'])],
-        ['Identificación del documento', text(doc['descDocumento'])],
-        ['Descripción del documento', text(doc['detalleDocumento'])]
+        ['Identificación del documento asociado', text(doc['descDocumento'])],
+        ['Descripción de documento asociado', text(doc['detalleDocumento'])]
       ].map(([label, shown]) => ({
         label: `${label}${suffix}`,
         value: shown ?? SvRepresentation.EMPTY
@@ -284,8 +284,8 @@ function thirdPartySale(value: unknown): FiscalRepresentationSection {
   return {
     heading: SvRepresentation.THIRD_PARTY_SALE,
     rows: [
-      { label: 'NIT (Tercero)', value: text(value['nit']) ?? SvRepresentation.EMPTY },
-      { label: 'Nombre (Tercero)', value: text(value['nombre']) ?? SvRepresentation.EMPTY }
+      { label: 'NIT por cuenta de Terceros', value: text(value['nit']) ?? SvRepresentation.EMPTY },
+      { label: 'Nombre del Tercero', value: text(value['nombre']) ?? SvRepresentation.EMPTY }
     ]
   }
 }

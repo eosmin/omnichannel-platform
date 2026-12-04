@@ -6316,8 +6316,8 @@
     },
     "ready": {
       "selectShipment": "Seleccionar el envío {guide}",
-      "selectAll": "Seleccionar todos los envíos que se pueden marcar como recogidos",
-      "limit": "Se marcan como máximo {count} a la vez.",
+      "selectAll": "Seleccionar todos los envíos de la lista que admiten una acción",
+      "limit": "Se seleccionan como máximo {count} a la vez.",
       "action": "Marcar como recogidos ({count})",
       "title": "Marcar {count, plural, one {# envío} other {# envíos}} como recogidos",
       "description": "Hace lo mismo que marcar cada uno a mano: su pedido queda como enviado, el inventario sale de la bodega y el cliente puede recibir el mensaje de envío, si la tienda lo envía. Si la tienda hace el documento de venta al despachar, se hace ahora. No se puede deshacer desde aquí.",
@@ -6333,6 +6333,33 @@
         "not_eligible": "su estado no lo permite",
         "not_found": "no se encontró",
         "failed": "no se pudo marcar, inténtalo de nuevo"
+      }
+    },
+    "tickets": {
+      "action": "Imprimir tickets ({count})",
+      "title": "Imprimir los tickets de {count, plural, one {# envío} other {# envíos}}",
+      "description": "Se junta en un solo PDF el ticket del documento de venta aceptado de cada pedido, tal como quedó archivado. Imprimirlo no entrega el documento al cliente: la entrega electrónica sigue pendiente si no se ha hecho.",
+      "confirm": "Preparar el PDF",
+      "back": "Volver",
+      "close": "Cerrar",
+      "download": "Descargar el PDF",
+      "fileName": "tickets.pdf",
+      "included": "Tickets en el archivo: {count}",
+      "leftOut": "Sin ticket en el archivo: {count}",
+      "leftOutLine": "{guide}: {reason}",
+      "outcome": {
+        "same_ticket": "es del mismo pedido que otro envío de la lista: hay un solo ticket y este paquete va sin papel",
+        "not_found": "no se encontró",
+        "not_outbound": "es una devolución",
+        "guide_not_active": "su guía no está activa",
+        "order_not_followed": "el paquete salió pero su pedido no quedó como enviado, revisa el pedido",
+        "no_document": "su pedido no tiene documento de venta",
+        "not_accepted": "su documento de venta no está aceptado",
+        "being_replaced": "su documento tiene una corrección en curso, imprímelo cuando quede aceptada",
+        "being_voided": "su documento tiene una invalidación en curso",
+        "file_unavailable": "su archivo todavía no está disponible, inténtalo de nuevo en un momento",
+        "not_a_ticket": "su documento está archivado en tamaño de hoja, descárgalo desde el documento fiscal",
+        "batch_full": "no cupo en este archivo, pídelo aparte"
       }
     },
     "detail": {

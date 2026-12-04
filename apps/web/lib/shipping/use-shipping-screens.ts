@@ -42,7 +42,9 @@ import {
   type ShipmentListFilter,
   type ShipmentRowPageView,
   type ShipmentRowView,
-  type ReadyBulkView
+  type ReadyBulkView,
+  fetchTicketBatch,
+  type TicketBatchView
 } from '@platform/api-client'
 
 import { apiClient } from '../api'
@@ -135,6 +137,16 @@ export function useMarkShipmentsReady(
       void queryClient.invalidateQueries({ queryKey: QueryKeys.shipments.all(storeId) })
       void queryClient.invalidateQueries({ queryKey: QueryKeys.pickups.all(storeId) })
     }
+  })
+}
+
+// Nothing changes in the store: nothing to read again. The file holds the receivers' data, so the answer leaves the cache with the dialog.
+export function useTicketBatch(
+  storeId: string
+): UseMutationResult<TicketBatchView, Error, readonly string[]> {
+  return useMutation({
+    mutationFn: ids => fetchTicketBatch(apiClient, storeId, ids),
+    gcTime: 0
   })
 }
 

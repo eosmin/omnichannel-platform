@@ -169,6 +169,46 @@ export const FiscalIndexNames = {
   LIVE_REMISSION_OF_SHIPMENT: 'uq_fiscal_documents_live_remission_of_shipment'
 } as const
 
+// One file with the tickets of many parcels: what is asked at once and what is read into memory
+export const FiscalTicketBatchLimits = {
+  MAX_SHIPMENTS: 100,
+  // A ticket of the most items a representation takes is far below this
+  MAX_FILE_BYTES: 2 * 1024 * 1024,
+  MAX_TOTAL_BYTES: 32 * 1024 * 1024,
+  // No file is read after this long into a request: what is left is asked again
+  MAX_DURATION_MS: 60_000,
+  // A page up to this wide is of a roll of paper (120 mm, the widest of the receipt printers); a wider one is a sheet
+  MAX_ROLL_WIDTH_PT: (120 * 72) / 25.4
+} as const
+
+// What became of each shipment asked in a batch of tickets: every one is answered, none is left out in silence
+export const FiscalTicketOutcomes = {
+  INCLUDED: 'included',
+  // Another shipment asked is of the same order: its one ticket is in the file once, and this parcel has no paper of its own
+  SAME_TICKET: 'same_ticket',
+  NOT_FOUND: 'not_found',
+  // The guide of a return: nothing goes inside it
+  NOT_OUTBOUND: 'not_outbound',
+  // The guide is neither ready nor on its way: there is no package to put a ticket in
+  GUIDE_NOT_ACTIVE: 'guide_not_active',
+  // The package left and its order did not follow, so no document was ever asked for
+  ORDER_NOT_FOLLOWED: 'order_not_followed',
+  NO_DOCUMENT: 'no_document',
+  // The order has a document, and the authority has not accepted it (or it was voided)
+  NOT_ACCEPTED: 'not_accepted',
+  // Accepted, with a document made to take its place that is still on its way
+  BEING_REPLACED: 'being_replaced',
+  // Accepted, with an invalidation that holds it and whose answer is not known
+  BEING_VOIDED: 'being_voided',
+  // The file is not there yet, is waiting for its scan or cannot be read: asked again later
+  FILE_UNAVAILABLE: 'file_unavailable',
+  // The file is on a sheet: a type that is not drawn for a roll, or one made before it was
+  NOT_A_TICKET: 'not_a_ticket',
+  // The file of the batch is full: asked in a batch of its own
+  BATCH_FULL: 'batch_full'
+} as const
+export type FiscalTicketOutcome = (typeof FiscalTicketOutcomes)[keyof typeof FiscalTicketOutcomes]
+
 export const FiscalLimits = {
   // The remission notes of an order a sale document is offered to name (the provider names the few its authority takes): a bound for the read,
   // above the most guides an order has

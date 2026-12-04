@@ -326,6 +326,8 @@ export const ApiRoutes = {
     },
     documents: {
       list: '/fiscal/documents',
+      // One file with the tickets of the documents of many shipments
+      ticketBatch: '/fiscal/documents/ticket-batch',
       byId: (id: string) => `/fiscal/documents/${id}`,
       // PATCH the receiver of a document that is queued or rejected: a person fixes the data the authority refused
       receiver: (id: string) => `/fiscal/documents/${id}/receiver`,

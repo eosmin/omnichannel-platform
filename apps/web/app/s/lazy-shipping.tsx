@@ -26,3 +26,11 @@ export const LazyReadyBulkDialog = dynamic(
     import('../../components/shipping/ready-bulk-dialog').then(module => module.ReadyBulkDialog),
   { ssr: false }
 )
+
+export const LazyTicketBatchDialog = dynamic(
+  () =>
+    import('../../components/shipping/ticket-batch-dialog').then(
+      module => module.TicketBatchDialog
+    ),
+  { ssr: false }
+)

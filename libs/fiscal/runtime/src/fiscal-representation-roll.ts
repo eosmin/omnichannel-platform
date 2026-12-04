@@ -43,6 +43,9 @@ const MAX_PAGE_PT = 14_400
 // A roll narrower than the code and its margins would cut the code
 const MIN_WIDTH_PT = QR_SIZE_PT + MARGIN_PT * 2
 
+// Where a line may be broken: a space that does not break (U+00A0) holds its two words as one
+const BREAK = /[ \t\r\n]+/u
+
 type Align = 'left' | 'center' | 'right'
 
 interface Box {
@@ -197,7 +200,7 @@ class Planner {
 
   // Whether every word of a text fits whole in the width given
   private holds(text: string, bold: boolean, width: number): boolean {
-    return text.split(/\s+/u).every(word => this.measured(word, bold) <= width)
+    return text.split(BREAK).every(word => this.measured(word, bold) <= width)
   }
 
   // A name and its value across the roll. A value of several words wraps beside a short name; anything else that does not fit beside its
@@ -210,7 +213,7 @@ class Planner {
     const room = this.content - label - SPACE_PT
     if (
       label <= this.content * LABEL_SHARE &&
-      /\s/u.test(row.value.trim()) &&
+      BREAK.test(row.value.trim()) &&
       this.holds(row.value.trim(), false, room)
     ) {
       return [

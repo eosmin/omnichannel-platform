@@ -10,6 +10,7 @@ import {
 import {
   cancelShipment,
   checkShipmentWithCarrier,
+  fetchTicketBatch,
   fetchShipment,
   fetchShipmentList,
   markShipmentsReady,
@@ -174,6 +175,21 @@ describe('ready for delivery in bulk', () => {
     expect(await markShipmentsReady(client, 's1', ['sh1'])).toEqual({ results })
     const { url, init, headers } = callOf(fetchImpl)
     expect(url).toContain('/shipments/ready-bulk')
+    expect(init.method).toBe('POST')
+    expect(bodyOf(init)).toEqual({ shipmentIds: ['sh1'] })
+    expect(headers.get('X-Store-Id')).toBe('s1')
+  })
+
+  it('asks for the tickets of the ids through the store, and takes the file out of its envelope', async () => {
+    const data = {
+      pdf: null,
+      pageCount: 0,
+      results: [{ shipmentId: 'sh1', orderNumber: null, outcome: 'not_found', documentId: null }]
+    }
+    const { client, fetchImpl } = setup(json(200, { data }))
+    expect(await fetchTicketBatch(client, 's1', ['sh1'])).toEqual(data)
+    const { url, init, headers } = callOf(fetchImpl)
+    expect(url).toContain('/fiscal/documents/ticket-batch')
     expect(init.method).toBe('POST')
     expect(bodyOf(init)).toEqual({ shipmentIds: ['sh1'] })
     expect(headers.get('X-Store-Id')).toBe('s1')

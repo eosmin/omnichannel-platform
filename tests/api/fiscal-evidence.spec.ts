@@ -1,9 +1,12 @@
 import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
+import { Redis } from 'ioredis'
+import { PDFDocument } from 'pdf-lib'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
-import { Permissions } from '@platform/core/auth'
+import { Permissions, UserRateLimits, userRateLimitThrottler } from '@platform/core/auth'
+import { CacheKeys } from '@platform/core/cache'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
@@ -13,9 +16,11 @@ import {
   FiscalEvidenceKind,
   FiscalIssueOn,
   FiscalRejectionReasons,
+  FiscalTicketOutcomes,
   MediaStatus,
   OrderReturnStatus,
-  OrderStatus
+  OrderStatus,
+  ShipmentStatus
 } from '@platform/core/domain'
 import { ErrorCodes } from '@platform/core/errors'
 import { Events, type FiscalDocumentStuckPayload } from '@platform/core/events'
@@ -25,7 +30,8 @@ import { StorageService } from '@platform/core/storage-module'
 import { FiscalDocumentsService, FiscalProviderRegistry } from '@platform/fiscal/runtime'
 import { SIMULATOR_PROVIDER_ID, SimulatorRules } from '@platform/fiscal/simulator'
 
-import { createOrder } from '../builders'
+import { REDIS_URL } from '../../libs/core/redis/src/testing/test-env'
+import { createOrder, createShipment } from '../builders'
 import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
 import { waitForAuditEntries } from '../helpers/audit'
@@ -145,6 +151,157 @@ describe('The evidence and the second thoughts of the fiscal documents (Step 4B.
     })
   const evidenceUrl = (documentId: string, kind: string) =>
     asAdminA().get(ApiRoutes.fiscal.documents.evidence(documentId, kind))
+
+  // The tickets of the parcels of a selection of shipments in one file (Step 4.14)
+  describe('the tickets of many shipments in one file', () => {
+    const ROLL_MM = 80
+    const ROLL_POINTS = 227
+
+    // The simulator draws nothing: for these cases it is given a picture, on a roll or on a sheet
+    async function drawing<T>(roll: boolean, work: () => Promise<T>): Promise<T> {
+      const provider = app.get(FiscalProviderRegistry).find(SIMULATOR_PROVIDER_ID)
+      if (provider === undefined) throw new Error('the simulator is not registered')
+      provider.represent = () => ({
+        ...(roll ? { roll: { widthMm: ROLL_MM } } : {}),
+        title: 'Ticket',
+        name: 'ticket',
+        notices: [],
+        sections: [],
+        table: null,
+        totals: [{ label: 'Total', value: '28.25' }],
+        footnotes: [],
+        qrUrl: null,
+        file: null
+      })
+      try {
+        return await work()
+      } finally {
+        delete provider.represent
+      }
+    }
+
+    async function parcel(options: { taxId?: string; accept?: boolean }) {
+      const order = await sale(options)
+      const shipment = await createShipment(owner, {
+        storeId: ctx.storeA.id,
+        orderId: order.id,
+        status: ShipmentStatus.DELIVERED
+      })
+      return { ...order, shipmentId: shipment.id }
+    }
+
+    const ticketsOf = (shipmentIds: string[]) =>
+      asAdminA().post(ApiRoutes.fiscal.documents.ticketBatch).send({ shipmentIds })
+    const clean = (documentId: string) =>
+      owner.media.updateMany({
+        where: { fiscalDocumentId: documentId },
+        data: { status: MediaStatus.CLEAN, scannedAt: new Date() }
+      })
+    interface Batch {
+      data: {
+        pdf: string | null
+        pageCount: number
+        results: { shipmentId: string; outcome: string; documentId: string | null }[]
+      }
+    }
+
+    it('joins the clean pictures of the accepted documents, lists the others and audits each one joined', async () => {
+      await drawing(true, async () => {
+        const first = await parcel({ taxId: RECEIVER_TAX_ID, accept: true })
+        const second = await parcel({ taxId: RECEIVER_TAX_ID, accept: true })
+        const waiting = await parcel({ taxId: RECEIVER_TAX_ID })
+        const ids = [first.shipmentId, waiting.shipmentId, second.shipmentId]
+
+        // Not served before the scan found them clean
+        const early = (await ticketsOf(ids)).body as Batch
+        expect(early.data.pdf).toBeNull()
+        expect(early.data.results.map(result => result.outcome)).toEqual([
+          FiscalTicketOutcomes.FILE_UNAVAILABLE,
+          FiscalTicketOutcomes.NOT_ACCEPTED,
+          FiscalTicketOutcomes.FILE_UNAVAILABLE
+        ])
+
+        await clean(first.documentId)
+        await clean(second.documentId)
+        const answer = await ticketsOf(ids)
+        expect(answer.status).toBe(OK)
+        expect(answer.headers['cache-control']).toContain('no-store')
+        const { data } = answer.body as Batch
+        expect(data.results.map(result => [result.outcome, result.documentId])).toEqual([
+          [FiscalTicketOutcomes.INCLUDED, first.documentId],
+          [FiscalTicketOutcomes.NOT_ACCEPTED, null],
+          [FiscalTicketOutcomes.INCLUDED, second.documentId]
+        ])
+        const file = await PDFDocument.load(Buffer.from(data.pdf ?? '', 'base64'))
+        expect(file.getPages().map(page => Math.round(page.getWidth()))).toEqual([
+          ROLL_POINTS,
+          ROLL_POINTS
+        ])
+        const audited = await waitForAuditEntries(
+          owner,
+          { action: AuditAction.FISCAL_TICKET_BATCHED, userId: ctx.adminA.id },
+          2
+        )
+        expect(audited.map(entry => entry.resourceId).sort()).toEqual(
+          [first.documentId, second.documentId].sort()
+        )
+      })
+    })
+
+    it('answers 429 once the person spent the budget of batches', async () => {
+      const key = CacheKeys.rateLimit(
+        userRateLimitThrottler(UserRateLimits.TICKET_BATCH),
+        ctx.adminA.id
+      )
+      const redis = new Redis(REDIS_URL)
+      try {
+        await redis.set(key, String(UserRateLimits.TICKET_BATCH.limit), 'EX', 60)
+        expect((await ticketsOf(['00000000-0000-4000-8000-000000000001'])).status).toBe(429)
+      } finally {
+        await redis.del(key)
+        redis.disconnect()
+      }
+    })
+
+    it('does not put a sheet among the tickets', async () => {
+      await drawing(false, async () => {
+        const sheet = await parcel({ taxId: RECEIVER_TAX_ID, accept: true })
+        await clean(sheet.documentId)
+        const { data } = (await ticketsOf([sheet.shipmentId])).body as Batch
+        expect(data.pdf).toBeNull()
+        expect(data.results[0]?.outcome).toBe(FiscalTicketOutcomes.NOT_A_TICKET)
+      })
+    })
+
+    it('asks for both permissions and a list of ids, and knows nothing of another organization', async () => {
+      const made = await parcel({ taxId: RECEIVER_TAX_ID, accept: true })
+      for (const [name, permission] of [
+        ['only-shipping', Permissions.SHIPPING_VIEW],
+        ['only-fiscal', Permissions.FISCAL_VIEW]
+      ] as const) {
+        const actor = await actorWithPermissions(owner, app, {
+          prefix,
+          name,
+          organizationId: ctx.orgA.id,
+          storeId: ctx.storeA.id,
+          permissions: [permission]
+        })
+        const refused = await api(app, actor, ctx.storeA)
+          .post(ApiRoutes.fiscal.documents.ticketBatch)
+          .send({ shipmentIds: [made.shipmentId] })
+        expect(refused.status).toBe(FORBIDDEN)
+      }
+      expect((await ticketsOf([])).status).toBe(BAD_REQUEST)
+      expect((await ticketsOf([made.shipmentId, made.shipmentId])).status).toBe(BAD_REQUEST)
+      const other = (
+        await api(app, ctx.adminB, ctx.storeB)
+          .post(ApiRoutes.fiscal.documents.ticketBatch)
+          .send({ shipmentIds: [made.shipmentId] })
+      ).body as Batch
+      expect(other.data.results[0]?.outcome).toBe(FiscalTicketOutcomes.NOT_FOUND)
+      expect(other.data.pdf).toBeNull()
+    })
+  })
 
   describe('the evidence of a document', () => {
     it('keeps the document and the answer of the authority as files of the store, pending their scan, which is queued', async () => {

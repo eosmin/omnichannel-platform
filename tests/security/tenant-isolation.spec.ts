@@ -58,6 +58,7 @@ import {
   RemittanceStatus,
   RoutingActionTypes,
   PickupStatus,
+  FiscalTicketOutcomes,
   ReadyBulkOutcomes,
   ShipmentStatus,
   ShippingPlugin,
@@ -8353,6 +8354,32 @@ describe('Tenant isolation', () => {
       })
       const row = await owner.shipment.findUniqueOrThrow({ where: { id: built.id } })
       expect(row.status).toBe(ShipmentStatus.LABEL_CREATED)
+    })
+  })
+
+  // The ids travel in the body, so the cases by resource do not reach this route either
+  describe('the tickets of many shipments in one file', () => {
+    it('knows no shipment of another store or organization, and answers as for one that does not exist', async () => {
+      const ofB = await createShipment(owner, { storeId: ctx.storeB.id })
+      const ofSibling = await createShipment(owner, { storeId: ctx.storeA2.id })
+      const missing = randomUUID()
+      const shipmentIds = [ofB.id, ofSibling.id, missing]
+      const answer = await api(app, ctx.adminA, ctx.storeA)
+        .post(ApiRoutes.fiscal.documents.ticketBatch)
+        .send({ shipmentIds })
+      expect(answer.status).toBe(200)
+      expect(answer.body).toEqual({
+        data: {
+          pdf: null,
+          pageCount: 0,
+          results: shipmentIds.map(shipmentId => ({
+            shipmentId,
+            orderNumber: null,
+            outcome: FiscalTicketOutcomes.NOT_FOUND,
+            documentId: null
+          }))
+        }
+      })
     })
   })
 

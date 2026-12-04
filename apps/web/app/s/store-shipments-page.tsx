@@ -21,15 +21,18 @@ import { dayRangeToMoments } from '../../lib/shipping/day-range'
 import {
   areAllTicked,
   canBeMarkedReady,
-  MAX_READY,
-  readySelectionOf,
+  canBeTicked,
+  canHaveTicket,
+  MAX_TICKED,
+  tickedRowsOf,
   ticksAfter,
+  ticksAfterPrint,
   toggleAllTicked,
   toggleTicked
 } from '../../lib/shipping/ready-selection'
 import { useConnectionViews, useShipmentList } from '../../lib/shipping/use-shipping-screens'
 
-import { LazyReadyBulkDialog, LazyShipmentDetail } from './lazy-shipping'
+import { LazyReadyBulkDialog, LazyShipmentDetail, LazyTicketBatchDialog } from './lazy-shipping'
 
 const ALL = ''
 const NONE: readonly never[] = []
@@ -38,6 +41,7 @@ function Row({
   shipment,
   onOpen,
   isSelectable,
+  isTickable,
   isTicked,
   isTickDisabled,
   onTick
@@ -46,6 +50,7 @@ function Row({
   onOpen: () => void
   // Whether the list has the column of ticks at all
   isSelectable: boolean
+  isTickable: boolean
   isTicked: boolean
   isTickDisabled: boolean
   onTick: () => void
@@ -59,7 +64,7 @@ function Row({
     <tr className="border-b align-top">
       {isSelectable ? (
         <td className="py-2 pr-3">
-          {canBeMarkedReady(shipment) ? (
+          {isTickable ? (
             <input
               type="checkbox"
               className={CHECKBOX_CLASS}
@@ -123,7 +128,9 @@ export function StoreShipmentsPage(): ReactElement {
   const [openId, setOpenId] = useState<string | null>(null)
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set<string>())
   const [asked, setAsked] = useState<readonly ShipmentRowView[] | null>(null)
+  const [printing, setPrinting] = useState<readonly ShipmentRowView[] | null>(null)
   const tReady = useTranslations('shipments.ready')
+  const tTickets = useTranslations('shipments.tickets')
   const canManage = can(ClientPermissions.SHIPPING_MANAGE)
   const heading = useRef<HTMLHeadingElement>(null)
   const connections = useConnectionViews(storeId, canView)
@@ -143,8 +150,14 @@ export function StoreShipmentsPage(): ReactElement {
   const capabilitiesOf = (id: string): readonly string[] | null =>
     connections.find(connection => connection.id === id)?.capabilities ?? null
 
-  const selection = readySelectionOf(ticked, rows)
-  const isSelectable = canManage && rows.some(canBeMarkedReady)
+  const rights = {
+    mark: canManage,
+    print: canView && can(ClientPermissions.FISCAL_VIEW)
+  }
+  const selection = tickedRowsOf(ticked, rows, rights)
+  const toMark = rights.mark ? selection.filter(canBeMarkedReady) : []
+  const toPrint = rights.print ? selection.filter(canHaveTicket) : []
+  const isSelectable = rows.some(row => canBeTicked(row, rights))
 
   if (!canView) return <PermissionDenied permission={ClientPermissions.SHIPPING_VIEW} />
   return (
@@ -235,19 +248,32 @@ export function StoreShipmentsPage(): ReactElement {
       {list.isSuccess && rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">{isFiltered ? t('noMatches') : t('empty')}</p>
       ) : null}
-      {selection.length >= MAX_READY ? (
-        <p className="text-muted-foreground text-sm">{tReady('limit', { count: MAX_READY })}</p>
+      {selection.length >= MAX_TICKED ? (
+        <p className="text-muted-foreground text-sm">{tReady('limit', { count: MAX_TICKED })}</p>
       ) : null}
       {selection.length === 0 ? null : (
-        <Button
-          size="sm"
-          className="self-start"
-          // The rows on screen are those of the filter before this one until its answer arrives
-          disabled={list.isPlaceholderData}
-          onClick={() => setAsked(selection)}
-        >
-          {tReady('action', { count: selection.length })}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {toMark.length === 0 ? null : (
+            <Button
+              size="sm"
+              // The rows on screen are those of the filter before this one until its answer arrives
+              disabled={list.isPlaceholderData}
+              onClick={() => setAsked(toMark)}
+            >
+              {tReady('action', { count: toMark.length })}
+            </Button>
+          )}
+          {toPrint.length === 0 ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={list.isPlaceholderData}
+              onClick={() => setPrinting(toPrint)}
+            >
+              {tTickets('action', { count: toPrint.length })}
+            </Button>
+          )}
+        </div>
       )}
       {rows.length === 0 ? null : (
         <div
@@ -262,9 +288,9 @@ export function StoreShipmentsPage(): ReactElement {
                     <input
                       type="checkbox"
                       className={CHECKBOX_CLASS}
-                      checked={areAllTicked(ticked, rows)}
+                      checked={areAllTicked(ticked, rows, rights)}
                       disabled={list.isPlaceholderData}
-                      onChange={() => setTicked(current => toggleAllTicked(current, rows))}
+                      onChange={() => setTicked(current => toggleAllTicked(current, rows, rights))}
                       aria-label={tReady('selectAll')}
                     />
                   </th>
@@ -286,12 +312,15 @@ export function StoreShipmentsPage(): ReactElement {
                   shipment={shipment}
                   onOpen={() => setOpenId(shipment.id)}
                   isSelectable={isSelectable}
+                  isTickable={canBeTicked(shipment, rights)}
                   isTicked={ticked.has(shipment.id)}
                   isTickDisabled={
                     list.isPlaceholderData ||
-                    (selection.length >= MAX_READY && !ticked.has(shipment.id))
+                    (selection.length >= MAX_TICKED && !ticked.has(shipment.id))
                   }
-                  onTick={() => setTicked(current => toggleTicked(current, shipment.id, rows))}
+                  onTick={() =>
+                    setTicked(current => toggleTicked(current, shipment.id, rows, rights))
+                  }
                 />
               ))}
             </tbody>
@@ -319,6 +348,16 @@ export function StoreShipmentsPage(): ReactElement {
             setTicked(ticksAfter(results))
           }}
           onFocusAfterRun={() => heading.current?.focus()}
+        />
+      )}
+      {printing === null ? null : (
+        <LazyTicketBatchDialog
+          storeId={storeId}
+          shipments={printing}
+          onClose={results => {
+            setPrinting(null)
+            setTicked(current => ticksAfterPrint(current, results))
+          }}
         />
       )}
       {openId === null ? null : (

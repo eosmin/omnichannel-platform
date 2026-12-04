@@ -13,11 +13,16 @@ import {
 import { PinoLogger } from 'nestjs-pino'
 
 import { ApiRoutes } from '@platform/core/api'
-import { type AuthenticatedUser, type Permission, Permissions } from '@platform/core/auth'
+import {
+  type AuthenticatedUser,
+  type Permission,
+  Permissions,
+  UserRateLimits
+} from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import type { FiscalEvidenceKind } from '@platform/core/domain'
 import { errorName, HttpStatusCodes } from '@platform/core/errors'
-import { NoStore, ZodValidationPipe } from '@platform/core/http'
+import { NoStore, UserRateLimit, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 import type { MediaUrls } from '@platform/core/storage'
 import {
@@ -47,6 +52,7 @@ import { type FiscalDeliveryView, FiscalHandDeliveryService } from './fiscal-han
 import { FiscalReachService } from './fiscal-reach.service'
 import { assertRectifier } from './fiscal-rectifier'
 import { FiscalSubmissionQueue } from './fiscal-submission.queue'
+import { type FiscalTicketBatchView, FiscalTicketBatchService } from './fiscal-ticket-batch.service'
 import {
   type ConfirmIssuerChangeBody,
   confirmIssuerChangeSchema,
@@ -62,6 +68,8 @@ import {
   putIssuerSchema,
   type ReconciliationQuery,
   reconciliationQuerySchema,
+  type TicketBatchBody,
+  ticketBatchSchema,
   type IssuePurchaseInvoiceBody,
   issuePurchaseInvoiceSchema,
   type ReceiverPatchBody,
@@ -87,6 +95,7 @@ export class FiscalController {
     private readonly sweep: FiscalSweepService,
     private readonly queue: FiscalSubmissionQueue,
     private readonly evidenceUrls: FiscalEvidenceUrlsService,
+    private readonly tickets: FiscalTicketBatchService,
     private readonly handDelivery: FiscalHandDeliveryService,
     private readonly reach: FiscalReachService,
     private readonly logger: PinoLogger
@@ -246,6 +255,33 @@ export class FiscalController {
         kind,
         actorOf(user, store, req),
         granted
+      )
+    }
+  }
+
+  // The tickets of the packages of the chosen shipments of the store of the request, in one file to print (Step 4.14). The file holds the
+  // receivers' data: made by the request, never kept, never cached. Printing delivers nothing.
+  @UserRateLimit(UserRateLimits.TICKET_BATCH)
+  @RequirePermissions(Permissions.FISCAL_VIEW, Permissions.SHIPPING_VIEW)
+  @NoStore()
+  @NoTenantTransaction(
+    'reads many files from the bucket and makes the ones that were never made: no database transaction is held across them; the service reads in units of its own'
+  )
+  @Post(ApiRoutes.fiscal.documents.ticketBatch)
+  @HttpCode(HttpStatusCodes.OK)
+  async ticketBatch(
+    @CurrentOrganization() organization: Organization,
+    @CurrentStore() store: Store,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(ticketBatchSchema)) body: TicketBatchBody,
+    @Req() req: AuthenticatedRequest
+  ): Promise<{ data: FiscalTicketBatchView }> {
+    return {
+      data: await this.tickets.batch(
+        organization.id,
+        store.id,
+        body.shipmentIds,
+        actorOf(user, store, req)
       )
     }
   }

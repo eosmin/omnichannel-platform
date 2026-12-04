@@ -21,6 +21,7 @@ import { FiscalEvidenceUrlsService } from './fiscal-evidence-urls.service'
 import { FiscalHandDeliveryService } from './fiscal-hand-delivery.service'
 import { FiscalReachService } from './fiscal-reach.service'
 import { FiscalSubmissionQueue } from './fiscal-submission.queue'
+import { FiscalTicketBatchService } from './fiscal-ticket-batch.service'
 import { FiscalController } from './fiscal.controller'
 import { FiscalListener } from './fiscal.listener'
 
@@ -52,6 +53,7 @@ import { FiscalListener } from './fiscal.listener'
     FiscalListener,
     FiscalReachService,
     FiscalSubmissionQueue,
+    FiscalTicketBatchService,
     OutboundQueue
   ]
 })
