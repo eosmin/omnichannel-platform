@@ -6348,6 +6348,7 @@
       "leftOut": "Sin ticket en el archivo: {count}",
       "leftOutLine": "{guide}: {reason}",
       "outcome": {
+        "same_ticket": "es del mismo pedido que otro envío de la lista: hay un solo ticket y este paquete va sin papel",
         "not_found": "no se encontró",
         "not_outbound": "es una devolución",
         "guide_not_active": "su guía no está activa",
@@ -6355,6 +6356,7 @@
         "no_document": "su pedido no tiene documento de venta",
         "not_accepted": "su documento de venta no está aceptado",
         "being_replaced": "su documento tiene una corrección en curso, imprímelo cuando quede aceptada",
+        "being_voided": "su documento tiene una invalidación en curso",
         "file_unavailable": "su archivo todavía no está disponible, inténtalo de nuevo en un momento",
         "not_a_ticket": "su documento está archivado en tamaño de hoja, descárgalo desde el documento fiscal",
         "batch_full": "no cupo en este archivo, pídelo aparte"

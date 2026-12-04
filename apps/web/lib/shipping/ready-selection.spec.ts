@@ -147,10 +147,12 @@ describe('ready selection', () => {
     const summary = ticketSummaryOf([
       result('a', FiscalTicketOutcomes.NO_DOCUMENT),
       result('b', FiscalTicketOutcomes.INCLUDED),
-      result('c', FiscalTicketOutcomes.BATCH_FULL)
+      result('c', FiscalTicketOutcomes.BATCH_FULL),
+      result('d', FiscalTicketOutcomes.SAME_TICKET)
     ])
+    // Tickets, not parcels: the second parcel of one order has no paper of its own
     expect(summary.included).toBe(1)
-    expect(summary.leftOut.map(line => line.shipmentId)).toEqual(['a', 'c'])
+    expect(summary.leftOut.map(line => line.shipmentId)).toEqual(['a', 'c', 'd'])
   })
 
   it('counts what was marked and keeps apart what needs a look', () => {

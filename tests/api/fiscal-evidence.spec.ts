@@ -1,10 +1,12 @@
 import type { INestApplication } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
+import { Redis } from 'ioredis'
 import { PDFDocument } from 'pdf-lib'
 
 import { ApiRoutes } from '@platform/core/api'
 import { AuditAction } from '@platform/core/audit'
-import { Permissions } from '@platform/core/auth'
+import { Permissions, UserRateLimits, userRateLimitThrottler } from '@platform/core/auth'
+import { CacheKeys } from '@platform/core/cache'
 import type { OwnerClient } from '@platform/core/database-testing'
 import {
   FiscalConflictReasons,
@@ -28,6 +30,7 @@ import { StorageService } from '@platform/core/storage-module'
 import { FiscalDocumentsService, FiscalProviderRegistry } from '@platform/fiscal/runtime'
 import { SIMULATOR_PROVIDER_ID, SimulatorRules } from '@platform/fiscal/simulator'
 
+import { REDIS_URL } from '../../libs/core/redis/src/testing/test-env'
 import { createOrder, createShipment } from '../builders'
 import { actorWithPermissions } from '../helpers/actors'
 import { createTestApp } from '../helpers/app'
@@ -243,6 +246,21 @@ describe('The evidence and the second thoughts of the fiscal documents (Step 4B.
           [first.documentId, second.documentId].sort()
         )
       })
+    })
+
+    it('answers 429 once the person spent the budget of batches', async () => {
+      const key = CacheKeys.rateLimit(
+        userRateLimitThrottler(UserRateLimits.TICKET_BATCH),
+        ctx.adminA.id
+      )
+      const redis = new Redis(REDIS_URL)
+      try {
+        await redis.set(key, String(UserRateLimits.TICKET_BATCH.limit), 'EX', 60)
+        expect((await ticketsOf(['00000000-0000-4000-8000-000000000001'])).status).toBe(429)
+      } finally {
+        await redis.del(key)
+        redis.disconnect()
+      }
     })
 
     it('does not put a sheet among the tickets', async () => {

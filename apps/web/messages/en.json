@@ -6348,6 +6348,7 @@
       "leftOut": "Not in the file: {count}",
       "leftOutLine": "{guide}: {reason}",
       "outcome": {
+        "same_ticket": "it is of the same order as another shipment in the list: there is one ticket and this package goes without paper",
         "not_found": "it was not found",
         "not_outbound": "it is a return",
         "guide_not_active": "its guide is not active",
@@ -6355,6 +6356,7 @@
         "no_document": "its order has no sale document",
         "not_accepted": "its sale document is not accepted",
         "being_replaced": "its document is being corrected, print it once the correction is accepted",
+        "being_voided": "its document is being invalidated",
         "file_unavailable": "its file is not available yet, try again in a moment",
         "not_a_ticket": "its document is archived in sheet size, download it from the fiscal document",
         "batch_full": "it did not fit in this file, ask for it apart"

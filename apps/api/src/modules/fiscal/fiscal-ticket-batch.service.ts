@@ -124,6 +124,8 @@ export class FiscalTicketBatchService {
           }
         }
         done.set(document, outcome)
+      } else if (outcome === FiscalTicketOutcomes.INCLUDED) {
+        outcome = FiscalTicketOutcomes.SAME_TICKET
       }
       results.push({ shipmentId, orderNumber, outcome, documentId: document })
     }
@@ -175,7 +177,13 @@ export class FiscalTicketBatchService {
                   orderId: { in: shipments.map(shipment => shipment.orderId) },
                   kind: FiscalDocumentKind.SALE
                 },
-                select: { id: true, orderId: true, status: true, replacesDocumentId: true },
+                select: {
+                  id: true,
+                  orderId: true,
+                  status: true,
+                  replacesDocumentId: true,
+                  voidClaimKey: true
+                },
                 orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]
               }),
             options
@@ -194,6 +202,8 @@ export class FiscalTicketBatchService {
       const ofOrder = documents.filter(row => row.orderId === shipment.orderId)
       const accepted = ofOrder.find(row => row.status === String(FiscalDocumentStatus.ACCEPTED))
       if (accepted !== undefined) {
+        // An invalidation holds it and its answer is not known: the paper may be of a document that is void
+        if (accepted.voidClaimKey !== null) return refuse(FiscalTicketOutcomes.BEING_VOIDED)
         const replaced = ofOrder.some(
           row => row.replacesDocumentId === accepted.id && !GIVEN_UP.has(row.status)
         )
@@ -225,15 +235,8 @@ export class FiscalTicketBatchService {
         FiscalEvidenceKind.REPRESENTATION
       )
       if (kept === null) return unavailable
-      const accepted = await this.jobContext.inOrganization(
-        organizationId,
-        () =>
-          this.prisma.client.fiscalDocument.count({
-            where: { id: documentId, organizationId, status: FiscalDocumentStatus.ACCEPTED }
-          }),
-        options
-      )
-      if (accepted === 0) return FiscalTicketOutcomes.NOT_ACCEPTED
+      const changed = await this.changedSince(organizationId, documentId)
+      if (changed !== null) return changed
       const file = await this.jobContext.inOrganization(
         organizationId,
         () =>
@@ -256,6 +259,36 @@ export class FiscalTicketBatchService {
       this.logger.error({ documentId, err: errorName(error) }, 'a ticket could not be read')
       return unavailable
     }
+  }
+
+  // Why a document chosen when the request started is not to be printed any more, or null: the files are read one after another, and
+  // the picture of a document that was voided or is being corrected says nothing of it
+  private async changedSince(
+    organizationId: string,
+    documentId: string
+  ): Promise<FiscalTicketOutcome | null> {
+    const now = await this.jobContext.inOrganization(
+      organizationId,
+      () =>
+        this.prisma.client.fiscalDocument.findFirst({
+          where: { id: documentId, organizationId },
+          select: {
+            status: true,
+            voidClaimKey: true,
+            replacedBy: {
+              where: { status: { notIn: [...GIVEN_UP] } },
+              select: { id: true },
+              take: 1
+            }
+          }
+        }),
+      options
+    )
+    if (now?.status !== String(FiscalDocumentStatus.ACCEPTED)) {
+      return FiscalTicketOutcomes.NOT_ACCEPTED
+    }
+    if (now.voidClaimKey !== null) return FiscalTicketOutcomes.BEING_VOIDED
+    return now.replacedBy.length > 0 ? FiscalTicketOutcomes.BEING_REPLACED : null
   }
 
   private tell(organizationId: string, documentId: string, actor: Actor): void {

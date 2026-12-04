@@ -184,6 +184,8 @@ export const FiscalTicketBatchLimits = {
 // What became of each shipment asked in a batch of tickets: every one is answered, none is left out in silence
 export const FiscalTicketOutcomes = {
   INCLUDED: 'included',
+  // Another shipment asked is of the same order: its one ticket is in the file once, and this parcel has no paper of its own
+  SAME_TICKET: 'same_ticket',
   NOT_FOUND: 'not_found',
   // The guide of a return: nothing goes inside it
   NOT_OUTBOUND: 'not_outbound',
@@ -196,6 +198,8 @@ export const FiscalTicketOutcomes = {
   NOT_ACCEPTED: 'not_accepted',
   // Accepted, with a document made to take its place that is still on its way
   BEING_REPLACED: 'being_replaced',
+  // Accepted, with an invalidation that holds it and whose answer is not known
+  BEING_VOIDED: 'being_voided',
   // The file is not there yet, is waiting for its scan or cannot be read: asked again later
   FILE_UNAVAILABLE: 'file_unavailable',
   // The file is on a sheet: a type that is not drawn for a roll, or one made before it was

@@ -13,11 +13,16 @@ import {
 import { PinoLogger } from 'nestjs-pino'
 
 import { ApiRoutes } from '@platform/core/api'
-import { type AuthenticatedUser, type Permission, Permissions } from '@platform/core/auth'
+import {
+  type AuthenticatedUser,
+  type Permission,
+  Permissions,
+  UserRateLimits
+} from '@platform/core/auth'
 import { CurrentUser } from '@platform/core/auth-module'
 import type { FiscalEvidenceKind } from '@platform/core/domain'
 import { errorName, HttpStatusCodes } from '@platform/core/errors'
-import { NoStore, ZodValidationPipe } from '@platform/core/http'
+import { NoStore, UserRateLimit, ZodValidationPipe } from '@platform/core/http'
 import type { AuthenticatedRequest } from '@platform/core/logger'
 import type { MediaUrls } from '@platform/core/storage'
 import {
@@ -256,6 +261,7 @@ export class FiscalController {
 
   // The tickets of the packages of the chosen shipments of the store of the request, in one file to print (Step 4.14). The file holds the
   // receivers' data: made by the request, never kept, never cached. Printing delivers nothing.
+  @UserRateLimit(UserRateLimits.TICKET_BATCH)
   @RequirePermissions(Permissions.FISCAL_VIEW, Permissions.SHIPPING_VIEW)
   @NoStore()
   @NoTenantTransaction(

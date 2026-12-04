@@ -74,7 +74,9 @@ export const USER_RATE_LIMIT_METADATA_KEY = 'userRateLimit'
 export const UserRateLimits = {
   SEARCH: { name: 'search', limit: 180, ttlMs: 60_000 },
   SEARCH_CLICKS: { name: 'search_clicks', limit: 120, ttlMs: 60_000 },
-  CUSTOMER_LIST: { name: 'customer_list', limit: 120, ttlMs: 60_000 }
+  CUSTOMER_LIST: { name: 'customer_list', limit: 120, ttlMs: 60_000 },
+  // One file of tickets reads up to a hundred files: a person prints a few a day, never ten a minute
+  TICKET_BATCH: { name: 'ticket_batch', limit: 10, ttlMs: 60_000 }
 } as const satisfies Record<string, UserRateLimitProfile>
 
 // The general budget of an authenticated person, counted by the user id after the token, the store and the permission were

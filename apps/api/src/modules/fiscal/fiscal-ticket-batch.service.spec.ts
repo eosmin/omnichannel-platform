@@ -46,6 +46,7 @@ interface Doc {
   orderId: string
   status?: FiscalDocumentStatus
   replacesDocumentId?: string
+  voidClaimKey?: string
 }
 
 interface Options {
@@ -58,6 +59,9 @@ interface Options {
   padding?: number
   // Documents that are not accepted any more when their file is read
   voidedMeanwhile?: string[]
+  // Documents whose invalidation or replacement started after they were chosen
+  claimedMeanwhile?: string[]
+  replacedMeanwhile?: string[]
 }
 
 async function ticket(width: number, padding = 0): Promise<Buffer> {
@@ -84,11 +88,20 @@ function build(options: Options = {}) {
     documents.map(d => ({
       status: FiscalDocumentStatus.ACCEPTED,
       replacesDocumentId: null,
+      voidClaimKey: null,
       ...d
     }))
   )
-  const stillAccepted = jest.fn(({ where }: { where: { id: string } }) =>
-    Promise.resolve(options.voidedMeanwhile?.includes(where.id) === true ? 0 : 1)
+  const standing = jest.fn(({ where }: { where: { id: string } }) =>
+    Promise.resolve({
+      status:
+        options.voidedMeanwhile?.includes(where.id) === true
+          ? FiscalDocumentStatus.VOIDED
+          : FiscalDocumentStatus.ACCEPTED,
+      voidClaimKey: options.claimedMeanwhile?.includes(where.id) === true ? 'claim' : null,
+      replacedBy:
+        options.replacedMeanwhile?.includes(where.id) === true ? [{ id: 'replacement' }] : []
+    })
   )
   const fileOf = (documentId: string) => options.files?.[documentId] ?? 227
   const findMedia = jest.fn(({ where }: { where: { fiscalDocumentId: string } }) =>
@@ -112,7 +125,7 @@ function build(options: Options = {}) {
   const prisma = {
     client: {
       shipment: { findMany: findShipments },
-      fiscalDocument: { findMany: findDocuments, count: stillAccepted },
+      fiscalDocument: { findMany: findDocuments, findFirst: standing },
       media: { findFirst: findMedia }
     }
   }
@@ -132,7 +145,7 @@ function build(options: Options = {}) {
   const run = (ids: string[] = shipments.map(s => s.id)) => service.batch(ORG, STORE, ids, ACTOR)
   return {
     run,
-    stillAccepted,
+    standing,
     findShipments,
     findDocuments,
     findMedia,
@@ -333,9 +346,42 @@ describe('FiscalTicketBatchService', () => {
 
     expect(view.results[0]?.outcome).toBe(FiscalTicketOutcomes.NOT_ACCEPTED)
     expect(view.pdf).toBeNull()
-    expect(t.stillAccepted).toHaveBeenCalledWith({
-      where: { id: 'd-s1', organizationId: ORG, status: FiscalDocumentStatus.ACCEPTED }
+    expect(t.standing).toHaveBeenCalledWith({
+      where: { id: 'd-s1', organizationId: ORG },
+      select: {
+        status: true,
+        voidClaimKey: true,
+        replacedBy: {
+          where: {
+            status: { notIn: [FiscalDocumentStatus.VOIDED, FiscalDocumentStatus.ABANDONED] }
+          },
+          select: { id: true },
+          take: 1
+        }
+      }
     })
+    expect(t.audit).not.toHaveBeenCalled()
+  })
+
+  it('does not print an invoice whose invalidation is being sent', async () => {
+    const t = build({ documents: [{ id: 'd', orderId: 'o-s1', voidClaimKey: 'claim' }] })
+
+    const view = await t.run()
+
+    expect(view.results[0]?.outcome).toBe(FiscalTicketOutcomes.BEING_VOIDED)
+    expect(t.keep).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['claimedMeanwhile', FiscalTicketOutcomes.BEING_VOIDED],
+    ['replacedMeanwhile', FiscalTicketOutcomes.BEING_REPLACED]
+  ] as const)('looks again before reading the file: %s', async (what, expected) => {
+    const t = build({ [what]: ['d-s1'] })
+
+    const view = await t.run()
+
+    expect(view.results[0]?.outcome).toBe(expected)
+    expect(view.pdf).toBeNull()
     expect(t.audit).not.toHaveBeenCalled()
   })
 
@@ -416,7 +462,8 @@ describe('FiscalTicketBatchService', () => {
     expect(t.audit).not.toHaveBeenCalled()
   })
 
-  it('puts once the document of two shipments of one order', async () => {
+  // One paper for two parcels: the second must be said, or it would leave with nothing and counted as served
+  it('puts once the document of two shipments of one order, and says which parcel goes without paper', async () => {
     const t = build({
       shipments: [{ id: 's1' }, { id: 's2', orderId: 'o-s1' }],
       documents: [{ id: 'd', orderId: 'o-s1' }]
@@ -424,10 +471,28 @@ describe('FiscalTicketBatchService', () => {
 
     const view = await t.run()
 
-    expect(view.results.map(r => r.outcome)).toEqual(['included', 'included'])
+    expect(view.results.map(r => [r.outcome, r.documentId])).toEqual([
+      [FiscalTicketOutcomes.INCLUDED, 'd'],
+      [FiscalTicketOutcomes.SAME_TICKET, 'd']
+    ])
     expect(view.pageCount).toBe(1)
     expect(t.keep).toHaveBeenCalledTimes(1)
     expect(t.audit).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives two shipments of one order the same reason when their ticket could not go in', async () => {
+    const t = build({
+      shipments: [{ id: 's1' }, { id: 's2', orderId: 'o-s1' }],
+      documents: [{ id: 'd', orderId: 'o-s1' }],
+      files: { d: 'not_clean' }
+    })
+
+    const view = await t.run()
+
+    expect(view.results.map(r => r.outcome)).toEqual([
+      FiscalTicketOutcomes.FILE_UNAVAILABLE,
+      FiscalTicketOutcomes.FILE_UNAVAILABLE
+    ])
   })
 
   it('stops at what one file may weigh, and reads no more after it', async () => {
