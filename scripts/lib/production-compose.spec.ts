@@ -234,6 +234,12 @@ describe('the production composition', () => {
     }
   })
 
+  it('gives the server of the web app a way to the api that never leaves the server', () => {
+    // It signs people in and renews their sessions, and it has no way out: the public address is out of its reach
+    expect(service('web').environment).toEqual({ API_INTERNAL_URL: 'http://api:8080' })
+    for (const name of ['web', 'api']) expect(service(name).networks).toContain('frontend')
+  })
+
   it('tells the api how many proxies are in front and keeps the queue board off', () => {
     for (const name of ['api', 'worker']) {
       expect(service(name).environment).toMatchObject({
@@ -413,6 +419,17 @@ function refuses(run: () => unknown): boolean {
 }
 
 describe('the proxy', () => {
+  it('is compiled from the modules the repository pins, never from newer ones', () => {
+    const dockerfile = read('docker/caddy.Dockerfile')
+    expect(dockerfile).toContain('go build -mod=readonly')
+    expect(dockerfile).toContain('COPY docker/caddy/go.mod docker/caddy/go.sum ./')
+    const mod = read('docker/caddy/go.mod')
+    expect(mod).toContain('github.com/caddyserver/caddy/v2 v2.11.9')
+    // CVE-2026-78661: fixed in 0.62.0
+    const net = /golang\.org\/x\/net v0\.(\d+)\./.exec(mod)
+    expect(Number(net?.[1])).toBeGreaterThanOrEqual(62)
+  })
+
   const caddyfile = read('deploy/caddy/Caddyfile')
 
   it('serves the api paths of the platform alone on the host of the api', () => {

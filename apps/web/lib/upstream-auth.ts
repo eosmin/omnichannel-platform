@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { API_PREFIX, ApiRoutes } from '@platform/core/api'
 
-import { webEnv } from './env'
+import { serverApiUrl } from './server-env'
 
 // What the api's refresh and consume answer with (IssuedSession); the refresh token is read here and
 // goes into the cookie, never into the answer to the browser.
@@ -49,7 +49,7 @@ export function callApi(
   const headers: Record<string, string> = { ...options.client }
   if (options.body !== undefined) headers['content-type'] = 'application/json'
   if (options.accessToken !== undefined) headers.authorization = `Bearer ${options.accessToken}`
-  return fetch(`${webEnv.NEXT_PUBLIC_API_URL}${API_PREFIX}${path}`, {
+  return fetch(`${serverApiUrl()}${API_PREFIX}${path}`, {
     method: 'POST',
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

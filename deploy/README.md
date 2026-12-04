@@ -24,6 +24,9 @@ log of errors holds no query, no header and no token of an invitation.
 
 The ranges of Cloudflare are written in `compose.yml`: when https://www.cloudflare.com/ips/ changes, they change in a PR.
 
+The server of the web app has no way out: it reaches the api at `API_INTERNAL_URL` (`http://api:8080`) for sign in,
+refresh, sign out and accepting an invitation.
+
 ## Files of the server
 
 `SECRETS_DIR` is a directory of the server readable by root alone, never a copy inside the repository.

@@ -67,6 +67,10 @@ services:
     image: ${WEB_IMAGE:?the image of the web app}
     networks: [frontend]
     mem_limit: 384m
+    environment:
+      # Its server signs people in and renews their sessions by calling the api, and it has no way out: it calls it here,
+      # handing on the X-Forwarded-For it got from the proxy, so the api counts the same client (TRUST_PROXY_HOPS)
+      API_INTERNAL_URL: http://api:8080
     healthcheck:
       test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:3000/login']
       interval: 10s

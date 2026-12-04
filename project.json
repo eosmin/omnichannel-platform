@@ -35,6 +35,7 @@
         "{workspaceRoot}/.gitignore",
         "{workspaceRoot}/docker-compose.yml",
         "{workspaceRoot}/docker/*.Dockerfile",
+        "{workspaceRoot}/docker/caddy/*",
         "{workspaceRoot}/apps/web/Dockerfile",
         "{workspaceRoot}/docker/ops-command.sh",
         "{workspaceRoot}/deploy/**/*",

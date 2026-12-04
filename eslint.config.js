@@ -409,6 +409,8 @@ export default defineConfig([
   {
     files: [
       'apps/web/lib/env.ts',
+      // What only the server of Next reads when it runs: apart, so that no page carries it
+      'apps/web/lib/server-env.ts',
       'apps/web/next.config.ts',
       // Sets TZ to UTC before anything else of the worker loads (it writes, it reads no configuration)
       'apps/worker/src/utc-timezone.ts',

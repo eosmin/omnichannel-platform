@@ -215,6 +215,26 @@ answer=$(ask a6@example.com '203.0.113.6, 198.51.100.7' --header 'cf-connecting-
 answer=$(ask b1@example.com 198.51.100.8)
 [[ "$answer" =~ ^20 ]] || fail "another address was limited with the first: $answer"
 
+# The web app signs people in from its own server, which reaches the api on a network of the server and hands on the
+# X-Forwarded-For it got: the api must be reached (its 401, not the 500 of an api out of reach) and count the same address
+# sign_in <X-Forwarded-For>: a consumption of a link nobody sent, through the web app
+sign_in() {
+  status app.platform.test /auth/consume --header 'origin: https://app.platform.test' \
+    --header 'content-type: application/json' --header "x-forwarded-for: $1" \
+    --data '{"token":"a-link-nobody-sent"}' | cut -d ' ' -f 1
+}
+
+echo '== the web app reaches the api, and the api counts the client behind it'
+for attempt in 1 2 3 4 5; do
+  answer=$(sign_in "203.0.113.$attempt, 198.51.100.20")
+  [ "$answer" = 401 ] || fail "sign in $attempt through the web app answered $answer"
+done
+grep -q AUTH_TOKEN_INVALID "$work/body" || fail 'the answer through the web app is not the one of the api'
+answer=$(sign_in '203.0.113.6, 198.51.100.20')
+[ "$answer" = 429 ] || fail "a forged address escaped the limit through the web app: $answer"
+answer=$(sign_in 198.51.100.21)
+[ "$answer" = 401 ] || fail "another address was limited with the first through the web app: $answer"
+
 echo '== the log of the proxy holds no query, no header and no token of an invitation'
 compose stop web > /dev/null
 answer=$(status app.platform.test '/login?token=query-that-must-not-be-logged' --header 'referer: header-that-must-not-be-logged')

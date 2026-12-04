@@ -5,7 +5,8 @@
 # Same build base as docker/node-service.Dockerfile
 # Pinned by digest; `images-weekly` fails when the tag moves: change both places together
 ARG BUILD_IMAGE=node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e
-ARG CADDY_IMAGE=caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+ARG GO_IMAGE=golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab
+ARG RUNTIME_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 FROM ${BUILD_IMAGE} AS build
 ENV NX_DAEMON=false CI=true HUSKY=0
@@ -17,16 +18,30 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 COPY . .
 RUN pnpm exec nx run widget:build
 
-FROM ${CADDY_IMAGE} AS runtime
+# Caddy is compiled from source: its official 2.11.9 binary carries golang.org/x/net 0.60.0 (CVE-2026-78661, fixed in 0.62.0)
+# and no release of Caddy takes the fix yet. The versions are those of docker/caddy/go.mod, each module checked against go.sum;
+# `security-scan (caddy)` reads them in the binary. The tags are the ones of the official releases (no database drivers)
+FROM ${GO_IMAGE} AS proxy
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local
+WORKDIR /src
+COPY docker/caddy/go.mod docker/caddy/go.sum ./
+RUN go mod download
+COPY docker/caddy/main.go ./
+RUN go build -mod=readonly -trimpath -tags=nobadger,nomysql,nopgx -ldflags='-s -w' -o /out/caddy .
+
+FROM ${RUNTIME_IMAGE} AS runtime
 # Operating system fixes published after the base image was built: never reuse this stage from a cache
 RUN apk upgrade --no-cache
-# The proxy runs without privileges. The official binary carries a file capability, which the kernel refuses to give a
-# container that dropped every capability, and then the binary does not start: the copy leaves it behind
-RUN cp /usr/bin/caddy /tmp/caddy && mv /tmp/caddy /usr/bin/caddy \
- && addgroup -g 10001 caddy \
+# The proxy runs without privileges, and its binary carries no file capability (a container that dropped every capability
+# could not start one that did)
+RUN addgroup -g 10001 caddy \
  && adduser -D -H -u 10001 -G caddy caddy \
+ && mkdir -p /data /config \
  && chown -R caddy:caddy /data /config
+ENV XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
+COPY --from=proxy /out/caddy /usr/bin/caddy
 COPY deploy/caddy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /repo/dist/apps/widget/widget.js /srv/widget/widget.js
 USER caddy
 EXPOSE 443
+CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
