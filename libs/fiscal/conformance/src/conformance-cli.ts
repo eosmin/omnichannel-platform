@@ -14,6 +14,7 @@ import { simulatorProvider } from '@platform/fiscal/simulator'
 import {
   officialSigner,
   planSvConformance,
+  SvConformanceDefaults,
   readSvSandboxEnv,
   SvConformanceDemoIssuer,
   svConformanceTargets,
@@ -24,7 +25,8 @@ import {
   svRefusalNotes,
   SvSandboxConfirmation,
   SvSandboxEnvNames,
-  type SvConformanceCounts
+  type SvConformanceCounts,
+  type SvConformanceTaxpayer
 } from '@platform/fiscal/sv'
 
 // The logic of the conformance run, apart from the process (its arguments, its environment and its outputs come in as parameters), so that
@@ -241,6 +243,7 @@ async function run(
   let credentials: Record<string, unknown> = {}
   let secrets: readonly string[] = []
   let responsible: { name: string; idType: string; idNumber: string } | undefined
+  let receiver: SvConformanceTaxpayer | undefined
 
   if (providerName === 'simulator') {
     provider = simulatorProvider()
@@ -272,11 +275,34 @@ async function run(
         io.err(`${problem}\n`)
         return ConformanceExit.REFUSED
       }
+      if (!dryRun) {
+        // The documents of a taxpayer are refused by the authority with an invented tax number: they are not sent without a real one, and
+        // one half written is a mistake whatever the plan holds
+        const wanted = { ...SvConformanceDefaults, ...counts }
+        const needed = wanted.taxCredits > 0 || wanted.remissionNotes > 0
+        const names = needed ? reading.setup.receiverMissing : reading.setup.receiverWrong
+        if (names.length > 0) {
+          const why = needed
+            ? 'The tax credit documents and the remission notes go to a real taxpayer (or leave them out: --counts taxCredits=0,remissionNotes=0).'
+            : 'The taxpayer that receives documents is half written: complete it, or unset all of its names.'
+          io.err(
+            `${why} These names are missing or wrong:\n${names.map(name => `  ${name}`).join('\n')}\n`
+          )
+          return ConformanceExit.REFUSED
+        }
+      }
+      // The batch is written in the report: one that holds a secret (a short registration number can be inside it by chance) would withhold
+      // the report after everything was sent
+      if (reading.setup.secrets.some(secret => secret.length >= 4 && batch.includes(secret))) {
+        io.err('--batch holds a value that must stay secret: choose another\n')
+        return ConformanceExit.REFUSED
+      }
       // Only the sandbox of the owner: what is read here never goes to a file or a line of output
       issuer = reading.setup.issuer
       credentials = { ...reading.setup.credentials }
       secrets = reading.setup.secrets
       responsible = reading.setup.responsible
+      receiver = reading.setup.receiver ?? undefined
       provider = svProvider({
         signer: officialSigner({
           baseUrl: reading.setup.signerUrl,
@@ -299,7 +325,8 @@ async function run(
     now,
     counts,
     correlativeOffset: Number.parseInt(offsetText, 10),
-    ...(responsible === undefined ? {} : { responsible })
+    ...(responsible === undefined ? {} : { responsible }),
+    ...(receiver === undefined ? {} : { receiver })
   })
   const report: ConformanceReport = await runner(steps, {
     provider,

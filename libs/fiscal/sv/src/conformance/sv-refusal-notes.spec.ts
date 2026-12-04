@@ -12,6 +12,7 @@ describe('what the report keeps of the reason of a refusal', () => {
           '[identificacion.fecEmi] DIFIERE DE LA FECHA DE ENVIO',
           '[cuerpoDocumento.0.precioUni] VALOR NO ES PERMITIDO',
           '[cuerpoDocumento[12].precioUni] VALOR NO ES PERMITIDO',
+          '[receptor.nit] NIT CONTRIBUYENTE NO EXISTE',
           'VALOR NO ES PERMITIDO'
         ]
       })
@@ -20,6 +21,7 @@ describe('what the report keeps of the reason of a refusal', () => {
       '[identificacion.fecEmi] DIFIERE DE LA FECHA DE ENVIO',
       '[cuerpoDocumento.0.precioUni] VALOR NO ES PERMITIDO',
       '[cuerpoDocumento[12].precioUni] VALOR NO ES PERMITIDO',
+      '[receptor.nit] NIT CONTRIBUYENTE NO EXISTE',
       'VALOR NO ES PERMITIDO'
     ])
   })

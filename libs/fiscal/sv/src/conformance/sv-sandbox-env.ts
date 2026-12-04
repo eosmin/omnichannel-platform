@@ -1,7 +1,10 @@
 import { FiscalEnvironment } from '@platform/core/domain'
-import type { FiscalIssuerInput, FiscalVoidParty } from '@platform/fiscal/sdk'
+import type { FiscalIssuerInput, FiscalReceiver, FiscalVoidParty } from '@platform/fiscal/sdk'
 
 import { SvAddressKeys, SvCredentialKeys } from '../sv-constants'
+import { missingForBusiness, receiverProblems } from '../sv-parties'
+
+import type { SvConformanceTaxpayer } from './sv-conformance-plan'
 
 // What the run against the real sandbox reads from the environment of the person who runs it, on their own machine. The names are listed here
 // and nowhere else; a value is never printed, logged or put in a report (the run keeps the secret ones to check that none got out). The
@@ -28,7 +31,13 @@ export const SvSandboxEnvNames = {
   EMAIL: 'DTE_SANDBOX_EMAIL',
   RESPONSIBLE_NAME: 'DTE_SANDBOX_RESPONSIBLE_NAME',
   RESPONSIBLE_ID_TYPE: 'DTE_SANDBOX_RESPONSIBLE_ID_TYPE',
-  RESPONSIBLE_ID_NUMBER: 'DTE_SANDBOX_RESPONSIBLE_ID_NUMBER'
+  RESPONSIBLE_ID_NUMBER: 'DTE_SANDBOX_RESPONSIBLE_ID_NUMBER',
+  // A real taxpayer that receives the tax credit documents and the remission notes: the authority looks the tax number up, so an invented
+  // one is refused. Needed only by a real run that holds those documents; all four or none
+  RECEIVER_TAX_ID: 'DTE_SANDBOX_RECEIVER_NIT',
+  RECEIVER_REGISTRATION: 'DTE_SANDBOX_RECEIVER_NRC',
+  RECEIVER_NAME: 'DTE_SANDBOX_RECEIVER_NAME',
+  RECEIVER_ACTIVITY: 'DTE_SANDBOX_RECEIVER_ACTIVITY_CODE'
 } as const
 
 // The value the owner types in the confirmation variable
@@ -61,6 +70,11 @@ export interface SvSandboxSetup {
   readonly issuer: FiscalIssuerInput
   readonly credentials: Readonly<Record<string, unknown>>
   readonly responsible: FiscalVoidParty
+  // The taxpayer that receives documents, or null when it is not set whole and right; the names that are missing or wrong, and of those the
+  // ones to blame when something of it was written (empty when nothing was)
+  readonly receiver: SvConformanceTaxpayer | null
+  readonly receiverMissing: readonly string[]
+  readonly receiverWrong: readonly string[]
   // Every value that must never leave the process: the report is checked against them
   readonly secrets: readonly string[]
 }
@@ -76,6 +90,45 @@ const present = (
 ): string | null => {
   const value = env[name]
   return value === undefined || value.trim() === '' ? null : value.trim()
+}
+
+// A name shorter than this is not searched for in the report: it would be "found" by chance and withhold every report
+const NAME_SECRET_MIN = 8
+
+// The variable each field of the taxpayer comes from
+const RECEIVER_NAMES = {
+  taxId: SvSandboxEnvNames.RECEIVER_TAX_ID,
+  registrationId: SvSandboxEnvNames.RECEIVER_REGISTRATION,
+  name: SvSandboxEnvNames.RECEIVER_NAME,
+  economicActivity: SvSandboxEnvNames.RECEIVER_ACTIVITY
+} as const
+
+// The taxpayer that receives documents, held to the rules the builder holds a tax credit document to (its address is the plan's own)
+function readReceiver(
+  env: Readonly<Record<string, string | undefined>>,
+  address: Readonly<Record<string, string>>
+): Pick<SvSandboxSetup, 'receiver' | 'receiverMissing' | 'receiverWrong'> {
+  const fields = Object.keys(RECEIVER_NAMES) as (keyof typeof RECEIVER_NAMES)[]
+  const written = (field: keyof typeof RECEIVER_NAMES): string =>
+    present(env, RECEIVER_NAMES[field]) ?? ''
+  const taxpayer: SvConformanceTaxpayer = {
+    taxId: written('taxId'),
+    registrationId: written('registrationId'),
+    name: written('name'),
+    economicActivity: written('economicActivity')
+  }
+  const candidate: FiscalReceiver = { ...taxpayer, address, email: null, phone: null }
+  const refused = new Set<string>([
+    ...missingForBusiness(candidate),
+    ...receiverProblems(candidate).map(problem => problem.field)
+  ])
+  const missing = fields.filter(field => refused.has(field)).map(field => RECEIVER_NAMES[field])
+  const started = fields.some(field => written(field) !== '')
+  return {
+    receiver: missing.length === 0 ? taxpayer : null,
+    receiverMissing: missing,
+    receiverWrong: started ? missing : []
+  }
 }
 
 // Reads the environment. Returns the NAMES that are missing, never a value. Ready only when every name is set and the owner confirmed.
@@ -101,6 +154,17 @@ export function readSvSandboxEnv(
   const apiPassword = exact(SvSandboxEnvNames.API_PASSWORD)
   const keyPassword = exact(SvSandboxEnvNames.KEY_PASSWORD)
   const responsibleNumber = value(SvSandboxEnvNames.RESPONSIBLE_ID_NUMBER)
+  const address = {
+    [SvAddressKeys.DEPARTMENT]: value(SvSandboxEnvNames.DEPARTMENT),
+    [SvAddressKeys.MUNICIPALITY]: value(SvSandboxEnvNames.MUNICIPALITY),
+    [SvAddressKeys.DISTRICT]: value(SvSandboxEnvNames.DISTRICT),
+    [SvAddressKeys.COMPLEMENT]: value(SvSandboxEnvNames.COMPLEMENT)
+  }
+  const taxpayer = readReceiver(env, address)
+  const written = (name: string): string => present(env, name) ?? ''
+  const receiverTaxId = written(SvSandboxEnvNames.RECEIVER_TAX_ID)
+  const receiverRegistration = written(SvSandboxEnvNames.RECEIVER_REGISTRATION)
+  const receiverName = written(SvSandboxEnvNames.RECEIVER_NAME)
   return {
     ready: true,
     setup: {
@@ -109,12 +173,7 @@ export function readSvSandboxEnv(
         legalName: value(SvSandboxEnvNames.LEGAL_NAME),
         taxId,
         registrationId: value(SvSandboxEnvNames.REGISTRATION),
-        address: {
-          [SvAddressKeys.DEPARTMENT]: value(SvSandboxEnvNames.DEPARTMENT),
-          [SvAddressKeys.MUNICIPALITY]: value(SvSandboxEnvNames.MUNICIPALITY),
-          [SvAddressKeys.DISTRICT]: value(SvSandboxEnvNames.DISTRICT),
-          [SvAddressKeys.COMPLEMENT]: value(SvSandboxEnvNames.COMPLEMENT)
-        },
+        address,
         activityCode: value(SvSandboxEnvNames.ACTIVITY),
         establishmentCode: value(SvSandboxEnvNames.ESTABLISHMENT_CODE),
         establishmentType: value(SvSandboxEnvNames.ESTABLISHMENT_TYPE),
@@ -133,15 +192,22 @@ export function readSvSandboxEnv(
         idType: value(SvSandboxEnvNames.RESPONSIBLE_ID_TYPE),
         idNumber: responsibleNumber
       },
-      // What must never be printed: the passwords and the tax numbers, as typed and as digits (the documents carry them without dashes). The
-      // names and the contact are not here: a short or common name would be "found" in any id of the plan
+      ...taxpayer,
+      // What must never be printed: the passwords and the tax numbers, as typed and as digits (the documents carry them without dashes), and
+      // the name of the taxpayer that receives documents when it is long enough. The other names and the contact are not here: a short or
+      // common one would be "found" in any id of the plan
       secrets: [
         taxId,
         taxId.replace(/\D/g, ''),
         apiPassword,
         keyPassword,
         responsibleNumber,
-        responsibleNumber.replace(/\D/g, '')
+        responsibleNumber.replace(/\D/g, ''),
+        receiverTaxId,
+        receiverTaxId.replace(/\D/g, ''),
+        receiverRegistration,
+        receiverRegistration.replace(/\D/g, ''),
+        receiverName.length >= NAME_SECRET_MIN ? receiverName : ''
       ].filter(secret => secret.length > 0)
     }
   }

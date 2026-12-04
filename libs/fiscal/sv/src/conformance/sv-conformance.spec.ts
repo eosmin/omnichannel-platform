@@ -7,7 +7,13 @@ import {
 } from '@platform/fiscal/sdk'
 
 import { buildDocument } from '../sv-build'
-import { SvAddressKeys, SvContingency, SvCredentialKeys, SvDocumentTypes } from '../sv-constants'
+import {
+  SvAddressKeys,
+  SvContingency,
+  SvCredentialKeys,
+  SvDocumentTypes,
+  SvIdentityDocuments
+} from '../sv-constants'
 import { svProvider } from '../sv-provider'
 import { officialSigner } from '../sv-signer'
 import { isValidSvNationalId } from '../sv-tax-id'
@@ -61,6 +67,82 @@ describe('the addresses of the parties of the plan', () => {
     for (const { address } of addresses) {
       expect(address).toMatchObject(place)
       expect(address[SvAddressKeys.COMPLEMENT]).toMatch(/^Calle \d+, casa \d+$/)
+    }
+  })
+})
+
+describe('a taxpayer of the owner as the receiver', () => {
+  // The authority looks a tax number up, so an invented one is refused: the run takes a real one from the environment (here an invented one)
+  const taxpayer = {
+    taxId: '0614-020202-102-2',
+    registrationId: '765432-1',
+    name: 'Cliente de Ejemplo S.A. de C.V.',
+    economicActivity: '47119'
+  }
+  const invented = plan()
+  const real = plan({ receiver: taxpayer })
+  const receiversOf = (steps: ConformanceStep[]) =>
+    steps.flatMap(step => ('input' in step ? [{ id: step.id, input: step.input }] : []))
+
+  it('receives every tax credit document, its notes and every remission note', () => {
+    const taken = receiversOf(real).filter(one => /^(CCF|NC|ND|NR)-/.test(one.id))
+    expect(taken).toHaveLength(75 + 50 + 25 + 50)
+    for (const { input } of taken) {
+      expect(input.receiver).toMatchObject(taxpayer)
+      expect(input.receiver.documentType ?? null).toBeNull()
+      expect(input.receiver.email).toMatch(/@example\.test$/)
+    }
+  })
+
+  it('takes the place of the invented tax number of a final consumer, and of nothing else', () => {
+    const consumers = receiversOf(real).filter(
+      one => one.input.receiver.documentType === SvIdentityDocuments.TAX_ID && /^INV-/.test(one.id)
+    )
+    expect(consumers.length).toBeGreaterThan(0)
+    for (const { input } of consumers) {
+      expect(input.receiver).toMatchObject({ taxId: taxpayer.taxId, name: taxpayer.name })
+    }
+    const sellers = (steps: ConformanceStep[]) =>
+      receiversOf(steps)
+        .filter(one => one.id.startsWith('FSE-'))
+        .map(one => one.input.receiver)
+    expect(sellers(real)).toEqual(sellers(invented))
+  })
+
+  it('moves no amount and no date of the plan', () => {
+    const rest = (steps: ConformanceStep[]) =>
+      receiversOf(steps).map(({ id, input }) => [id, input.totalCents, input.issuedAt])
+    expect(rest(real)).toEqual(rest(invented))
+  })
+
+  it('may be the issuer itself: the builder and the schema of the authority take it', () => {
+    const own = plan({
+      receiver: {
+        ...taxpayer,
+        taxId: ISSUER.taxId,
+        registrationId: ISSUER.registrationId ?? '',
+        name: ISSUER.legalName
+      }
+    })
+    for (const id of ['CCF-001', 'NR-001']) {
+      const step = receiversOf(own).find(one => one.id === id)
+      if (step === undefined) throw new Error(id)
+      const built = buildDocument(step.input)
+      expect(built.missingReceiverFields).toEqual([])
+      expect(schemaErrors(built.documentType, built.payload)).toEqual([])
+    }
+  })
+
+  it('makes documents the builder and the schema of the authority take, with no field left to complete', () => {
+    const consumer = receiversOf(real).find(
+      one => /^INV-/.test(one.id) && one.input.receiver.taxId === taxpayer.taxId
+    )
+    for (const id of ['CCF-001', 'NR-001', 'NR-002', 'NR-003', consumer?.id ?? 'INV']) {
+      const step = receiversOf(real).find(one => one.id === id)
+      if (step === undefined) throw new Error(id)
+      const built = buildDocument(step.input)
+      expect(built.missingReceiverFields).toEqual([])
+      expect(schemaErrors(built.documentType, built.payload)).toEqual([])
     }
   })
 })
@@ -469,6 +551,74 @@ describe('what is read of the environment of the owner', () => {
     [SvSandboxEnvNames.RESPONSIBLE_ID_TYPE]: '13',
     [SvSandboxEnvNames.RESPONSIBLE_ID_NUMBER]: '012345678'
   }
+
+  const RECEIVER = {
+    [SvSandboxEnvNames.RECEIVER_TAX_ID]: '0614-020202-102-2',
+    [SvSandboxEnvNames.RECEIVER_REGISTRATION]: '765432-1',
+    [SvSandboxEnvNames.RECEIVER_NAME]: 'Cliente Real S.A. de C.V.',
+    [SvSandboxEnvNames.RECEIVER_ACTIVITY]: '47119'
+  }
+  const readyOf = (env: Record<string, string>) => {
+    const reading = readSvSandboxEnv(env)
+    if (!reading.ready) throw new Error('it should be ready')
+    return reading.setup
+  }
+
+  it('has no taxpayer to receive documents when none of its names is set, and says all of them are missing', () => {
+    const setup = readyOf(FULL)
+    expect(setup.receiver).toBeNull()
+    expect(setup.receiverWrong).toEqual([])
+    expect(setup.receiverMissing).toEqual(Object.keys(RECEIVER))
+  })
+
+  it('takes the same taxpayer as the issuer, from variables of its own', () => {
+    const setup = readyOf({
+      ...FULL,
+      ...RECEIVER,
+      [SvSandboxEnvNames.RECEIVER_TAX_ID]: FULL[SvSandboxEnvNames.TAX_ID] ?? '',
+      [SvSandboxEnvNames.RECEIVER_REGISTRATION]: FULL[SvSandboxEnvNames.REGISTRATION] ?? ''
+    })
+    expect(setup.receiver?.taxId).toBe(setup.issuer.taxId)
+    expect(setup.receiverMissing).toEqual([])
+  })
+
+  it('reads the taxpayer that receives the documents, and holds its tax number, registration and name as secrets', () => {
+    const setup = readyOf({ ...FULL, ...RECEIVER })
+    expect(setup.receiver).toEqual({
+      taxId: '0614-020202-102-2',
+      registrationId: '765432-1',
+      name: 'Cliente Real S.A. de C.V.',
+      economicActivity: '47119'
+    })
+    expect(setup.receiverMissing).toEqual([])
+    expect(setup.receiverWrong).toEqual([])
+    expect(setup.secrets).toEqual(
+      expect.arrayContaining([
+        '0614-020202-102-2',
+        '06140202021022',
+        '765432-1',
+        '7654321',
+        'Cliente Real S.A. de C.V.'
+      ])
+    )
+  })
+
+  it('does not search the report for a name so short it would be found by chance', () => {
+    const setup = readyOf({ ...FULL, ...RECEIVER, [SvSandboxEnvNames.RECEIVER_NAME]: 'Sol SA' })
+    expect(setup.secrets).not.toContain('Sol SA')
+  })
+
+  it.each([
+    ['a name that is missing', SvSandboxEnvNames.RECEIVER_NAME, ''],
+    ['a tax number that is none', SvSandboxEnvNames.RECEIVER_TAX_ID, '123'],
+    ['a registration that is none', SvSandboxEnvNames.RECEIVER_REGISTRATION, 'x'],
+    ['an activity the catalog lacks', SvSandboxEnvNames.RECEIVER_ACTIVITY, '00000']
+  ])('has no taxpayer with %s, and names the variable, never its value', (_label, name, value) => {
+    const setup = readyOf({ ...FULL, ...RECEIVER, [name]: value })
+    expect(setup.receiver).toBeNull()
+    expect(setup.receiverWrong).toEqual([name])
+    expect(setup.receiverMissing).toEqual([name])
+  })
 
   it('is not ready with nothing set, and lists the names and never a value', () => {
     const reading = readSvSandboxEnv({})
