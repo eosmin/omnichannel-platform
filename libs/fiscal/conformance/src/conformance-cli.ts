@@ -291,6 +291,12 @@ async function run(
           return ConformanceExit.REFUSED
         }
       }
+      // The batch is written in the report: one that holds a secret (a short registration number can be inside it by chance) would withhold
+      // the report after everything was sent
+      if (reading.setup.secrets.some(secret => secret.length >= 4 && batch.includes(secret))) {
+        io.err('--batch holds a value that must stay secret: choose another\n')
+        return ConformanceExit.REFUSED
+      }
       // Only the sandbox of the owner: what is read here never goes to a file or a line of output
       issuer = reading.setup.issuer
       credentials = { ...reading.setup.credentials }

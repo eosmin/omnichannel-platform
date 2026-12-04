@@ -464,6 +464,16 @@ describe('the taxpayer that receives the documents of a real run', () => {
     nothingLeaks(h.everything())
   })
 
+  it('refuses before sending a batch name that holds a value the report is searched for: it would withhold the report afterwards', async () => {
+    const h = harness()
+    const code = await runConformanceCli(['--provider', 'sv', '--batch', 'x7654321'], FULL, h.io, {
+      runner: never
+    })
+    expect(code).toBe(ConformanceExit.REFUSED)
+    expect(h.err.join('')).toContain('--batch')
+    expect(h.everything()).not.toContain('7654321')
+  })
+
   it('is not needed by a dry run', async () => {
     const h = harness()
     const code = await runConformanceCli(['--provider', 'sv', '--dry-run'], NO_RECEIVER, h.io)
