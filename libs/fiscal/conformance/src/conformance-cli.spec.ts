@@ -463,6 +463,21 @@ describe('the exit codes of a run, with a runner that sends nothing', () => {
     expect(h.out).toEqual([])
   })
 
+  it('gives the run the reader of the refusals of the provider', async () => {
+    const h = harness()
+    let read: readonly string[] | undefined
+    await runConformanceCli(live, FULL, h.io, {
+      runner: (_steps, options) => {
+        read = options.refusalNotes?.({
+          descripcionMsg: '[receptor.direccion.distrito] VALOR NO ES PERMITIDO',
+          observaciones: ['[emisor.nombre] MI EMPRESA NO COINCIDE']
+        })
+        return Promise.resolve(reportOf())
+      }
+    })
+    expect(read).toEqual(['[receptor.direccion.distrito] VALOR NO ES PERMITIDO', '[emisor.nombre]'])
+  })
+
   it('prints only the name of an error that breaks the run, never its message', async () => {
     const h = harness()
     const code = await runConformanceCli(live, FULL, h.io, {
