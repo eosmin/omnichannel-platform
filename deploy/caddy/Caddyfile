@@ -1,0 +1,83 @@
+# The only door of the server (Step 7.5-B). Built into the image of docker/caddy.Dockerfile; the host names and the peers it
+# answers come from deploy/compose.yml.
+{
+	admin off
+	persist_config off
+	# The certificate is the origin one of Cloudflare, read from the server: nothing is asked of a certificate authority
+	auto_https off
+
+	# No access log. The log of errors never holds a header, a query (the links of the emails carry tokens in it) or the token
+	# of an invitation, which travels in the path (libs/core/domain/scrub-url.ts)
+	log {
+		format filter {
+			wrap json
+			request>uri regexp (?i)(/invitations/+)[^/?]+|(\?).* ${1}${2}REDACTED
+			request>headers delete
+			resp_headers delete
+		}
+	}
+
+	servers :443 {
+		protocols h1 h2
+		max_header_size 64KB
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+		# Their X-Forwarded-For is kept and this proxy adds the address it saw: the api counts both (TRUST_PROXY_HOPS)
+		trusted_proxies static {$EDGE_PEER_RANGES}
+	}
+}
+
+# `route` keeps this order: a peer that is not the edge is cut off before anything is answered
+(edge) {
+	tls /etc/caddy/tls/origin.pem /etc/caddy/tls/origin.key
+	@notEdge not remote_ip {$EDGE_PEER_RANGES}
+}
+
+https://{$API_DOMAIN} {
+	import edge
+	# The metrics, the probes, the queue board and anything else of the service are not public
+	@public path /api/v1/* /socket.io/*
+	route {
+		abort @notEdge
+		reverse_proxy @public api:8080
+		respond 404
+	}
+}
+
+https://{$APP_DOMAIN} {
+	import edge
+	route {
+		abort @notEdge
+		reverse_proxy web:3000
+	}
+}
+
+https://{$CDN_DOMAIN} {
+	import edge
+	@widget {
+		path /widget.js
+		method GET HEAD
+	}
+	route {
+		abort @notEdge
+		header @widget Cache-Control "public, max-age=300"
+		header @widget X-Content-Type-Options nosniff
+		root * /srv/widget
+		file_server @widget
+		respond 404
+	}
+}
+
+# Any other name
+:443 {
+	tls /etc/caddy/tls/origin.pem /etc/caddy/tls/origin.key
+	abort
+}
+
+# The health check of the container, on its own loopback
+http://127.0.0.1:2020 {
+	bind 127.0.0.1
+	respond 200
+}

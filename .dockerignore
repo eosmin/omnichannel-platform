@@ -16,6 +16,7 @@ docs
 **/.env
 **/.env.*
 !**/.env.example
+**/*.env
 **/*.tsbuildinfo
 libs/core/database/generated
 # Keys and certificates never enter an image, not even in a stage of the build

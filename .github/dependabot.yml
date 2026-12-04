@@ -43,3 +43,13 @@ updates:
       # Image tags are pinned by the TDD (TDD_01 §2.4), like the npm packages: only majors open a PR
       - dependency-name: '*'
         update-types: [version-update:semver-minor, version-update:semver-patch]
+
+  # The reverse proxy of the server is compiled here (docker/caddy.Dockerfile): its modules are pinned by go.mod. Minor
+  # and patch versions open a PR here, unlike above: it is how a release of Caddy with a fix is learned of
+  - package-ecosystem: gomod
+    directory: /docker/caddy
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)

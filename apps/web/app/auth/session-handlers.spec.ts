@@ -2,6 +2,10 @@ import { NextRequest } from 'next/server'
 
 import { acceptInvitation, consumeSession, endSession, refreshSession } from './session-handlers'
 
+// Where the server of the web app reaches the api, which is not where the browser does
+const serverApiUrl = jest.fn(() => 'http://api:8080')
+jest.mock('../../lib/server-env', () => ({ serverApiUrl: (): string => serverApiUrl() }))
+
 jest.mock('../../lib/env', () => ({
   isProduction: false,
   webEnv: { NEXT_PUBLIC_API_URL: 'https://api.example.com' }
@@ -54,6 +58,19 @@ function lastApiCall(): { url: string; init: RequestInit } {
   return { url: call[0] as string, init: call[1] ?? {} }
 }
 
+describe('an address of the api that cannot be read', () => {
+  it('is answered as an api out of reach, in its own shape and never cached', async () => {
+    serverApiUrl.mockImplementationOnce(() => {
+      throw new Error('Invalid web environment variables')
+    })
+    const response = await consumeSession(post('/auth/consume', { body: { token: 't' } }))
+    expect(response.status).toBe(500)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toMatchObject({ error: { code: 'INTERNAL_ERROR' } })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('refreshSession', () => {
   it('rotates the cookie and gives the browser the access token only', async () => {
     fetchMock.mockResolvedValue(json(200, issued))
@@ -65,7 +82,7 @@ describe('refreshSession', () => {
     expect(cookie?.expires).toEqual(new Date(issued.refreshExpiresAt))
     expect(response.headers.get('cache-control')).toBe('no-store')
     const { url, init } = lastApiCall()
-    expect(url).toBe('https://api.example.com/api/v1/auth/refresh')
+    expect(url).toBe('http://api:8080/api/v1/auth/refresh')
     expect(init.body).toBe('{"refreshToken":"refresh-1"}')
   })
 
@@ -181,7 +198,7 @@ describe('endSession', () => {
     expect(response.status).toBe(204)
     expect(response.cookies.get(COOKIE)?.value).toBe('')
     const { url, init } = lastApiCall()
-    expect(url).toBe('https://api.example.com/api/v1/auth/logout')
+    expect(url).toBe('http://api:8080/api/v1/auth/logout')
     expect(init.headers).toMatchObject({ authorization: 'Bearer access-2' })
   })
 
@@ -241,7 +258,7 @@ describe('acceptInvitation', () => {
     })
     expect(response.cookies.get(COOKIE)?.value).toBe('refresh-2')
     const { url, init } = lastApiCall()
-    expect(url).toBe('https://api.example.com/api/v1/invitations/inv%2F1/accept')
+    expect(url).toBe('http://api:8080/api/v1/invitations/inv%2F1/accept')
     expect(init.body).toBe('{"name":"Ana"}')
   })
 

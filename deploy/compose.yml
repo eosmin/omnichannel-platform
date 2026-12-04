@@ -1,0 +1,296 @@
+# The production composition of one server (Step 7.5-B, MVP_TRIM_CHECKLIST.md §7, D9). Read deploy/README.md first.
+#
+# NOT FOR REAL DATA YET: this composition has no backups. Backups, point-in-time recovery, the final database image and the
+# restore drill are Step 7.5-D; until they exist, only made-up data goes into it.
+#
+#   docker compose --env-file <compose.env> -f deploy/compose.yml up -d --wait
+#
+# Only the proxy publishes a port. Secrets are files of the server (deploy/env/*.env.example names them), read when a container
+# is made, never in an image or in this repository.
+name: platform-production
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  logging:
+    driver: json-file
+    options: { max-size: 20m, max-file: '5' }
+
+x-service: &service
+  <<: *hardening
+  restart: unless-stopped
+
+# What the api and the worker share and no file may change: the composition wins over the files
+x-app-environment: &app-environment
+  NODE_ENV: production
+  API_URL: https://${API_DOMAIN:?the host name of the api}
+  FRONTEND_URL: https://${APP_DOMAIN:?the host name of the web app}
+  WIDGET_SCRIPT_URL: https://${CDN_DOMAIN:?the host name of the widget script}/widget.js
+  # Cloudflare and the reverse proxy each add the address they saw to X-Forwarded-For (TDD_05 §3.3)
+  TRUST_PROXY_HOPS: '2'
+  QUEUE_PREFIX: platform
+  CLAMAV_HOST: clamav
+  CLAMAV_PORT: '3310'
+  BULL_BOARD_ENABLED: 'false'
+  LOG_LEVEL: info
+
+services:
+  caddy:
+    <<: *service
+    image: ${CADDY_IMAGE:?the image of the reverse proxy}
+    ports: ['443:443']
+    networks: [public, frontend]
+    mem_limit: 128m
+    # The image runs without privileges: ports under 1024 are open to it inside its own network namespace
+    sysctls: { net.ipv4.ip_unprivileged_port_start: '0' }
+    environment:
+      GOMEMLIMIT: 100MiB
+      API_DOMAIN: ${API_DOMAIN:?the host name of the api}
+      APP_DOMAIN: ${APP_DOMAIN:?the host name of the web app}
+      CDN_DOMAIN: ${CDN_DOMAIN:?the host name of the widget script}
+      # The only peers answered: Cloudflare (https://www.cloudflare.com/ips-v4 and ips-v6, read 2026-12-04)
+      EDGE_PEER_RANGES: 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+    volumes:
+      # The origin certificate of Cloudflare and its key, readable by the group of the proxy (gid 10001)
+      - ${SECRETS_DIR:?the directory of the secrets}/tls:/etc/caddy/tls:ro
+    depends_on:
+      api: { condition: service_started }
+      web: { condition: service_started }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:2020/']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  web:
+    <<: *service
+    image: ${WEB_IMAGE:?the image of the web app}
+    networks: [frontend]
+    mem_limit: 384m
+    environment:
+      # Its server signs people in and renews their sessions by calling the api, and it has no way out: it calls it here,
+      # handing on the X-Forwarded-For it got from the proxy, so the api counts the same client (TRUST_PROXY_HOPS)
+      API_INTERNAL_URL: http://api:8080
+    healthcheck:
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:3000/login']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    <<: *service
+    image: ${API_IMAGE:?the image of the api}
+    networks: [frontend, data, scan, egress, signer]
+    mem_limit: 896m
+    env_file:
+      - ${SECRETS_DIR:?the directory of the secrets}/app.env
+      - ${SECRETS_DIR:?the directory of the secrets}/api.env
+    environment:
+      <<: *app-environment
+      APP_ROLE: api
+      PORT: '8080'
+    # The program accepts an empty token (its metrics route then answers 404): a deployment does not
+    entrypoint: ['sh', '-c', ': "$${METRICS_BEARER_TOKEN:?is not set}"; exec node main.js']
+    depends_on:
+      pgbouncer: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:8080/health/ready']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  worker:
+    <<: *service
+    image: ${WORKER_IMAGE:?the image of the worker}
+    networks: [data, scan, egress, signer]
+    # Holds one decode and one ffmpeg child on top of the jobs (IMPLEMENTATION_PLAN.md, Step 7.1-J): to be measured in the rehearsal
+    mem_limit: 1792m
+    stop_grace_period: 60s
+    env_file:
+      - ${SECRETS_DIR:?the directory of the secrets}/app.env
+      - ${SECRETS_DIR:?the directory of the secrets}/worker.env
+    environment:
+      <<: *app-environment
+      APP_ROLE: worker
+      PORT: '8081'
+    entrypoint: ['sh', '-c', ': "$${METRICS_BEARER_TOKEN:?is not set}"; exec node main.js']
+    depends_on:
+      pgbouncer: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:8081/health/ready']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # PROVISIONAL: Step 7.5-D replaces this image with one that holds pgBackRest and fixes the minor and the base BEFORE any
+  # real data exists (the collation of the base cannot change under data already written)
+  postgres:
+    <<: *service
+    image: postgres:18.6-trixie@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    networks: [data]
+    mem_limit: 2048m
+    shm_size: 256mb
+    stop_grace_period: 60s
+    env_file:
+      - ${SECRETS_DIR:?the directory of the secrets}/postgres.env
+      - ${SECRETS_DIR:?the directory of the secrets}/pooler.env
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_DB: platform
+    # An empty password of the pooler would make a role that cannot log in, and say nothing
+    entrypoint:
+      - sh
+      - -c
+      - ': "$${POSTGRES_PASSWORD:?is not set}" "$${PGBOUNCER_AUTH_PASSWORD:?is not set}"; exec docker-entrypoint.sh "$$@"'
+      - postgres
+    # The pooler holds at most 100 connections; migrations and the scripts of the owner connect beside it
+    command: ['postgres', '-c', 'max_connections=150', '-c', 'shared_buffers=512MB']
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      # Runs only when the volume is first made
+      - ../scripts/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on the socket alone
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'platform', '-d', 'platform']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  pgbouncer:
+    <<: *service
+    image: edoburu/pgbouncer:v1.25.2-p0@sha256:7d7a27d9e90985cab5cf42256f5c13a3120baa4b055b69df37beb272b89b2340
+    networks: [data]
+    mem_limit: 128m
+    env_file:
+      - ${SECRETS_DIR:?the directory of the secrets}/pooler.env
+    environment:
+      LISTEN_PORT: '6432'
+      AUTH_TYPE: scram-sha-256
+      AUTH_USER: pgbouncer
+      AUTH_QUERY: SELECT uname, phash FROM pgbouncer.user_lookup($$1)
+      AUTH_DBNAME: platform
+      # The settings of TDD_08 section 2.6 and TDD_03 §5.4c
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: '1000'
+      DEFAULT_POOL_SIZE: '25'
+      RESERVE_POOL_SIZE: '5'
+      RESERVE_POOL_TIMEOUT: '3'
+      SERVER_IDLE_TIMEOUT: '600'
+      MAX_DB_CONNECTIONS: '100'
+      QUERY_WAIT_TIMEOUT: '15'
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits
+      STATS_USERS: pgbouncer
+    entrypoint:
+      - sh
+      - -c
+      - ': "$${PGBOUNCER_AUTH_PASSWORD:?is not set}"; export DATABASE_URL="postgres://pgbouncer:$$PGBOUNCER_AUTH_PASSWORD@postgres:5432"; exec /entrypoint.sh /usr/bin/pgbouncer /etc/pgbouncer/pgbouncer.ini'
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-p', '6432']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # The queues: kept on disk and never evicted (https://docs.bullmq.io/guide/going-to-production)
+  redis:
+    <<: *service
+    image: redis:8.10.1-alpine@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
+    user: redis
+    networks: [data]
+    # Room above maxmemory for the rewrite of the append only file
+    mem_limit: 640m
+    env_file:
+      - ${SECRETS_DIR:?the directory of the secrets}/redis.env
+    # The password goes through a file: an argument is readable in the list of processes
+    entrypoint:
+      - sh
+      - -c
+      - ': "$${REDIS_PASSWORD:?is not set}"; umask 077; printf ''requirepass "%s"\n'' "$$REDIS_PASSWORD" > /tmp/redis.conf; exec redis-server /tmp/redis.conf --dir /data --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction'
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  clamav:
+    <<: *service
+    image: clamav/clamav:1.5.4-debian@sha256:6982509b9e1415bf23cb49d0c55872fdd57fd2b92be33fa26d487da42d322076
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    # It reads hostile files: it reaches no database and no queue, and its way out is its own
+    networks: [scan, updates]
+    # 3 GiB is the minimum and 4 GiB the preferred (https://docs.clamav.net/manual/Installing/Docker.html)
+    mem_limit: 3584m
+    environment:
+      # One copy of the signatures in memory during a reload; scans wait meanwhile, and their jobs retry
+      CLAMD_CONF_ConcurrentDatabaseReload: 'no'
+    volumes:
+      - clamav_data:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', 'clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
+  # Migrations, role passwords and the scripts of the owner, one run at a time:
+  #   docker compose ... run --rm ops migrate
+  ops:
+    <<: *hardening
+    image: ${OPS_IMAGE:?the image of the operations}
+    profiles: [ops]
+    networks: [data]
+    mem_limit: 768m
+    env_file:
+      - ${SECRETS_DIR:?the directory of the secrets}/ops.env
+
+  # The one script of the owner that talks to the bucket (docs/BUCKET_PROTECTION_RUNBOOK.md). A way out and no database; the
+  # credentials of the operator are passed to the run and kept in no file:
+  #   docker compose ... run --rm -e AWS_REGION -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET ops-bucket bucket-protection status
+  ops-bucket:
+    <<: *hardening
+    image: ${OPS_IMAGE:?the image of the operations}
+    profiles: [ops]
+    networks: [egress]
+    mem_limit: 256m
+
+  # The signing service of the tax authority. DEFINED AND OFF: nothing starts it without the profile and nothing points at it
+  # until electronic invoicing in production (Step 4B.7c-8). Never published, no way in or out
+  firmador:
+    <<: *service
+    image: svfe/svfe-api-firmador:v20260316@sha256:17515d76abc1a07a13e3a054f9aae72f9c128e61314554eb2fb9589f22c1cfb5
+    profiles: [fiscal]
+    networks: [signer]
+    mem_limit: 768m
+    environment:
+      SPRING_PROFILES_ACTIVE: nonssl
+    volumes:
+      # The renamed copy of the certificate ({NIT}.crt), libs/fiscal/sv/README.md
+      - ${SECRETS_DIR:?the directory of the secrets}/signer:/uploads:ro
+
+networks:
+  # The published port
+  public: {}
+  # The proxy and what it serves
+  frontend: { internal: true }
+  # The database and the queues
+  data: { internal: true }
+  # The antivirus and who asks it
+  scan: { internal: true }
+  # Calls to the providers, the bucket and the mail
+  egress: {}
+  # The signatures of the antivirus
+  updates: {}
+  signer: { internal: true }
+
+volumes:
+  postgres_data:
+  redis_data:
+  clamav_data:

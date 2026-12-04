@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, readSync } from 'node:fs'
 
-export const RELEASE_APPS = ['api', 'worker', 'web', 'ops'] as const
+export const RELEASE_APPS = ['api', 'worker', 'web', 'ops', 'caddy'] as const
 
 export type ReleaseApp = (typeof RELEASE_APPS)[number]
 

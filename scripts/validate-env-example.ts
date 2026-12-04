@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { ZodType } from 'zod'
 
 import { webEnvSchema } from '../apps/web/lib/env-schema'
+import { webServerEnvSchema } from '../apps/web/lib/server-env-schema'
 import { metaEnvShape } from '../libs/channels/meta/src/meta-env'
 import { toyEnvShape } from '../libs/channels/toy/src/toy-env'
 import { envSchema } from '../libs/core/platform/config/env-schema'
@@ -83,7 +84,7 @@ function mergedShape(...shapes: Record<string, ZodType>[]): Record<string, ZodTy
 
 const problems = [
   ...compare('.env.example', mergedShape(envSchema.shape, metaEnvShape, toyEnvShape), TOOLING_KEYS),
-  ...compare('apps/web/.env.example', webEnvSchema.shape, [])
+  ...compare('apps/web/.env.example', mergedShape(webEnvSchema.shape, webServerEnvSchema.shape), [])
 ]
 
 if (problems.length > 0) {

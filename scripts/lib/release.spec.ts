@@ -264,7 +264,7 @@ describe('publishImages', () => {
     await publishImages(value, request)
 
     expect(ran).toEqual(
-      ['api', 'worker', 'web', 'ops'].flatMap(app => [
+      ['api', 'worker', 'web', 'ops', 'caddy'].flatMap(app => [
         `load --input /images/${app}.tar.gz`,
         `tag platform-${app}:release ghcr.io/o/r-${app}:v1.0.0`,
         `push ghcr.io/o/r-${app}:v1.0.0`
@@ -279,7 +279,8 @@ describe('publishImages', () => {
 
     expect(ran.filter(line => line.startsWith('push'))).toEqual([
       'push ghcr.io/o/r-worker:v1.0.0',
-      'push ghcr.io/o/r-ops:v1.0.0'
+      'push ghcr.io/o/r-ops:v1.0.0',
+      'push ghcr.io/o/r-caddy:v1.0.0'
     ])
     expect(ran.join('\n')).not.toMatch(/r-api|r-web/)
   })
