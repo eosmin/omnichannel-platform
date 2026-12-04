@@ -106,7 +106,9 @@ refused() {
   if compose up --detach --no-deps --wait --wait-timeout 40 "$service" > /dev/null 2>&1; then
     fail "$service got healthy without $key"
   fi
-  compose logs --no-color "$service" | grep -q "$key" || fail "$service did not stop for $key"
+  # Read from a file: `grep -q` would close a pipe early and, with pipefail, the writer would fail a match
+  compose logs --no-color "$service" > "$work/refused.log"
+  grep -q "$key" "$work/refused.log" || fail "$service did not stop for $key"
   compose rm --stop --force "$service" > /dev/null
   cp "$work/kept.env" "$file"
 }
@@ -130,7 +132,10 @@ echo '== the whole composition gets healthy'
 compose up --detach --wait --wait-timeout 600
 
 echo '== the signing service is off and only the proxy publishes a port'
-if compose ps --all --services | grep -qx firmador; then fail 'the signing service was started'; fi
+# On a line of its own: a failing `ps` stops the script instead of reading as "not started"
+services=$(compose ps --all --services)
+grep -qx api <<< "$services" || fail 'the list of services is not the one of the composition'
+if grep -qx firmador <<< "$services"; then fail 'the signing service was started'; fi
 published=$(docker ps --filter label=com.docker.compose.project=platform-production \
   --format '{{.Label "com.docker.compose.service"}} {{.Ports}}' | grep -- '->' | cut -d ' ' -f 1 | sort -u)
 [ "$published" = caddy ] || fail "ports are published by: $published"
@@ -142,6 +147,18 @@ status() {
   curl --silent --show-error --max-time 20 --path-as-is --cacert "$work/origin.pem" \
     --resolve "$host:443:127.0.0.1" --output "$work/body" --write-out '%{http_code} %{size_download}' \
     "$@" "https://$host$path"
+}
+
+# cut_off <why> <host> <path> [curl arguments]: the proxy closed a connection it had accepted. Any other failure of curl
+# (nothing listening, a timeout, a certificate) proves nothing and fails the check
+cut_off() {
+  local why=$1 code=0
+  shift
+  status "$@" > /dev/null 2>&1 || code=$?
+  case "$code" in
+    52 | 56 | 92) ;;
+    *) fail "$why: curl ended with $code, expected a connection closed by the proxy" ;;
+  esac
 }
 
 echo '== the internal routes are not public'
@@ -162,9 +179,7 @@ answer=$(status cdn.platform.test /widget.js)
 [[ "$answer" =~ ^200\ [1-9] ]] || fail "the widget script answered $answer"
 answer=$(status cdn.platform.test /other)
 [ "$answer" = '404 0' ] || fail "another file of the widget host answered $answer"
-if curl --silent --insecure --max-time 20 --resolve other.platform.test:443:127.0.0.1 https://other.platform.test/ > /dev/null; then
-  fail 'a name that is not ours was answered'
-fi
+cut_off 'a name that is not ours' other.platform.test / --insecure
 
 # ask <email> <X-Forwarded-For> [curl arguments]: a magic link request, as the edge would forward it
 ask() {
@@ -183,7 +198,8 @@ echo '== a queued job is processed by the worker within 10 seconds'
 started=$(date +%s)
 answer=$(ask owner@example.com 198.51.100.1)
 [[ "$answer" =~ ^20 ]] || fail "the magic link request answered $answer"
-until [ "$(tokens)" != 0 ]; do
+# The exact count: a read that fails gives nothing, which must not read as done
+until [ "$(tokens)" = 1 ]; do
   [ $(($(date +%s) - started)) -lt 10 ] || fail 'the worker did not process the job in 10 seconds'
   sleep 0.5
 done
@@ -212,8 +228,6 @@ if grep -q 'must-not-be-logged' "$work/caddy.log"; then fail 'the log of the pro
 echo '== a peer that is not the edge is cut off'
 printf 'services:\n  caddy:\n    environment:\n      EDGE_PEER_RANGES: 203.0.113.0/24\n' > "$work/elsewhere.yml"
 compose -f "$work/elsewhere.yml" up --detach --no-deps --wait --wait-timeout 60 caddy
-if status api.platform.test /api/v1/unknown-route > /dev/null 2>&1; then
-  fail 'a peer outside the ranges of the edge was answered'
-fi
+cut_off 'a peer outside the ranges of the edge' api.platform.test /api/v1/unknown-route
 
 echo 'the production composition passed'

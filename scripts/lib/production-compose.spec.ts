@@ -281,6 +281,21 @@ describe('the secrets of the server', () => {
     }
   })
 
+  it('ships no value in a commented line either', () => {
+    for (const file of readdirSync(resolve(root, 'deploy/env'))) {
+      const commented = [...read(`deploy/env/${file}`).matchAll(/^# ?([A-Z][A-Z0-9_]+)=(.*)$/gm)]
+      for (const [, key, value] of commented) expect([file, key, value]).toEqual([file, key, ''])
+    }
+  })
+
+  it('sets the credential of the owner in no environment of the composition', () => {
+    for (const [name, value] of services) {
+      for (const key of Object.keys(value.environment ?? {})) {
+        expect([name, key, OWNER_ONLY.includes(key)]).toEqual([name, key, false])
+      }
+    }
+  })
+
   it('keeps a filled copy of a template out of git and out of every image', () => {
     expect(read('.gitignore').split('\n')).toContain('deploy/**/*.env')
     expect(read('.dockerignore').split('\n')).toContain('**/*.env')
@@ -376,13 +391,15 @@ describe('a missing secret', () => {
   })
 
   it('stops the composition itself for the directory, the domains and the images', () => {
-    for (const [, name] of composeText.matchAll(/(?<!\$)\$\{([A-Z_]+)(?!:\?)[^A-Z_]/g)) {
-      throw new Error(`\${${name}} would be empty when unset: write \${${name}:?why}`)
+    // Every interpolation of Compose, braced or not (`$$` is a dollar of the container)
+    const code = composeText.replace(/^\s*#.*$/gm, '').replaceAll('$$', '')
+    const used = [...code.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)(:\?)?/g)]
+
+    expect(used.length).toBeGreaterThan(0)
+    for (const [found, name, guard] of used) {
+      expect([found, name, guard]).toEqual([found, name, ':?'])
     }
-    const needed = new Set(
-      [...composeText.matchAll(/(?<!\$)\$\{([A-Z_]+):\?/g)].map(match => match[1])
-    )
-    expect(namedKeys('compose').sort()).toEqual([...needed].sort())
+    expect(namedKeys('compose').sort()).toEqual([...new Set(used.map(match => match[1]))].sort())
   })
 })
 
