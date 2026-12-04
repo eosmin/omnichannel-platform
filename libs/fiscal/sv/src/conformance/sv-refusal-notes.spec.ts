@@ -3,66 +3,57 @@ import { svRefusalNotes } from './sv-refusal-notes'
 const notes = (body: Record<string, unknown>): readonly string[] => svRefusalNotes(body)
 
 describe('what the report keeps of the reason of a refusal', () => {
-  it('keeps the field and the notice of the authority, from the message and the observations, once each', () => {
+  it('keeps the field and a known notice of the authority, from the message and the observations, once each', () => {
     expect(
       notes({
         descripcionMsg: '[receptor.direccion.distrito] VALOR NO ES PERMITIDO',
         observaciones: [
           '[receptor.direccion.distrito] VALOR NO ES PERMITIDO',
           '[identificacion.fecEmi] DIFIERE DE LA FECHA DE ENVIO',
-          'CAMPO NO VÁLIDO'
+          '[cuerpoDocumento.0.precioUni] VALOR NO ES PERMITIDO',
+          '[cuerpoDocumento[12].precioUni] VALOR NO ES PERMITIDO',
+          'VALOR NO ES PERMITIDO'
         ]
       })
     ).toEqual([
       '[receptor.direccion.distrito] VALOR NO ES PERMITIDO',
       '[identificacion.fecEmi] DIFIERE DE LA FECHA DE ENVIO',
-      'CAMPO NO VÁLIDO'
+      '[cuerpoDocumento.0.precioUni] VALOR NO ES PERMITIDO',
+      '[cuerpoDocumento[12].precioUni] VALOR NO ES PERMITIDO',
+      'VALOR NO ES PERMITIDO'
     ])
   })
 
-  it('keeps only the field when a word is not one of a notice, so the name of a person never stays', () => {
-    expect(
-      notes({
-        observaciones: [
-          '[emisor.nombreResponsable] JUAN PEREZ NO COINCIDE',
-          '[emisor.nombre] JOSE PENA NO COINCIDE',
-          '[receptor.nit] EL NUMERO 06140101011011 NO EXISTE',
-          '[cuerpoDocumento.0.precioUni] valor Juan',
-          '[receptor.correo] A@B.TEST NO ES PERMITIDO',
-          'ANA PAZ NO COINCIDE'
-        ]
-      })
-    ).toEqual([
-      '[emisor.nombreResponsable]',
-      '[emisor.nombre]',
-      '[receptor.nit]',
-      '[cuerpoDocumento.0.precioUni]',
-      '[receptor.correo]'
-    ])
+  it.each([
+    'DE LA O NO COINCIDE',
+    'DEL CAMPO',
+    'ЖУАН ØSE VALOR NO ES PERMITIDO',
+    'VALOR NO ES PERMITIDO juan perez',
+    'EL NUMERO 06140101011011 NO EXISTE',
+    'A@B.TEST NO ES PERMITIDO',
+    'NO COINCIDE\nJUAN',
+    ''
+  ])('keeps only the field after words that are not a known notice: %j', words => {
+    expect(notes({ descripcionMsg: `[receptor.nombre] ${words}` })).toEqual(['[receptor.nombre]'])
+    expect(notes({ descripcionMsg: words })).toEqual([])
   })
 
-  it('keeps the field alone when the notice with it would be too long for the report', () => {
-    const field = `documentoRelacionado.0.${'numeroDocumento'.repeat(4)}`
-    expect(notes({ descripcionMsg: `[${field}] ${'VALOR NO ES PERMITIDO '.repeat(5)}` })).toEqual([
-      `[${field}]`
-    ])
+  it.each([
+    '[JUAN]',
+    '[a.JUAN_PEREZ]',
+    '[a.Juan]',
+    '[receptor.123456789]',
+    '[a.061.401.010]',
+    '[cuerpoDocumento[061][401]]',
+    '[juan perez]',
+    `[a.${'b'.repeat(200)}]`
+  ])('keeps nothing of a bracket that is not the path of a field: %s', bracket => {
+    expect(notes({ descripcionMsg: `${bracket} VALOR NO ES PERMITIDO` })).toEqual([])
   })
 
-  it('keeps nothing of free text, of a bracket that is no field, or of what is not text', () => {
-    expect(
-      notes({
-        descripcionMsg: 'el documento 123456 fue rechazado',
-        observaciones: [
-          5,
-          null,
-          '[receptor.123456789] X',
-          '[JUAN] X',
-          `[a.${'b'.repeat(200)}] X`,
-          'NO '.repeat(80)
-        ]
-      })
-    ).toEqual([])
-    expect(notes({ observaciones: 'CAMPO' })).toEqual([])
+  it('keeps nothing of what is not text', () => {
+    expect(notes({ descripcionMsg: 7, observaciones: [5, null] })).toEqual([])
+    expect(notes({ observaciones: 'VALOR NO ES PERMITIDO' })).toEqual([])
     expect(notes({})).toEqual([])
   })
 })

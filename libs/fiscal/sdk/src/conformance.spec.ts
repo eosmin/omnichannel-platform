@@ -77,7 +77,7 @@ interface Script {
   buildThrows?: (n: number) => Error | null
   documentType?: string
   contingency?: boolean
-  voidAnswer?: { voided: boolean; reason?: string }
+  voidAnswer?: { voided: boolean; reason?: string; response?: Record<string, unknown> }
   report?: FiscalContingencyReportOutcome
   submitThrows?: (id: string) => boolean
   // The authority takes the documents of a contingency in lots of two (D16): the lot (from 1) whose send throws
@@ -147,7 +147,13 @@ function provider(
                     outcome: FiscalContingencyReportOutcome.ACCEPTED as const,
                     receivedAt: '2026-11-17T10:00:00.000Z'
                   }
-                : { outcome: FiscalContingencyReportOutcome.UNAVAILABLE as const }
+                : script.report === FiscalContingencyReportOutcome.REJECTED
+                  ? {
+                      outcome: FiscalContingencyReportOutcome.REJECTED as const,
+                      reason: '007',
+                      response: { why: 'EVENT' }
+                    }
+                  : { outcome: FiscalContingencyReportOutcome.UNAVAILABLE as const }
             ),
           ...(script.batch === undefined
             ? {}
@@ -512,6 +518,36 @@ describe('the documents of a contingency sent in lots (D16)', () => {
     )
     const refused = report.steps.filter(step => step.outcome === ConformanceOutcome.REJECTED)
     expect(refused.map(step => step.notes)).toEqual([['LOT'], ['LOT'], ['LOT']])
+  })
+
+  it('keeps the notes of an event of contingency and of an invalidation the authority refused', async () => {
+    const refusalNotes = (response: Readonly<Record<string, unknown>>) => [String(response['why'])]
+    const event_ = await runConformance(
+      plan,
+      options(provider({ contingency: true, report: FiscalContingencyReportOutcome.REJECTED }), {
+        refusalNotes
+      })
+    )
+    expect(
+      event_.steps.find(step => step.outcome === ConformanceOutcome.REPORT_REFUSED)?.notes
+    ).toEqual(['EVENT'])
+    const invalidation: ConformanceStep = {
+      kind: 'void',
+      id: 'V1',
+      tags: ['v'],
+      target: 'S1',
+      reason: 'motivo',
+      details: {},
+      replacement: null
+    }
+    const voided = await runConformance(
+      [sale(1), invalidation],
+      options(
+        provider({ voidAnswer: { voided: false, reason: '053', response: { why: 'VOID' } } }),
+        { refusalNotes }
+      )
+    )
+    expect(voided.steps[1]?.notes).toEqual(['VOID'])
   })
 
   it('does not stop at a lot the provider breaks on: its documents have no verdict, the next lot goes, and the error is not in the report', async () => {

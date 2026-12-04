@@ -1,42 +1,28 @@
 // What the report of the minimum tests keeps of the reason of a refusal of the authority: the field it names and its notice, so a run tells
-// what to fix. The notice is free text that may repeat a name, so it is kept only when EVERY word of it is a word of a notice (below):
-// anything else, a name of a person or of a business included, leaves only the field.
+// what to fix. The text of the authority is free and may repeat a name, so nothing of it is copied but a path of a field and a notice that
+// is, whole, one of those below: a notice not listed leaves only the field.
 
-// The path of a field of a document, as the authority writes it: it begins in lower case, and a part that is a number is a place in a list
-const FIELD = /^\[([a-z][A-Za-z]*(?:(?:\.|\[)(?:[A-Za-z_]+|\d{1,3})\]?)*)\]\s*(.*)$/
-const FIELD_MAX = 100
-const NOTE_MAX = 160
-// Capitals, spaces and punctuation: no digit and no sign of an address of mail
-const NOTICE = /^[\p{Lu} .,:;()-]+$/u
+// Notices the authority has answered with. Add one only as it was read in an answer, and only if it holds no value of a document
+const KNOWN_NOTICES: ReadonlySet<string> = new Set([
+  'VALOR NO ES PERMITIDO',
+  'DIFIERE DE LA FECHA DE ENVIO'
+])
 
-// The words of the notices of the authority, without accents. A word that is not here is not kept: add one only if it can never be a name
-const NOTICE_WORDS: ReadonlySet<string> = new Set(
-  (
-    'A AL ANTE CAMPO CATALOGO CODIGO COINCIDE CON CONTROL CORRESPONDE DATO DE DEBE DEL DIFIERE DOCUMENTO EL EMISION EMISOR EN ENVIO ES ' +
-    'ESTA ESTRUCTURA ERROR EXCEDE EXISTE FALTA FECHA FORMATO GENERACION HORA INCORRECTO INVALIDO LA LAS LONGITUD LOS MAYOR MENOR NO ' +
-    'NUMERO O OBLIGATORIO PARA PERMITIDO PLAZO POR PROCESADO QUE RECEPTOR RECHAZADO REGISTRADO REQUERIDO SE SELLO SER SIN SU TIPO ' +
-    'VALIDO VALOR Y YA'
-  ).split(' ')
-)
+// A path of a field: names in lower camel case, joined by dots, each with at most one place in a list after it (`.0` or `[0]`)
+const NAME = '[a-z][A-Za-z]{0,39}'
+const SEGMENT = `${NAME}(?:\\.\\d{1,3}|\\[\\d{1,3}\\])?`
+const PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT}){0,7}$`)
+const PATH_MAX = 100
+const BRACKETED = /^\[((?:[^[\]]|\[\d*\])*)\]([\s\S]*)$/
 
-function notice(text: string): string | null {
-  if (!NOTICE.test(text)) return null
-  const words = text
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .split(/[^A-Z]+/)
-    .filter(word => word !== '')
-  return words.length > 0 && words.every(word => NOTICE_WORDS.has(word)) ? text : null
-}
+const known = (words: string): string | null => (KNOWN_NOTICES.has(words) ? words : null)
 
 function noteOf(text: string): string | null {
-  const named = FIELD.exec(text)
-  if (named === null) return text.length <= NOTE_MAX ? notice(text) : null
-  const [, field = '', words = ''] = named
-  if (field.length > FIELD_MAX) return null
-  const kept = notice(words)
-  const full = `[${field}] ${kept ?? ''}`
-  return kept !== null && full.length <= NOTE_MAX ? full : `[${field}]`
+  if (!text.startsWith('[')) return known(text)
+  const [, path = '', words = ''] = BRACKETED.exec(text) ?? []
+  if (path.length > PATH_MAX || !PATH.test(path)) return null
+  const notice = known(words.trim())
+  return notice === null ? `[${path}]` : `[${path}] ${notice}`
 }
 
 export function svRefusalNotes(response: Readonly<Record<string, unknown>>): readonly string[] {
