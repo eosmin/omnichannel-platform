@@ -170,7 +170,7 @@
     "nestjs-pino": "5.1.0",
     "next": "16.4.5",
     "next-intl": "4.9.2",
-    "nodemailer": "10.2.1",
+    "nodemailer": "11.1.0",
     "passport": "0.7.0",
     "passport-jwt": "4.0.1",
     "pdf-lib": "1.17.1",
